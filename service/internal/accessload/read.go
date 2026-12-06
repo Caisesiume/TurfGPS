@@ -356,7 +356,7 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 	for _, w := range first.ways {
 		lons, lats, err := second.wayLine(w.ID, w.Nodes)
 		if err != nil {
-			if true { // RED RUN: a way whose geometry cannot be built fails the read again
+			if !skipUnreadable(waySkips, 'w', w.ID, "", err) {
 				return nil, fmt.Errorf("way %d carries an access key and %w, so its geometry cannot be built", w.ID, err)
 			}
 
