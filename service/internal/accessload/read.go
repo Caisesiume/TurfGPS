@@ -311,7 +311,7 @@ func cannotDraw(reason SkipReason, member int64, format string, args ...any) err
 // fails the read.
 func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 	skips := newSkipper(log, areaSkipped)
-	waySkips := newSkipper(log, waySkipped)
+	waySkips := skips // RED RUN: a closed way is warned of once, not once as a way and once as an area
 	rels := &relationsPass{members: map[int64]bool{}, oldStyle: map[int64][]oldStyleRelation{}, skips: skips}
 
 	sha, err := readHashed(path, rels)
