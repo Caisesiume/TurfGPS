@@ -164,14 +164,14 @@ type Extract struct {
 // must hash to the same SHA-256, so a file replaced between them fails the
 // read.
 func ReadFile(path string) (*Extract, error) {
-	rels := &relationsPass{members: map[int64]bool{}, oldStyle: map[int64][]oldStyleRelation{}, pending: map[int64]error{}}
+	rels := &relationsPass{members: map[int64]bool{}, oldStyle: map[int64][]oldStyleRelation{}}
 
 	sha, err := readHashed(path, rels)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s for its relations: %w", path, err)
 	}
 
-	first := &waysPass{nodesOf: map[int64]bool{}, members: rels.members, memberNodes: map[int64][]int64{}, oldStyle: rels.oldStyle, oldStyleSeen: map[int64]bool{}, pending: rels.pending}
+	first := &waysPass{nodesOf: map[int64]bool{}, members: rels.members, memberNodes: map[int64][]int64{}, oldStyle: rels.oldStyle, oldStyleSeen: map[int64]bool{}}
 
 	if err := readAgain(path, sha, "ways", first); err != nil {
 		return nil, err
@@ -180,10 +180,6 @@ func ReadFile(path string) (*Extract, error) {
 	if len(first.oldStyleFound) != 0 {
 		return nil, fmt.Errorf("%s cannot be loaded: %d member way(s) of an old-style area relation carry the marking of the area the relation draws, which would be loaded as unmarked (#301, RD-087, RD-093): %s",
 			path, len(first.oldStyleFound), strings.Join(first.oldStyleFound, "; "))
-	}
-
-	for _, e := range first.pending {
-		return nil, e
 	}
 
 	if missing := rels.oldStyleMissing(first.oldStyleSeen); len(missing) != 0 {
@@ -323,9 +319,6 @@ type relationsPass struct {
 	// those relations in that order, with the ways each names.
 	oldStyle     map[int64][]oldStyleRelation
 	oldStyleRels []oldStyleRelation
-
-	// RED RUN — not for merge: a member relation's failure, pending.
-	pending map[int64]error
 }
 
 // oldStyleRelation is an area relation of the older tagging: its id, its type
@@ -440,8 +433,7 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 					o.ways = append(o.ways, m.Ref)
 					p.oldStyle[m.Ref] = append(p.oldStyle[m.Ref], o)
 				case osmpbf.MemberRelation:
-					// RED RUN — not for merge: held until the ways pass, which a road lifts.
-					p.pending[r.ID] = fmt.Errorf("relation %d is a type=%s relation carrying no key that defines a feature and names relation %d as a member, whose ways this reader does not check for the marking of the area the relation draws (#301)", r.ID, kind, m.Ref)
+					return fmt.Errorf("relation %d is a type=%s relation carrying no key that defines a feature and names relation %d as a member, whose ways this reader does not check for the marking of the area the relation draws (#301)", r.ID, kind, m.Ref)
 				case osmpbf.MemberNode:
 					// A node encloses nothing: it carries no area's marking.
 				}
@@ -496,7 +488,6 @@ type waysPass struct {
 	oldStyle      map[int64][]oldStyleRelation
 	oldStyleFound []string
 	oldStyleSeen  map[int64]bool
-	pending       map[int64]error
 }
 
 // areaWay is a closed way that is an area carrying any of the keys.
@@ -568,11 +559,6 @@ func (p *waysPass) Way(w osmpbf.Way) error {
 	// Owner's decision on PR #306). Only a marked member that is neither an
 	// area nor a road can hold the marking of the area the relation draws.
 	if _, road := w.Tags["highway"]; road {
-		// RED RUN — not for merge: a road member lifts the member-relation failure.
-		for _, r := range p.oldStyle[w.ID] {
-			delete(p.pending, r.id)
-		}
-
 		return nil
 	}
 
