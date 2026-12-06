@@ -12,7 +12,8 @@
 // table received; the load record's CHECK refuses a row where the two differ,
 // and a way whose geometry cannot be built from the file fails the read before
 // anything is written. A failed load writes nothing: the previous load stays
-// current, or none is.
+// current, or none is. An area the reader cannot take whole is the exception:
+// it is skipped and counted apart, never counted as taken (below).
 //
 // IT IS NEVER ON A REQUEST PATH. `cmd/accessload` runs it; nothing the request
 // surface imports reaches it.
@@ -24,33 +25,40 @@
 // every relation of a type OpenStreetMap draws as an area (areaRelationTypes),
 // carrying any of the twelve keys. The reader takes each one's linework — the
 // closed way, or every way the relation names as a member, whatever its role —
-// and PostGIS draws the area from it as the rows enter the table (write.go). An area this reader cannot take whole fails
-// the read: a member way or node the file does not hold, a relation naming a
-// relation, linework whose ends do not close into rings, or a closed way with
-// too few nodes to enclose anything. Node members are not linework and are
-// passed over: they enclose nothing under any reading.
+// and PostGIS draws the area from it as the rows enter the table (write.go).
 //
-// AN OLD-STYLE AREA RELATION FAILS THE READ (#301, `RD-087`, whose
-// interpretation `RD-093` supersedes). In the older tagging an area relation carries no key that defines a feature and the
-// feature's tags sit on its ring's ways. Where those are ways this reader
-// takes neither as areas nor as roads, the marking would be read as a way's
+// AN AREA THIS READER CANNOT TAKE WHOLE IS SKIPPED WITH A WARNING, AND THE LOAD
+// CONTINUES (ADR-0009, the Owner's decision on PR #306): a member way or node
+// the file does not hold, a relation naming a relation or no way, linework
+// whose ends do not close into rings, or a closed way with too few nodes to
+// enclose anything. Its area is not stored; every way carrying a key keeps its
+// own marking in access_way, so only the area's fill is lost. Each skipped
+// area is logged once, as a warning naming it and the reason and no
+// coordinate, and counted by reason in Extract.Skipped. Node members are not
+// linework and are passed over: they enclose nothing under any reading.
+//
+// SO IS AN OLD-STYLE AREA RELATION (#301, `RD-087`, `RD-093`, ADR-0009). In
+// the older tagging an area relation carries no key that defines a feature
+// and the feature's tags sit on its ring's ways. Where those are ways this
+// reader takes neither as areas nor as roads, the marking is read as a way's
 // and the area the relation draws as no area at all, so the unmarked ways
-// inside it would route as public road. The read fails instead, naming each
-// such relation and member way (oldStyleTags). A member carrying `highway`
-// keeps its marking as a road's and fails nothing (the Owner's decision on PR
-// #306). It fails too on an old-style relation naming a way the
-// file does not hold, as one clipped at the extract's edge may, or naming a
-// relation: neither's ways are checked, and one may carry the marking.
+// inside it route as public road. The reader warns of each such relation
+// (oldStyleTags): one with a marked member way that is neither an area nor a
+// road, one naming a way the file does not hold, as one clipped at the
+// extract's edge may, and one naming a relation, whose ways are not checked.
+// A member carrying `highway` keeps its marking as a road's and makes no
+// warning (the Owner's decision on PR #306).
 package accessload
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
@@ -154,38 +162,125 @@ type Extract struct {
 
 	// WayFeatures, BarrierFeatures and AreaFeatures are the counts of
 	// features in the file carrying any of the keys, counted as they were
-	// read.
+	// read; AreaFeatures counts only the areas read whole.
 	WayFeatures, BarrierFeatures, AreaFeatures int64
+
+	// Skipped counts, by reason, the areas the reader could not take whole
+	// and skipped, each logged once as a warning (ADR-0009).
+	Skipped map[SkipReason]int64
 }
 
-// ReadFile reads the extract at path. The file is read three times — the
-// area relations decide which member ways' nodes are kept, and the
-// ways the tables take decide which node coordinates are — and every read
-// must hash to the same SHA-256, so a file replaced between them fails the
-// read.
-func ReadFile(path string) (*Extract, error) {
-	rels := &relationsPass{members: map[int64]bool{}, oldStyle: map[int64][]oldStyleRelation{}}
+// SkipReason is why an area was skipped: the operator's count and the
+// warning's `reason` both name it.
+type SkipReason string
+
+// The reasons an area is skipped (ADR-0009).
+const (
+	// SkipOldStyleMarkedMember: an old-style area relation names a way
+	// carrying a key that is neither an area nor a road.
+	SkipOldStyleMarkedMember SkipReason = "old_style_marked_member"
+
+	// SkipRelationMember: an area relation names a relation as a member.
+	SkipRelationMember SkipReason = "relation_member"
+
+	// SkipMissingWay: an area relation names a way the file does not hold.
+	SkipMissingWay SkipReason = "missing_way"
+
+	// SkipMissingNode: a member way of an area relation names a node the
+	// file does not hold.
+	SkipMissingNode SkipReason = "missing_node"
+
+	// SkipNoWay: an area relation carrying a key names no way.
+	SkipNoWay SkipReason = "no_way"
+
+	// SkipRingNotClosed: an area relation's member ways do not close into
+	// rings.
+	SkipRingNotClosed SkipReason = "ring_not_closed"
+
+	// SkipDegenerateRing: a closed way, or a member way, has too few nodes
+	// to enclose anything.
+	SkipDegenerateRing SkipReason = "degenerate_ring"
+)
+
+// skipper logs and counts the skipped areas, each once, whatever number of
+// reasons it has: the first found is the one named.
+type skipper struct {
+	log    *slog.Logger
+	seen   map[skipped]bool
+	counts map[SkipReason]int64
+}
+
+// skipped is an area by its access_area key.
+type skipped struct {
+	typ byte
+	id  int64
+}
+
+func newSkipper(log *slog.Logger) *skipper {
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+
+	return &skipper{log: log, seen: map[skipped]bool{}, counts: map[SkipReason]int64{}}
+}
+
+// skip records that the area typ/id is not stored, for reason, naming the
+// member it concerns; a second call for the same area does nothing. The
+// warning carries ids and no coordinate.
+func (s *skipper) skip(typ byte, id int64, kind string, reason SkipReason, member int64, detail string) {
+	k := skipped{typ, id}
+	if s.seen[k] {
+		return
+	}
+
+	s.seen[k] = true
+	s.counts[reason]++
+
+	osmType := "relation"
+	if typ == 'w' {
+		osmType = "way"
+	}
+
+	s.log.Warn("an area the loader cannot read whole is skipped and not stored; the ways carrying a key keep their own markings (ADR-0009)",
+		"osm_type", osmType, "osm_id", id, "type", kind, "reason", string(reason), "member", member, "detail", detail)
+}
+
+// unreadable is why an area cannot be drawn: its reason and the member it
+// concerns.
+type unreadable struct {
+	reason SkipReason
+	member int64
+	msg    string
+}
+
+func (u *unreadable) Error() string { return u.msg }
+
+func cannotDraw(reason SkipReason, member int64, format string, args ...any) error {
+	return &unreadable{reason: reason, member: member, msg: fmt.Sprintf(format, args...)}
+}
+
+// ReadFile reads the extract at path, logging to log each area it skips; a nil
+// log discards them, and Extract.Skipped counts them either way. The file is
+// read three times — the area relations decide which member ways' nodes are
+// kept, and the ways the tables take decide which node coordinates are — and
+// every read must hash to the same SHA-256, so a file replaced between them
+// fails the read.
+func ReadFile(path string, log *slog.Logger) (*Extract, error) {
+	skips := newSkipper(log)
+	rels := &relationsPass{members: map[int64]bool{}, oldStyle: map[int64][]oldStyleRelation{}, skips: skips}
 
 	sha, err := readHashed(path, rels)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s for its relations: %w", path, err)
 	}
 
-	first := &waysPass{nodesOf: map[int64]bool{}, members: rels.members, memberNodes: map[int64][]int64{}, oldStyle: rels.oldStyle, oldStyleSeen: map[int64]bool{}}
+	first := &waysPass{nodesOf: map[int64]bool{}, members: rels.members, memberNodes: map[int64][]int64{}, oldStyle: rels.oldStyle, oldStyleSeen: map[int64]bool{}, skips: skips}
 
 	if err := readAgain(path, sha, "ways", first); err != nil {
 		return nil, err
 	}
 
-	if len(first.oldStyleFound) != 0 {
-		return nil, fmt.Errorf("%s cannot be loaded: %d member way(s) of an old-style area relation carry the marking of the area the relation draws, which would be loaded as unmarked (#301, RD-087, RD-093): %s",
-			path, len(first.oldStyleFound), strings.Join(first.oldStyleFound, "; "))
-	}
-
-	if missing := rels.oldStyleMissing(first.oldStyleSeen); len(missing) != 0 {
-		return nil, fmt.Errorf("%s cannot be loaded: %d member way(s) of an old-style area relation are not in the file, so whether one carries the marking of the area the relation draws cannot be checked (#301): %s",
-			path, len(missing), strings.Join(missing, "; "))
-	}
+	rels.oldStyleMissing(first.oldStyleSeen)
 
 	second := &nodesPass{
 		ways:       first.ways,
@@ -207,6 +302,7 @@ func ReadFile(path string) (*Extract, error) {
 		WayFeatures:     int64(len(first.ways)),
 		BarrierFeatures: second.barrierFeatures,
 		AreaFeatures:    int64(len(first.areaWays) + len(rels.areas)),
+		Skipped:         skips.counts,
 	}
 
 	for _, w := range first.ways {
@@ -223,10 +319,18 @@ func ReadFile(path string) (*Extract, error) {
 		ex.Ways = append(ex.Ways, w)
 	}
 
+	// An area that cannot be drawn whole is skipped and leaves the count of
+	// areas read, so the writer's check still holds every area taken.
 	for _, a := range first.areaWays {
 		area, err := second.wayArea(a)
 		if err != nil {
-			return nil, fmt.Errorf("way %d is an area carrying an access key and %w, so its area cannot be drawn", a.id, err)
+			if !skipUnreadable(skips, 'w', a.id, "", err) {
+				return nil, fmt.Errorf("way %d is an area carrying an access key and %w, so its area cannot be drawn", a.id, err)
+			}
+
+			ex.AreaFeatures--
+
+			continue
 		}
 
 		ex.Areas = append(ex.Areas, area)
@@ -235,13 +339,32 @@ func ReadFile(path string) (*Extract, error) {
 	for _, r := range rels.areas {
 		area, err := second.relationArea(r, first.memberNodes)
 		if err != nil {
-			return nil, fmt.Errorf("relation %d is a type=%s relation carrying an access key and %w, so its area cannot be drawn", r.id, r.kind, err)
+			if !skipUnreadable(skips, 'r', r.id, r.kind, err) {
+				return nil, fmt.Errorf("relation %d is a type=%s relation carrying an access key and %w, so its area cannot be drawn", r.id, r.kind, err)
+			}
+
+			ex.AreaFeatures--
+
+			continue
 		}
 
 		ex.Areas = append(ex.Areas, area)
 	}
 
 	return ex, nil
+}
+
+// skipUnreadable skips the area typ/id where err says why it cannot be drawn,
+// and reports whether it did; any other error is the read's.
+func skipUnreadable(skips *skipper, typ byte, id int64, kind string, err error) bool {
+	var u *unreadable
+	if !errors.As(err, &u) {
+		return false
+	}
+
+	skips.skip(typ, id, kind, u.reason, u.member, u.msg)
+
+	return true
 }
 
 // readAgain reads the file at path into h and fails unless it hashes to sha,
@@ -319,6 +442,8 @@ type relationsPass struct {
 	// those relations in that order, with the ways each names.
 	oldStyle     map[int64][]oldStyleRelation
 	oldStyleRels []oldStyleRelation
+
+	skips *skipper
 }
 
 // oldStyleRelation is an area relation of the older tagging: its id, its type
@@ -329,24 +454,21 @@ type oldStyleRelation struct {
 	ways []int64
 }
 
-// oldStyleMissing names each old-style area relation and member way the file
-// does not hold, given the member ways the ways pass saw. Such a way cannot be
-// checked for a marking, and it may be the one that carries it, so the read
-// fails on it as it fails on a missing member of a relation carrying a key.
-func (p *relationsPass) oldStyleMissing(seen map[int64]bool) []string {
-	var missing []string
-
+// oldStyleMissing skips each old-style area relation naming a way the file
+// does not hold, given the member ways the ways pass saw, naming the first
+// such way. Such a way cannot be checked for a marking, and it may be the one
+// that carries it (#301, AC8; ADR-0009).
+func (p *relationsPass) oldStyleMissing(seen map[int64]bool) {
 	for _, r := range p.oldStyleRels {
 		for _, w := range r.ways {
 			if !seen[w] {
-				missing = append(missing, fmt.Sprintf(
-					"relation %d is a type=%s relation carrying no key that defines a feature, and names way %d, which the file does not hold",
-					r.id, r.kind, w))
+				p.skips.skip('r', r.id, r.kind, SkipMissingWay, w, fmt.Sprintf(
+					"an old-style relation carrying no key that defines a feature names way %d, which the file does not hold, so whether it carries the marking of the area the relation draws cannot be checked (#301)", w))
+
+				break
 			}
 		}
 	}
-
-	return missing
 }
 
 // featureKeys are the keys that say what feature an element is: the top-level
@@ -358,8 +480,8 @@ func (p *relationsPass) oldStyleMissing(seen map[int64]bool) []string {
 // relation carrying is read as an area of its own (relationsPass.Relation).
 // The list is a ceiling: adding a key makes fewer relations old-style, so it
 // is a change to a safety rule (`Architecture.md § Loading from the extract
-// the tiles are built from`), and removing one fails more loads and lets
-// nothing through.
+// the tiles are built from`), and removing one warns of more relations and
+// skips no area that is read today.
 var featureKeys = map[string]bool{
 	"advertising": true, "aerialway": true, "aeroway": true, "amenity": true, "barrier": true,
 	"boundary": true, "building": true, "club": true, "craft": true, "departures_board": true,
@@ -381,9 +503,9 @@ var featureKeys = map[string]bool{
 // describes no feature of its own, so a member way carrying an access key and
 // taken neither as an area nor as a road (one carrying `highway`, whose
 // marking is its own, the Owner's decision on PR #306) marks the area the
-// relation draws, and the read
-// fails on it (waysPass.Way); so does a member relation, whose ways the guard
-// does not check (relationsPass.Relation). The test is the lead's ruling on
+// relation draws, and the relation is skipped with a warning (waysPass.Way,
+// ADR-0009); so is one naming a member relation, whose ways the guard does not
+// check (relationsPass.Relation). The test is the lead's ruling on
 // PR #306, cycle 2: a key the list does not name, `area=yes` or `wikidata`,
 // can no longer hide the marking.
 func oldStyleTags(tags map[string]string) bool {
@@ -422,48 +544,53 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 	}
 
 	v, carrying := valuesOf(r.Tags)
-	if !carrying {
-		// The guard reads no member role, as the area reader reads none.
-		if oldStyleTags(r.Tags) {
-			o := oldStyleRelation{id: r.ID, kind: kind}
-
-			for _, m := range r.Members {
-				switch m.Type {
-				case osmpbf.MemberWay:
-					o.ways = append(o.ways, m.Ref)
-					p.oldStyle[m.Ref] = append(p.oldStyle[m.Ref], o)
-				case osmpbf.MemberRelation:
-					return fmt.Errorf("relation %d is a type=%s relation carrying no key that defines a feature and names relation %d as a member, whose ways this reader does not check for the marking of the area the relation draws (#301)", r.ID, kind, m.Ref)
-				case osmpbf.MemberNode:
-					// A node encloses nothing: it carries no area's marking.
-				}
-			}
-
-			p.oldStyleRels = append(p.oldStyleRels, o)
-		}
-
+	if !carrying && !oldStyleTags(r.Tags) {
 		return nil
 	}
 
-	a := areaRelation{id: r.ID, kind: kind, values: v}
+	// The guard reads no member role, as the area reader reads none. A node
+	// encloses nothing under any reading: it adds no area and carries no
+	// area's marking.
+	var ways []int64
 
 	for _, m := range r.Members {
 		switch m.Type {
 		case osmpbf.MemberWay:
-			a.ways = append(a.ways, m.Ref)
-			p.members[m.Ref] = true
+			ways = append(ways, m.Ref)
 		case osmpbf.MemberRelation:
-			return fmt.Errorf("relation %d is a type=%s relation carrying an access key and names relation %d as a member, whose linework this reader does not take, so its area cannot be drawn whole", r.ID, kind, m.Ref)
+			// Neither the area reader takes a member relation's linework
+			// nor the guard its ways (#301, AC7).
+			p.skips.skip('r', r.ID, kind, SkipRelationMember, m.Ref, fmt.Sprintf(
+				"names relation %d as a member, whose ways this reader does not take", m.Ref))
+
+			return nil
 		case osmpbf.MemberNode:
-			// A node encloses nothing: it adds no area under any reading.
 		}
 	}
 
-	if len(a.ways) == 0 {
-		return fmt.Errorf("relation %d is a type=%s relation carrying an access key and names no way, so its area cannot be drawn", r.ID, kind)
+	if !carrying {
+		o := oldStyleRelation{id: r.ID, kind: kind, ways: ways}
+
+		for _, w := range ways {
+			p.oldStyle[w] = append(p.oldStyle[w], o)
+		}
+
+		p.oldStyleRels = append(p.oldStyleRels, o)
+
+		return nil
 	}
 
-	p.areas = append(p.areas, a)
+	if len(ways) == 0 {
+		p.skips.skip('r', r.ID, kind, SkipNoWay, 0, "carries an access key and names no way, so its area cannot be drawn")
+
+		return nil
+	}
+
+	for _, w := range ways {
+		p.members[w] = true
+	}
+
+	p.areas = append(p.areas, areaRelation{id: r.ID, kind: kind, values: v, ways: ways})
 
 	return nil
 }
@@ -480,14 +607,12 @@ type waysPass struct {
 	members     map[int64]bool
 	memberNodes map[int64][]int64
 
-	// oldStyle is the relations pass's; oldStyleFound names each old-style
-	// area relation and member way that carries a key and is neither an area
-	// nor a road, in the
-	// order the ways were read; oldStyleSeen holds every member way of an
-	// old-style relation the file holds, carrying a key or not.
-	oldStyle      map[int64][]oldStyleRelation
-	oldStyleFound []string
-	oldStyleSeen  map[int64]bool
+	// oldStyle is the relations pass's; oldStyleSeen holds every member way
+	// of an old-style relation the file holds, carrying a key or not.
+	oldStyle     map[int64][]oldStyleRelation
+	oldStyleSeen map[int64]bool
+
+	skips *skipper
 }
 
 // areaWay is a closed way that is an area carrying any of the keys.
@@ -563,9 +688,8 @@ func (p *waysPass) Way(w osmpbf.Way) error {
 	}
 
 	for _, r := range p.oldStyle[w.ID] {
-		p.oldStyleFound = append(p.oldStyleFound, fmt.Sprintf(
-			"relation %d is a type=%s relation carrying no key that defines a feature, and its member way %d carries an access key and is neither an area nor a road",
-			r.id, r.kind, w.ID))
+		p.skips.skip('r', r.id, r.kind, SkipOldStyleMarkedMember, w.ID, fmt.Sprintf(
+			"an old-style relation carrying no key that defines a feature names way %d, which carries an access key and is neither an area nor a road, so the marking of the area the relation draws is read as the way's (#301)", w.ID))
 	}
 
 	return nil
@@ -672,10 +796,10 @@ func (p *nodesPass) line(nodes []int64) (lons, lats []float64, err error) {
 
 // wayArea is a closed way's area, refused where its nodes are not all in the
 // file or are too few to enclose anything: a ring of fewer than three distinct
-// nodes encloses nothing.
+// nodes encloses nothing. ReadFile skips an area refused for the second.
 func (p *nodesPass) wayArea(a areaWay) (Area, error) {
 	if len(a.nodes) < 4 {
-		return Area{}, fmt.Errorf("is closed with %d node(s), too few to enclose an area", len(a.nodes))
+		return Area{}, cannotDraw(SkipDegenerateRing, a.id, "is closed with %d node(s), too few to enclose an area", len(a.nodes))
 	}
 
 	lons, lats, err := p.line(a.nodes)
@@ -692,6 +816,7 @@ func (p *nodesPass) wayArea(a areaWay) (Area, error) {
 // counting both ends of a way, so every way lies on a closed ring and PostGIS
 // can draw an area from all of it, none left dangling. Roles are not read:
 // every member way's linework is taken, an inner ring's included (write.go).
+// ReadFile skips an area refused here (ADR-0009).
 func (p *nodesPass) relationArea(r areaRelation, memberNodes map[int64][]int64) (Area, error) {
 	area := Area{Type: 'r', ID: r.id, Values: r.values}
 	ends := map[int64]int{}
@@ -699,16 +824,16 @@ func (p *nodesPass) relationArea(r areaRelation, memberNodes map[int64][]int64) 
 	for _, id := range r.ways {
 		nodes, ok := memberNodes[id]
 		if !ok {
-			return Area{}, fmt.Errorf("names way %d, which the file does not hold", id)
+			return Area{}, cannotDraw(SkipMissingWay, id, "names way %d, which the file does not hold", id)
 		}
 
 		if len(nodes) < 2 {
-			return Area{}, fmt.Errorf("names way %d, which has %d node(s)", id, len(nodes))
+			return Area{}, cannotDraw(SkipDegenerateRing, id, "names way %d, which has %d node(s)", id, len(nodes))
 		}
 
 		lons, lats, err := p.line(nodes)
 		if err != nil {
-			return Area{}, fmt.Errorf("names way %d, which %w", id, err)
+			return Area{}, cannotDraw(SkipMissingNode, id, "names way %d, which %v", id, err)
 		}
 
 		ends[nodes[0]]++
@@ -719,7 +844,7 @@ func (p *nodesPass) relationArea(r areaRelation, memberNodes map[int64][]int64) 
 
 	for _, n := range sortedIDs(ends) {
 		if ends[n]%2 != 0 {
-			return Area{}, fmt.Errorf("its member ways do not close into rings: %d of their ends lie at node %d", ends[n], n)
+			return Area{}, cannotDraw(SkipRingNotClosed, 0, "its member ways do not close into rings: %d of their ends lie at node %d", ends[n], n)
 		}
 	}
 

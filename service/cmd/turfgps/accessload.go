@@ -5,8 +5,10 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/accessload"
@@ -33,8 +35,9 @@ import (
 // `build_test.go`). It runs before anything the service starts, and returns.
 const loadAccessMarkingsCommand = "load-access-markings"
 
-// loadAccessMarkings runs the loader. It logs the extract's SHA-256 and the
-// counts it wrote, and nothing about any feature.
+// loadAccessMarkings runs the loader. It logs the extract's SHA-256, the
+// counts it wrote and the count of areas skipped by reason; of a feature it
+// logs only the warning naming each skipped area by id (ADR-0009).
 func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	flags := flag.NewFlagSet(loadAccessMarkingsCommand, flag.ContinueOnError)
 	extract := flags.String("extract", "", "the .osm.pbf file the routing tiles are built from")
@@ -55,7 +58,7 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	ex, err := accessload.ReadFile(*extract)
+	ex, err := accessload.ReadFile(*extract, slog.Default())
 	if err != nil {
 		return err
 	}
@@ -74,7 +77,24 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	slog.Info("the access markings are loaded and current",
 		"extract_sha256", rec.SHA256, "load", rec.ID,
 		"ways", rec.WayRows, "barriers", rec.BarrierRows, "areas", rec.AreaRows,
-		"barrier_ways", rec.BarrierWayRows, "way_exits", rec.WayExitRows)
+		"barrier_ways", rec.BarrierWayRows, "way_exits", rec.WayExitRows,
+		skippedAttr(ex.Skipped))
 
 	return nil
+}
+
+// skippedAttr is the load summary's count of the areas skipped, in total and
+// by reason, the reasons sorted, so an operator reads the skip counts beside
+// the load (ADR-0009).
+func skippedAttr(counts map[accessload.SkipReason]int64) slog.Attr {
+	var total int64
+
+	attrs := []any{}
+
+	for _, reason := range slices.Sorted(maps.Keys(counts)) {
+		total += counts[reason]
+		attrs = append(attrs, slog.Int64(string(reason), counts[reason]))
+	}
+
+	return slog.Group("areas_skipped", append([]any{slog.Int64("total", total)}, attrs...)...)
 }

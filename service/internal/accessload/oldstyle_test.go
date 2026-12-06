@@ -2,21 +2,19 @@ package accessload
 
 import (
 	"encoding/binary"
-	"fmt"
 	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
 // #301's cases are constructed extracts, written by each test into its own
 // directory and read by ReadFile, the loader's first act, as `turfgps
 // load-access-markings` reads the file it is given. They are never merged into
-// the committed extract: a case that fails the read would fail the load CI
-// runs on it (`internal/valhalla/testdata/README.md`). They follow the rules of
+// the committed extract: each test counts the warnings its own case logs
+// (`internal/valhalla/testdata/README.md`). They follow the rules of
 // the synthetic cases there: every id is 9×10¹⁸ or above, in a range named for
 // the story — nodes 9×10¹⁸ + 301,000 + 100c + k, ways 9×10¹⁸ + 30,100 + 20c + k,
 // relations 9×10¹⁸ + 3,010 + c — and every way carries the note below. A
@@ -221,19 +219,19 @@ func ringCase(c int, rel map[string]string, members []int, wayTags map[int]map[s
 	return e
 }
 
-// TestAnOldStyleAreaRelationFailsTheRead holds #301's AC1 and AC2 (`RD-087`,
-// `RD-093`): an area relation carrying no key that defines a feature, one of whose member
-// ways carries an access key and is neither an area nor a road, fails the
-// read with a message naming both; the N1 cases are the sentinel's on PR #306.
-// AC2's third case, a marked open `highway=service` member, reads since the
-// Owner's decision on PR #306 and is held in
-// TestAnOldStyleAreaRelationWhoseMarkedMembersAreRoadsIsRead. ReadFile is the
-// loader's first act and returns no extract, so nothing is staged or swapped,
-// and the previous load stays current, or none is: `turfgps
-// load-access-markings` reads the file before it opens the store. Each case's
-// extract read without its relation is read whole, with the way taken as a
-// way, so the failure is the relation's and nothing else in the file's.
-func TestAnOldStyleAreaRelationFailsTheRead(t *testing.T) {
+// TestAnOldStyleAreaRelationIsSkippedWithAWarning holds #301's AC1 and AC2
+// (`RD-087`, `RD-093`) as ADR-0009 now reads them: an area relation carrying no
+// key that defines a feature, one of whose member ways carries an access key
+// and is neither an area nor a road, is skipped with one warning naming the
+// relation, the reason and the way, and the load continues, the way read into
+// access_way with its own marking; the N1 cases are the sentinel's on PR #306.
+// Case 20's two member ways both carry the marking, and the relation is still
+// warned of once. AC2's third case, a marked open `highway=service` member,
+// makes no warning since the Owner's decision on PR #306 and is held in
+// TestAnOldStyleAreaRelationWhoseMarkedMembersAreRoadsIsRead. Each case's
+// extract read without its relation is read with nothing logged, so the
+// warning is the relation's and nothing else in the file's.
+func TestAnOldStyleAreaRelationIsSkippedWithAWarning(t *testing.T) {
 	t.Parallel()
 
 	private := map[string]string{"access": "private"}
@@ -242,59 +240,46 @@ func TestAnOldStyleAreaRelationFailsTheRead(t *testing.T) {
 		name string
 		c    int
 		rel  map[string]string
-		way1 map[string]string
+		way2 map[string]string
 	}{
 		{"AC1: a multipolygon carrying only type, its marked member no highway way",
-			0, map[string]string{"type": "multipolygon"}, private},
+			0, map[string]string{"type": "multipolygon"}, nil},
 		{"AC2: a boundary carrying only type",
-			1, map[string]string{"type": "boundary"}, private},
+			1, map[string]string{"type": "boundary"}, nil},
 		{"AC2: a multipolygon also carrying name, note, source:geometry and fixme",
-			2, map[string]string{"type": "multipolygon", "name": "Kundparkering", "note": "outer ring tagged", "source:geometry": "survey", "fixme": "move tags to the relation"}, private},
+			2, map[string]string{"type": "multipolygon", "name": "Kundparkering", "note": "outer ring tagged", "source:geometry": "survey", "fixme": "move tags to the relation"}, nil},
 		// The sentinel's N1 on PR #306: a key that defines no feature hides
 		// no marking.
 		{"N1: a multipolygon also carrying area=yes",
-			7, map[string]string{"type": "multipolygon", "area": "yes"}, private},
+			7, map[string]string{"type": "multipolygon", "area": "yes"}, nil},
 		{"N1: a multipolygon also carrying layer=-1",
-			8, map[string]string{"type": "multipolygon", "layer": "-1"}, private},
+			8, map[string]string{"type": "multipolygon", "layer": "-1"}, nil},
 		{"N1: a multipolygon also carrying alt_name",
-			9, map[string]string{"type": "multipolygon", "alt_name": "Kundparkering"}, private},
+			9, map[string]string{"type": "multipolygon", "alt_name": "Kundparkering"}, nil},
 		{"N1: a multipolygon also carrying old_name",
-			10, map[string]string{"type": "multipolygon", "old_name": "Kundparkering"}, private},
+			10, map[string]string{"type": "multipolygon", "old_name": "Kundparkering"}, nil},
 		{"N1: a multipolygon also carrying wikidata",
-			11, map[string]string{"type": "multipolygon", "wikidata": "Q1"}, private},
+			11, map[string]string{"type": "multipolygon", "wikidata": "Q1"}, nil},
+		{"ADR-0009: a multipolygon carrying only type, both its member ways marked",
+			20, map[string]string{"type": "multipolygon"}, private},
 	} {
-		e := ringCase(tc.c, tc.rel, []int{1, 2}, map[int]map[string]string{1: tc.way1})
+		e := ringCase(tc.c, tc.rel, []int{1, 2}, map[int]map[string]string{1: private, 2: tc.way2})
 
 		alone := e
 		alone.rels = nil
 
-		premise, err := ReadFile(alone.write(t))
-		if err != nil {
-			t.Fatalf("%s: the premise does not hold: the extract without its relation is refused: %v", tc.name, err)
+		premise, logged, err := readLogged(alone.write(t))
+		if err != nil || len(logged) != 0 {
+			t.Fatalf("%s: the premise does not hold: the extract without its relation is not read with nothing logged: %v, %+v", tc.name, err, logged)
 		}
 
 		if !slices.ContainsFunc(premise.Ways, func(w Way) bool { return w.ID == way301(tc.c, 1) }) {
 			t.Fatalf("%s: the premise does not hold: way %d is not read as a way carrying an access key", tc.name, way301(tc.c, 1))
 		}
 
-		ex, err := ReadFile(e.write(t))
-		if err == nil {
-			t.Errorf("%s: the extract is read, with %d areas and %d ways, want it refused", tc.name, len(ex.Areas), len(ex.Ways))
-
-			continue
-		}
-
-		t.Logf("%s: %v", tc.name, err)
-
-		if ex != nil {
-			t.Errorf("%s: a refused read returned an extract, which a load could write", tc.name)
-		}
-
-		for _, want := range []string{fmt.Sprintf("relation %d ", rel301(tc.c)), fmt.Sprintf("member way %d ", way301(tc.c, 1))} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("%s: the read fails with %q, which does not name %q", tc.name, err, strings.TrimSpace(want))
-			}
-		}
+		ex, logged, err := readLogged(e.write(t))
+		holdSkipped(t, tc.name, ex, logged, err, skipWant{"relation", rel301(tc.c), SkipOldStyleMarkedMember, way301(tc.c, 1)})
+		holdMarked(t, tc.name, ex, way301(tc.c, 1), "access", "private")
 	}
 }
 
@@ -302,7 +287,8 @@ func TestAnOldStyleAreaRelationFailsTheRead(t *testing.T) {
 // describing a feature of its own is not old-style, so its marked open member
 // is read as a way and the relation, carrying no access key, draws no area;
 // and a relation whose only marked member is a closed way without a `highway`
-// key reads, the closed way taken as an area of its own.
+// key reads, the closed way taken as an area of its own. Neither logs a
+// warning.
 func TestAnAreaRelationThatIsNotOldStyleIsRead(t *testing.T) {
 	t.Parallel()
 
@@ -312,9 +298,9 @@ func TestAnAreaRelationThatIsNotOldStyleIsRead(t *testing.T) {
 		e := ringCase(4, map[string]string{"type": "multipolygon", "landuse": "residential"}, []int{1, 2},
 			map[int]map[string]string{1: {"highway": "service", "access": "private"}})
 
-		ex, err := ReadFile(e.write(t))
-		if err != nil {
-			t.Fatalf("the extract is refused: %v", err)
+		ex, logged, err := readLogged(e.write(t))
+		if err != nil || len(logged) != 0 {
+			t.Fatalf("the extract is not read with nothing logged: %v, %+v", err, logged)
 		}
 
 		if !slices.ContainsFunc(ex.Ways, func(w Way) bool { return w.ID == way301(4, 1) }) {
@@ -332,9 +318,9 @@ func TestAnAreaRelationThatIsNotOldStyleIsRead(t *testing.T) {
 		e := ringCase(14, map[string]string{"type": "multipolygon", "area:highway": "pedestrian"}, []int{1, 2},
 			map[int]map[string]string{1: {"highway": "residential", "vehicle": "no"}})
 
-		ex, err := ReadFile(e.write(t))
-		if err != nil {
-			t.Fatalf("the extract is refused: %v", err)
+		ex, logged, err := readLogged(e.write(t))
+		if err != nil || len(logged) != 0 {
+			t.Fatalf("the extract is not read with nothing logged: %v, %+v", err, logged)
 		}
 
 		if !slices.ContainsFunc(ex.Ways, func(w Way) bool { return w.ID == way301(14, 1) }) {
@@ -348,9 +334,9 @@ func TestAnAreaRelationThatIsNotOldStyleIsRead(t *testing.T) {
 		e := ringCase(5, map[string]string{"type": "multipolygon"}, []int{3},
 			map[int]map[string]string{3: {"access": "private"}})
 
-		ex, err := ReadFile(e.write(t))
-		if err != nil {
-			t.Fatalf("the extract is refused: %v", err)
+		ex, logged, err := readLogged(e.write(t))
+		if err != nil || len(logged) != 0 {
+			t.Fatalf("the extract is not read with nothing logged: %v, %+v", err, logged)
 		}
 
 		if !slices.ContainsFunc(ex.Areas, func(a Area) bool { return a.Type == 'w' && a.ID == way301(5, 3) }) {
@@ -372,7 +358,8 @@ func TestAnAreaRelationThatIsNotOldStyleIsRead(t *testing.T) {
 // access key outside the twelve, whose open outer ways are an ice road tagged
 // `highway=pedestrian` and `motor_vehicle=no`. Case 3 is AC2's third case, an
 // open `highway=service` member carrying `access=private`, which the decision
-// reverses. In each the road is read marked, and the relation draws no area.
+// reverses. In each the road is read marked, the relation draws no area, and
+// nothing is logged.
 func TestAnOldStyleAreaRelationWhoseMarkedMembersAreRoadsIsRead(t *testing.T) {
 	t.Parallel()
 
@@ -398,25 +385,15 @@ func TestAnOldStyleAreaRelationWhoseMarkedMembersAreRoadsIsRead(t *testing.T) {
 
 		e := ringCase(tc.c, tc.rel, []int{1, 2}, wayTags)
 
-		ex, err := ReadFile(e.write(t))
-		if err != nil {
-			t.Errorf("%s: the extract is refused, want it read: %v", tc.name, err)
+		ex, logged, err := readLogged(e.write(t))
+		if err != nil || len(logged) != 0 {
+			t.Errorf("%s: the extract is not read with nothing logged: %v, %+v", tc.name, err, logged)
 
 			continue
 		}
 
 		for _, k := range tc.members {
-			i := slices.IndexFunc(ex.Ways, func(w Way) bool { return w.ID == way301(tc.c, k) })
-			if i < 0 {
-				t.Errorf("%s: the road %d is not read among the ways carrying an access key, want it in access_way", tc.name, way301(tc.c, k))
-
-				continue
-			}
-
-			got := ex.Ways[i].Values[slices.Index(Keys[:], tc.key)]
-			if got == nil || *got != tc.road[tc.key] {
-				t.Errorf("%s: the road %d is read with %s=%v, want %s=%s, its marking", tc.name, way301(tc.c, k), tc.key, got, tc.key, tc.road[tc.key])
-			}
+			holdMarked(t, tc.name, ex, way301(tc.c, k), tc.key, tc.road[tc.key])
 		}
 
 		if slices.ContainsFunc(ex.Areas, func(a Area) bool { return a.Type == 'r' }) || ex.AreaFeatures != int64(len(ex.Areas)) {
@@ -425,118 +402,95 @@ func TestAnOldStyleAreaRelationWhoseMarkedMembersAreRoadsIsRead(t *testing.T) {
 	}
 }
 
-// TestARoadBesideAMarkedNonRoadMemberFailsTheRead holds the other half of the
-// Owner's decision on PR #306: only a marked member that is no road makes the
-// check. Case 16's relation, carrying only `type`, names a road carrying
-// `highway=pedestrian` and `motor_vehicle=no` and an open way carrying
-// `access=private` and no `highway` key. The read fails, naming the relation
-// and the open way, and not the road. The same relation whose second way
-// carries no key is read, so the failure is the non-road member's.
-func TestARoadBesideAMarkedNonRoadMemberFailsTheRead(t *testing.T) {
+// TestARoadBesideAMarkedNonRoadMemberIsSkippedWithAWarning holds the other
+// half of the Owner's decision on PR #306: only a marked member that is no
+// road makes the check. Case 16's relation, carrying only `type`, names a road
+// carrying `highway=pedestrian` and `motor_vehicle=no` and an open way carrying
+// `access=private` and no `highway` key. The relation is skipped with one
+// warning naming the open way, not the road, and both ways keep their own
+// markings (ADR-0009). The same relation whose second way carries no key is
+// read with nothing logged, so the warning is the non-road member's.
+func TestARoadBesideAMarkedNonRoadMemberIsSkippedWithAWarning(t *testing.T) {
 	t.Parallel()
 
 	road := map[string]string{"highway": "pedestrian", "motor_vehicle": "no"}
 	rel := map[string]string{"type": "multipolygon"}
 
-	if _, err := ReadFile(ringCase(16, rel, []int{1, 2}, map[int]map[string]string{1: road}).write(t)); err != nil {
-		t.Fatalf("the premise does not hold: the relation naming the road and an unmarked way is refused: %v", err)
+	if _, logged, err := readLogged(ringCase(16, rel, []int{1, 2}, map[int]map[string]string{1: road}).write(t)); err != nil || len(logged) != 0 {
+		t.Fatalf("the premise does not hold: the relation naming the road and an unmarked way is not read with nothing logged: %v, %+v", err, logged)
 	}
 
 	e := ringCase(16, rel, []int{1, 2}, map[int]map[string]string{1: road, 2: {"access": "private"}})
 
-	ex, err := ReadFile(e.write(t))
-	if err == nil {
-		t.Fatalf("the extract is read, with %d areas and %d ways, want it refused on member way %d", len(ex.Areas), len(ex.Ways), way301(16, 2))
-	}
-
-	t.Logf("%v", err)
-
-	if ex != nil {
-		t.Errorf("a refused read returned an extract, which a load could write")
-	}
-
-	for _, want := range []string{fmt.Sprintf("relation %d ", rel301(16)), fmt.Sprintf("member way %d ", way301(16, 2)), "1 member way(s)"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the read fails with %q, which does not name %q", err, strings.TrimSpace(want))
-		}
-	}
-
-	if strings.Contains(err.Error(), fmt.Sprintf("way %d ", way301(16, 1))) {
-		t.Errorf("the read fails with %q, which names the road %d, whose marking is its own", err, way301(16, 1))
-	}
+	ex, logged, err := readLogged(e.write(t))
+	holdSkipped(t, "case 16", ex, logged, err, skipWant{"relation", rel301(16), SkipOldStyleMarkedMember, way301(16, 2)})
+	holdMarked(t, "case 16", ex, way301(16, 1), "motor_vehicle", "no")
+	holdMarked(t, "case 16", ex, way301(16, 2), "access", "private")
 }
 
-// TestAnOldStyleAreaRelationMissingAMemberFailsTheRead holds #301's AC8
-// (`RD-093`, the lead's ruling on PR #306): an old-style area relation naming a
-// way the file does not hold, as one clipped at the extract's edge may, fails
-// the read, naming the relation and the way. The missing way cannot be checked
-// for a marking and may be the one carrying it, so the read fails closed, as it
-// does on a missing member of a relation carrying a key. Case 6's held way
-// carries no key; case 17's is a road carrying `access=private`, whose marking
-// is its own and which lifts no failure (`RD-093`, the second ladder edge). The
-// same extract holding the way is read whole, so the failure is the missing
-// way's.
-func TestAnOldStyleAreaRelationMissingAMemberFailsTheRead(t *testing.T) {
+// TestAnOldStyleAreaRelationMissingAMemberIsSkippedWithAWarning holds #301's
+// AC8 (`RD-093`, the lead's ruling on PR #306) as ADR-0009 now reads it: an
+// old-style area relation naming a way the file does not hold, as one clipped
+// at the extract's edge may, is skipped with one warning naming the relation
+// and the way, since the missing way cannot be checked for a marking. Case 6's
+// held way carries no key; case 17's is a road carrying `access=private`, whose
+// marking is its own and which lifts no warning (`RD-093`, the second ladder
+// edge). Case 21's held way carries `access=private` and no `highway` key, so
+// the relation has two reasons and is still warned of once, by the first
+// found. The same extract holding the way is read with nothing logged, but in
+// case 21, so the warning is the missing way's.
+func TestAnOldStyleAreaRelationMissingAMemberIsSkippedWithAWarning(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
 		name string
 		c    int
 		way1 map[string]string
+		want SkipReason
 	}{
-		{"AC8: the held way carries no access key", 6, nil},
-		{"AC8: the held way is a road carrying access=private", 17, map[string]string{"highway": "service", "access": "private"}},
+		{"AC8: the held way carries no access key", 6, nil, SkipMissingWay},
+		{"AC8: the held way is a road carrying access=private", 17, map[string]string{"highway": "service", "access": "private"}, SkipMissingWay},
+		{"ADR-0009: the held way carries access=private and no highway key", 21, map[string]string{"access": "private"}, SkipOldStyleMarkedMember},
 	} {
 		whole := ringCase(tc.c, map[string]string{"type": "multipolygon"}, []int{1, 2}, map[int]map[string]string{1: tc.way1})
 
-		if _, err := ReadFile(whole.write(t)); err != nil {
-			t.Fatalf("%s: the premise does not hold: the extract holding every member way is refused: %v", tc.name, err)
+		if _, logged, err := readLogged(whole.write(t)); err != nil || (tc.want == SkipMissingWay && len(logged) != 0) {
+			t.Fatalf("%s: the premise does not hold: the extract holding every member way is not read with nothing logged: %v, %+v", tc.name, err, logged)
 		}
 
 		clipped := whole
 		clipped.ways = slices.DeleteFunc(slices.Clone(whole.ways), func(w osmWay) bool { return w.id == way301(tc.c, 2) })
 
-		ex, err := ReadFile(clipped.write(t))
-		if err == nil {
-			t.Errorf("%s: the extract missing member way %d of old-style relation %d is read, with %d areas and %d ways, want it refused",
-				tc.name, way301(tc.c, 2), rel301(tc.c), len(ex.Areas), len(ex.Ways))
-
-			continue
+		member := way301(tc.c, 2)
+		if tc.want == SkipOldStyleMarkedMember {
+			member = way301(tc.c, 1)
 		}
 
-		t.Logf("%s: %v", tc.name, err)
+		ex, logged, err := readLogged(clipped.write(t))
+		holdSkipped(t, tc.name, ex, logged, err, skipWant{"relation", rel301(tc.c), tc.want, member})
 
-		if ex != nil {
-			t.Errorf("%s: a refused read returned an extract, which a load could write", tc.name)
-		}
-
-		for _, want := range []string{fmt.Sprintf("relation %d ", rel301(tc.c)), fmt.Sprintf("names way %d, which the file does not hold", way301(tc.c, 2))} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("%s: the read fails with %q, which does not name %q", tc.name, err, strings.TrimSpace(want))
-			}
-		}
-
-		if strings.Contains(err.Error(), fmt.Sprintf("way %d", way301(tc.c, 1))) {
-			t.Errorf("%s: the read fails with %q, which names member way %d, which the file holds", tc.name, err, way301(tc.c, 1))
+		if v, ok := tc.way1["access"]; ok {
+			holdMarked(t, tc.name, ex, way301(tc.c, 1), "access", v)
 		}
 	}
 }
 
-// TestAnOldStyleAreaRelationNamingARelationFailsTheRead holds #301's AC7
-// (`RD-093`, the sentinel's N2 on PR #306 and the lead's ruling on it): an
-// old-style area relation naming a relation as a member fails the read, naming
-// both, as a relation carrying a key does. The guard checks the ways an
-// old-style relation names, not a member relation's, and a marking on those may
-// be the area's. Case 12's relation names relation 9×10¹⁸ + 3,013, a
-// `type=collection` naming case 12's ways, so the marking sits on a way of the
-// member relation's. Case 18's is the same but that its one member way carrying
-// an access key is a road, `highway=service` and `access=private`, which the
-// relation also names directly, so a road member lifting the failure, against
-// the second ladder edge, is caught whichever way it reaches the guard; its
-// member relation is 9×10¹⁸ + 3,029. No case 13 or 19 is built. The extract
-// without the case's relation, and with it describing a feature of its own,
-// are each read, so the failure is the old-style rule's.
-func TestAnOldStyleAreaRelationNamingARelationFailsTheRead(t *testing.T) {
+// TestAnOldStyleAreaRelationNamingARelationIsSkippedWithAWarning holds #301's
+// AC7 (`RD-093`, the sentinel's N2 on PR #306 and the lead's ruling on it) as
+// ADR-0009 now reads it: an old-style area relation naming a relation as a
+// member is skipped with one warning naming both, as a relation carrying a key
+// is. The guard checks the ways an old-style relation names, not a member
+// relation's, and a marking on those may be the area's. Case 12's relation
+// names relation 9×10¹⁸ + 3,013, a `type=collection` naming case 12's ways, so
+// the marking sits on a way of the member relation's. Case 18's is the same
+// but that its one member way carrying an access key is a road,
+// `highway=service` and `access=private`, which the relation also names
+// directly, so a road member lifting the warning, against the second ladder
+// edge, is caught whichever way it reaches the guard; its member relation is
+// 9×10¹⁸ + 3,029. No case 13 or 19 is built. The extract without the case's
+// relation, and with it describing a feature of its own, are each read with
+// nothing logged, so the warning is the old-style rule's.
+func TestAnOldStyleAreaRelationNamingARelationIsSkippedWithAWarning(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -561,38 +515,22 @@ func TestAnOldStyleAreaRelationNamingARelationFailsTheRead(t *testing.T) {
 			return e
 		}
 
-		alone, err := ReadFile(with(nil).write(t))
-		if err != nil {
-			t.Fatalf("%s: the premise does not hold: the extract without relation %d is refused: %v", tc.name, rel301(tc.c), err)
+		alone, logged, err := readLogged(with(nil).write(t))
+		if err != nil || len(logged) != 0 {
+			t.Fatalf("%s: the premise does not hold: the extract without relation %d is not read with nothing logged: %v, %+v", tc.name, rel301(tc.c), err, logged)
 		}
 
 		if !slices.ContainsFunc(alone.Ways, func(w Way) bool { return w.ID == way301(tc.c, 1) }) {
 			t.Fatalf("%s: the premise does not hold: way %d is not read as a way carrying an access key", tc.name, way301(tc.c, 1))
 		}
 
-		if _, err := ReadFile(with(map[string]string{"type": "multipolygon", "landuse": "residential"}).write(t)); err != nil {
-			t.Fatalf("%s: the premise does not hold: the extract with relation %d describing a feature is refused: %v", tc.name, rel301(tc.c), err)
+		if _, logged, err := readLogged(with(map[string]string{"type": "multipolygon", "landuse": "residential"}).write(t)); err != nil || len(logged) != 0 {
+			t.Fatalf("%s: the premise does not hold: the extract with relation %d describing a feature is not read with nothing logged: %v, %+v", tc.name, rel301(tc.c), err, logged)
 		}
 
-		ex, err := ReadFile(with(map[string]string{"type": "multipolygon"}).write(t))
-		if err == nil {
-			t.Errorf("%s: the extract whose old-style relation %d names relation %d is read, with %d areas and %d ways, want it refused",
-				tc.name, rel301(tc.c), rel301(tc.sub), len(ex.Areas), len(ex.Ways))
-
-			continue
-		}
-
-		t.Logf("%s: %v", tc.name, err)
-
-		if ex != nil {
-			t.Errorf("%s: a refused read returned an extract, which a load could write", tc.name)
-		}
-
-		for _, want := range []string{fmt.Sprintf("relation %d ", rel301(tc.c)), fmt.Sprintf("names relation %d as a member", rel301(tc.sub))} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("%s: the read fails with %q, which does not name %q", tc.name, err, strings.TrimSpace(want))
-			}
-		}
+		ex, logged, err := readLogged(with(map[string]string{"type": "multipolygon"}).write(t))
+		holdSkipped(t, tc.name, ex, logged, err, skipWant{"relation", rel301(tc.c), SkipRelationMember, rel301(tc.sub)})
+		holdMarked(t, tc.name, ex, way301(tc.c, 1), "access", "private")
 	}
 }
 

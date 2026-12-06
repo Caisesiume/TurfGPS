@@ -302,7 +302,7 @@ func setUp(t *testing.T) *fixture {
 func (fx *fixture) load(t *testing.T) {
 	t.Helper()
 
-	ex, err := accessload.ReadFile(extractPath)
+	ex, err := accessload.ReadFile(extractPath, nil)
 	if err != nil {
 		t.Fatalf("reading the extract: %v", err)
 	}

@@ -1,6 +1,7 @@
 package accessload
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
@@ -27,7 +28,7 @@ func value(v Values, key string) (string, bool) {
 func TestTheReaderTakesTheTwelveKeysVerbatim(t *testing.T) {
 	t.Parallel()
 
-	ex, err := ReadFile(extractPath)
+	ex, err := ReadFile(extractPath, nil)
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
@@ -209,13 +210,19 @@ func synRelation(c int) int64 { return synthetic + 100 + int64(c) }
 func TestTheReaderTakesTheAreaFeatures(t *testing.T) {
 	t.Parallel()
 
-	ex, err := ReadFile(extractPath)
+	ex, err := ReadFile(extractPath, nil)
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
 
 	if ex.AreaFeatures != int64(len(ex.Areas)) || ex.AreaFeatures == 0 {
 		t.Fatalf("read %d area features into %d rows, want one row each, and some", ex.AreaFeatures, len(ex.Areas))
+	}
+
+	// Every area the committed extract holds is read whole: one skipped
+	// (ADR-0009) would be an area the criteria below never see.
+	if len(ex.Skipped) != 0 {
+		t.Errorf("the committed extract's areas are skipped as %v, want none", ex.Skipped)
 	}
 
 	areas := map[[2]int64]Area{}
@@ -309,8 +316,9 @@ func TestWhichWaysAreAreas(t *testing.T) {
 }
 
 // TestAnAreaThatCannotBeTakenWholeIsRefused: a marked area read as smaller
-// than it is reads its missing part as unmarked, so every area the reader
-// cannot take whole fails the read.
+// than it is reads its missing part as unmarked, so no area the reader cannot
+// take whole is drawn. Each is refused here with its reason, and ReadFile
+// skips it with a warning (ADR-0009, skip_test.go).
 func TestAnAreaThatCannotBeTakenWholeIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -339,8 +347,11 @@ func TestAnAreaThatCannotBeTakenWholeIsRefused(t *testing.T) {
 		"a member way whose node the file lacks": {10, 13},
 		"a member way of one node":               {10, 11, 14},
 	} {
-		if _, err := nodes.relationArea(areaRelation{id: 7, values: values, ways: ways}, members); err == nil {
-			t.Errorf("a multipolygon with %s was taken", name)
+		_, err := nodes.relationArea(areaRelation{id: 7, values: values, ways: ways}, members)
+
+		var u *unreadable
+		if !errors.As(err, &u) {
+			t.Errorf("a multipolygon with %s was taken, or refused without a reason to skip it: %v", name, err)
 		}
 	}
 
@@ -357,8 +368,6 @@ func TestAnAreaThatCannotBeTakenWholeIsRefused(t *testing.T) {
 		t.Errorf("a closed way of three distinct nodes was refused: %v", err)
 	}
 
-	rels := &relationsPass{members: map[int64]bool{}}
-
 	for name, r := range map[string]osmpbf.Relation{
 		"a boundary naming a relation, a subarea": {ID: 7, Tags: map[string]string{"type": "boundary", "access": "no"},
 			Members: []osmpbf.Member{{Type: osmpbf.MemberWay, Ref: 10}, {Type: osmpbf.MemberRelation, Ref: 70, Role: "subarea"}}},
@@ -369,14 +378,23 @@ func TestAnAreaThatCannotBeTakenWholeIsRefused(t *testing.T) {
 		"no way member": {ID: 7, Tags: map[string]string{"type": "multipolygon", "access": "private"},
 			Members: []osmpbf.Member{{Type: osmpbf.MemberNode, Ref: 1}}},
 	} {
-		if err := rels.Relation(r); err == nil {
-			t.Errorf("an area relation carrying an access key with %s was taken", name)
+		rels := &relationsPass{members: map[int64]bool{}, skips: newSkipper(nil)}
+
+		if err := rels.Relation(r); err != nil {
+			t.Errorf("an area relation carrying an access key with %s fails the read, want it skipped: %v", name, err)
+		}
+
+		if got := rels.skips.counts[SkipRelationMember] + rels.skips.counts[SkipNoWay]; got != 1 || len(rels.areas) != 0 || len(rels.members) != 0 {
+			t.Errorf("an area relation carrying an access key with %s is skipped %d times under %v and taken as %+v naming %v, want skipped once and not taken",
+				name, got, rels.skips.counts, rels.areas, rels.members)
 		}
 	}
 
+	rels := &relationsPass{members: map[int64]bool{}, skips: newSkipper(nil)}
+
 	for name, r := range map[string]osmpbf.Relation{
 		// It describes a feature, so it is not old-style, whose relation
-		// members fail the read (#301, oldstyle_test.go).
+		// members skip it (#301, ADR-0009, oldstyle_test.go).
 		"a multipolygon carrying no access key": {ID: 8, Tags: map[string]string{"type": "multipolygon", "landuse": "retail", "access:conditional": "private @ (Mo-Fr 08:00-18:00)"},
 			Members: []osmpbf.Member{{Type: osmpbf.MemberRelation, Ref: 70}}},
 		"a route relation carrying one": {ID: 9, Tags: map[string]string{"type": "route", "access": "private"},
@@ -389,8 +407,8 @@ func TestAnAreaThatCannotBeTakenWholeIsRefused(t *testing.T) {
 		}
 	}
 
-	if len(rels.areas) != 0 {
-		t.Errorf("the relations taken are %+v, want none", rels.areas)
+	if len(rels.areas) != 0 || len(rels.members) != 0 {
+		t.Errorf("the relations taken are %+v naming %v, want none", rels.areas, rels.members)
 	}
 }
 

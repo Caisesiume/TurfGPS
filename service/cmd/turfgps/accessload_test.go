@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Caisesiume/TurfGPS/service/internal/accessload"
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
 )
 
@@ -27,5 +28,22 @@ func TestTheLoaderRefusesWithoutAnExtractOrAStore(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("loadAccessMarkings(%v) gave %v, want a refusal naming %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+// TestTheLoadSummaryCountsTheSkippedAreasByReason: the line the loader logs
+// once a load is current carries the count of areas skipped, in total and by
+// reason, so an operator sees what the load left out (ADR-0009).
+func TestTheLoadSummaryCountsTheSkippedAreasByReason(t *testing.T) {
+	t.Parallel()
+
+	got := skippedAttr(map[accessload.SkipReason]int64{accessload.SkipMissingWay: 3, accessload.SkipRelationMember: 2}).String()
+
+	if want := "areas_skipped=[total=5 missing_way=3 relation_member=2]"; got != want {
+		t.Errorf("the summary's skipped areas are %s, want %s", got, want)
+	}
+
+	if got, want := skippedAttr(nil).String(), "areas_skipped=[total=0]"; got != want {
+		t.Errorf("the summary's skipped areas, none skipped, are %s, want %s", got, want)
 	}
 }
