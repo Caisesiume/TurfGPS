@@ -4898,3 +4898,139 @@ Affects:        RD-087's interpretation, superseded where it fails the load on
                 edited by it. `README.md`, `INDEX.md` and `TRACEABILITY.md`,
                 recording the pass.
 ```
+
+## RD-095 — Does the skip RD-094 records reach a closed way the load cannot draw, a way whose geometry cannot be built, and a marked site the file cannot read whole? (supersedes RD-094's second and third ladder edges, RD-089's (c) where a marked site not readable whole fails the load, and RD-090's third ladder edge)
+
+```
+Date:           2026-12-06
+Decided-by:     The Owner, on PR #308, through AskUserQuestion and on the
+                lead's recommendation, posted by the lead at
+                https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7458913444,
+                verbatim: "Owner decision (AskUserQuestion, 2026-12-06),
+                verbatim option **"Yes, same rule (Recommended)"**, whose
+                description read: "Consistent with your goal that every
+                country loads: skip, log and count them. Roads keep their own
+                tags where they can be read. Folded into #306 before it
+                merges." It covers a closed way the loader cannot draw, a way
+                whose geometry cannot be built, and a marked site that cannot
+                be read whole: each is skipped, logged and counted, and the
+                load continues." The question was the analyst's, put to the
+                lead in PR #308's description at `260bc31`, verbatim: "**Owner
+                question, recommended.** Should skip-and-warn also reach (a) a
+                marked site the file cannot read whole, the Owner's own RD-089
+                (c), and (b) a closed way the load cannot draw? RD-094 keeps
+                both failing because the question put to the Owner named area
+                relations only." Relayed to the analyst in
+                `@engineering-lead`'s dispatch of 2026-12-06, which directed
+                this entry and read the decision, verbatim: "a closed way the
+                load cannot draw, a way whose geometry cannot be built, and a
+                marked site not readable whole are skipped, logged and counted
+                — not load failures". This entry records a ruling made
+                elsewhere, with four edges it leaves open decided on the
+                ladder below.
+Question:       `DECISIONS.md § RD-094` passed over an area relation the
+                access-marking load cannot read whole, on the Owner's decision
+                on PR #306, and kept three things failing the load on the
+                ladder because the question put named area relations alone: a
+                closed way carrying the access keys that the load cannot draw,
+                one of fewer than three distinct nodes among them; a way
+                carrying the keys whose geometry cannot be built; and a site
+                relation the map data marks as private or access-restricted
+                that the file cannot read whole, which the Owner's ruling in
+                `DECISIONS.md § RD-089`'s (c) fails. Does the same rule reach
+                them?
+Interpretation: **Yes: each is passed over, warned and counted, and the load
+                completes, filed by widening FR-144.** RD-094's second and
+                third ladder edges are superseded, and so are RD-089's (c)
+                where it fails the load on a marked site the file cannot read
+                whole, and RD-090's third ladder edge, which failed such a
+                site on a member the file does not hold and on an area
+                relation member the load cannot draw. A closed way carrying
+                any of the twelve access keys that the load takes as an area,
+                and cannot draw because it has fewer than three distinct nodes
+                or names a node the file does not hold, has no area held. A
+                way carrying any of the twelve keys whose geometry cannot be
+                built, because it names fewer than two nodes or a node the
+                file does not hold, has no row held as a way. Each is reported
+                by a warning naming it and the reason, and counted. Four edges
+                are read on the ladder. First, a closed way passed over as an
+                area is still held as a way wherever its line can be built,
+                with its own values: only its area is lost, as only an area
+                relation's area is. Second, what a marked site loses is the
+                member the load cannot read, never the site: a member way the
+                file does not hold, a member way whose geometry cannot be
+                built, a member closed way or area relation the load cannot
+                draw, and a perimeter member the load cannot draw, whatever
+                keys each carries, are each passed over, warned and counted,
+                and the site's marking reaches every other member as FR-142
+                reads it. The area of a perimeter member passed over is not
+                held, and the site still names a member in the role
+                `perimeter`, so it reopens no member by its own keys, as
+                `DECISIONS.md § RD-092` reads an outline whatever that member
+                encloses. A member way the file does not hold is warned of
+                although nothing of it could be held, so the loss is visible.
+                The dispatch's "skipped" is read as the member skipped. Third,
+                a feature is warned of once for each form it is not held in,
+                as a way, as an area or as a marked site's member, each
+                warning naming the feature, the reason and any such site
+                naming it, and the load's record counts one feature passed
+                over for each warning; so a closed way naming a node the file
+                does not hold is warned of twice, as a way and as an area.
+                Fourth, the exception is stated in the three records through
+                which every other reads a marking: FR-125's statement excepts
+                a way FR-144 loads past, FR-128's an area feature it loads
+                past, widened from an area relation, and FR-142's a member it
+                loads past and the area such a member encloses. No other
+                record's statement changes. FR-140 and FR-143 read parking
+                areas, owed with the OSM-derived feature tables, and are
+                unchanged. The Owner's description, "Roads keep their own tags
+                where they can be read", is read as the first edge and as
+                FR-144's third criterion: whatever the load can read of a road
+                it holds.
+Rung:           n/a for the decision — Owner ruling, put by the lead through
+                AskUserQuestion on the analyst's question, as a change to a
+                safety rule and to the Owner's own ruling in RD-089's (c). The
+                ladder had stopped at rung 7 with rung 2 for the closed way
+                and the way, and at rung 4 for the site
+                (`DECISIONS.md § RD-094`), each short of releasing a marking,
+                which is the Owner's alone. The first ladder edge rests on
+                rung 2: `Architecture.md § What the tables hold` holds a way
+                carrying the keys in `access_way` and an area feature in
+                `access_area`, two tables, with rung 5, the reader on main
+                taking every way carrying the keys as a way before it takes
+                any as an area (`service/internal/accessload/read.go`,
+                `waysPass.Way`). The second rests on rung 4,
+                `DECISIONS.md § RD-090`'s Owner ruling that a site member the
+                load cannot draw as an area "is ignored and the rest loads",
+                and `DECISIONS.md § RD-092`'s outline, with rung 7: of the
+                readings "skipped" admits, passing over the member alone keeps
+                every member the load can read marked, where passing over the
+                site would release them all. The third rests on rung 4,
+                RD-094's first ladder edge and FR-144's count of one for each
+                warning, with rung 2,
+                `Architecture.md § What the tables hold`, which counts what
+                each table takes. The fourth rests on rung 4: FR-126, FR-127,
+                FR-129, FR-130, FR-131, FR-137 and FR-138 each say in
+                `Volatility` that the markings they read are FR-125's, FR-128
+                is the record through which every other reads an area, as
+                RD-094 already used it, and FR-142 the one through which every
+                other reads a site. No Turf mechanic is read and no constant
+                is introduced.
+Affects:        RD-094's second and third ladder edges, superseded. RD-089's
+                (c), superseded where a marked site the file cannot read whole
+                fails the load; that no hull is drawn round a site stands.
+                RD-090's third ladder edge, superseded. FR-144: title,
+                statement, `Verification`, criteria, `Depends-on`,
+                `Volatility`, `Risk` and `Rationale`, and #303 in
+                `Resolved-by`. FR-125: statement, `Depends-on`, `Volatility`
+                and `Rationale`. FR-128: statement, from an area relation to
+                an area feature FR-144 loads past, `Volatility` and
+                `Rationale`. FR-142: statement, `Depends-on`, `Volatility` and
+                `Rationale`. #301, gaining AC14 to AC16, which supersede AC12
+                and AC13. #303, gaining AC20 and AC21, which supersede AC4 and
+                AC13's last case, and FR-144 on its `Resolves:` line.
+                ADR-0009, drafted in PR #306, and
+                `Architecture.md § Loading from the extract the tiles are built from`,
+                edited by it. `README.md`, `INDEX.md` and `TRACEABILITY.md`,
+                recording the pass.
+```
