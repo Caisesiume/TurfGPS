@@ -351,6 +351,10 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 		ex.Areas = append(ex.Areas, area)
 	}
 
+	if len(skips.seen) != 0 {
+		return nil, fmt.Errorf("%s cannot be loaded: %d area(s) cannot be read whole", path, len(skips.seen))
+	}
+
 	return ex, nil
 }
 
