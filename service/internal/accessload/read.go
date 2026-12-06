@@ -328,6 +328,8 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 				return nil, fmt.Errorf("way %d is an area carrying an access key and %w, so its area cannot be drawn", a.id, err)
 			}
 
+			ex.AreaFeatures--
+
 			continue
 		}
 
@@ -340,6 +342,8 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 			if !skipUnreadable(skips, 'r', r.id, r.kind, err) {
 				return nil, fmt.Errorf("relation %d is a type=%s relation carrying an access key and %w, so its area cannot be drawn", r.id, r.kind, err)
 			}
+
+			ex.AreaFeatures--
 
 			continue
 		}
