@@ -69,6 +69,7 @@ func pbFrame(typ string, data []byte) []byte {
 type osmNode struct {
 	id       int64
 	lat, lon float64
+	tags     map[string]string
 }
 
 type osmWay struct {
@@ -124,7 +125,12 @@ func (e constructed) write(t *testing.T) string {
 	var nodes, ways, rels []byte
 
 	for _, n := range e.nodes {
-		msg := append(pbUint(1, pbZig(n.id)), pbUint(8, pbZig(int64(math.Round(n.lat*1e7))))...)
+		msg := pbUint(1, pbZig(n.id))
+		if len(n.tags) != 0 {
+			msg = append(msg, tagFields(n.tags)...)
+		}
+
+		msg = append(msg, pbUint(8, pbZig(int64(math.Round(n.lat*1e7))))...)
 		nodes = append(nodes, pbBytes(1, append(msg, pbUint(9, pbZig(int64(math.Round(n.lon*1e7))))...))...)
 	}
 
@@ -187,8 +193,8 @@ func ringCase(c int, rel map[string]string, members []int, wayTags map[int]map[s
 	lat := 57.100 + 0.002*float64(c)
 
 	e := constructed{nodes: []osmNode{
-		{node301(c, 1), lat, 11.700}, {node301(c, 2), lat, 11.701},
-		{node301(c, 3), lat + 0.001, 11.701}, {node301(c, 4), lat + 0.001, 11.700},
+		{id: node301(c, 1), lat: lat, lon: 11.700}, {id: node301(c, 2), lat: lat, lon: 11.701},
+		{id: node301(c, 3), lat: lat + 0.001, lon: 11.701}, {id: node301(c, 4), lat: lat + 0.001, lon: 11.700},
 	}}
 
 	for k, nodes := range map[int][]int{1: {1, 2, 3}, 2: {3, 4, 1}, 3: {1, 2, 3, 4, 1}} {

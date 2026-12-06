@@ -378,7 +378,7 @@ func TestAnAreaThatCannotBeTakenWholeIsRefused(t *testing.T) {
 		"no way member": {ID: 7, Tags: map[string]string{"type": "multipolygon", "access": "private"},
 			Members: []osmpbf.Member{{Type: osmpbf.MemberNode, Ref: 1}}},
 	} {
-		rels := &relationsPass{members: map[int64]bool{}, skips: newSkipper(nil)}
+		rels := &relationsPass{members: map[int64]bool{}, skips: newSkipper(nil, areaSkipped)}
 
 		if err := rels.Relation(r); err != nil {
 			t.Errorf("an area relation carrying an access key with %s fails the read, want it skipped: %v", name, err)
@@ -390,7 +390,7 @@ func TestAnAreaThatCannotBeTakenWholeIsRefused(t *testing.T) {
 		}
 	}
 
-	rels := &relationsPass{members: map[int64]bool{}, skips: newSkipper(nil)}
+	rels := &relationsPass{members: map[int64]bool{}, skips: newSkipper(nil, areaSkipped)}
 
 	for name, r := range map[string]osmpbf.Relation{
 		// It describes a feature, so it is not old-style, whose relation

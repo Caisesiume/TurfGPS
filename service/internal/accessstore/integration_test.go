@@ -307,7 +307,7 @@ func (fx *fixture) load(t *testing.T) {
 		t.Fatalf("reading the extract: %v", err)
 	}
 
-	rec, err := accessload.Load(context.WithoutCancel(t.Context()), fx.pool, ex)
+	rec, err := accessload.Load(context.WithoutCancel(t.Context()), fx.pool, ex, nil)
 	if err != nil {
 		t.Fatalf("loading the extract: %v", err)
 	}

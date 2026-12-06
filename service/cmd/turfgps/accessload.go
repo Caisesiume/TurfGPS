@@ -36,8 +36,9 @@ import (
 const loadAccessMarkingsCommand = "load-access-markings"
 
 // loadAccessMarkings runs the loader. It logs the extract's SHA-256, the
-// counts it wrote and the count of areas skipped by reason; of a feature it
-// logs only the warning naming each skipped area by id (ADR-0009).
+// counts it wrote and the counts of areas and ways skipped by reason; of a
+// feature it logs only the warning naming each skipped area or way by id
+// (ADR-0009).
 func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	flags := flag.NewFlagSet(loadAccessMarkingsCommand, flag.ContinueOnError)
 	extract := flags.String("extract", "", "the .osm.pbf file the routing tiles are built from")
@@ -69,7 +70,7 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	}
 	defer pool.Close()
 
-	rec, err := accessload.Load(ctx, pool, ex)
+	rec, err := accessload.Load(ctx, pool, ex, slog.Default())
 	if err != nil {
 		return err
 	}
@@ -78,15 +79,15 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 		"extract_sha256", rec.SHA256, "load", rec.ID,
 		"ways", rec.WayRows, "barriers", rec.BarrierRows, "areas", rec.AreaRows,
 		"barrier_ways", rec.BarrierWayRows, "way_exits", rec.WayExitRows,
-		skippedAttr(ex.Skipped))
+		skippedAttr("areas_skipped", rec.AreasSkipped), skippedAttr("ways_skipped", rec.WaysSkipped))
 
 	return nil
 }
 
-// skippedAttr is the load summary's count of the areas skipped, in total and
-// by reason, the reasons sorted, so an operator reads the skip counts beside
-// the load (ADR-0009).
-func skippedAttr(counts map[accessload.SkipReason]int64) slog.Attr {
+// skippedAttr is the load summary's count of the features of one table
+// skipped, under name, in total and by reason, the reasons sorted, so an
+// operator reads the skip counts beside the load (ADR-0009).
+func skippedAttr(name string, counts map[accessload.SkipReason]int64) slog.Attr {
 	var total int64
 
 	attrs := []any{}
@@ -96,5 +97,5 @@ func skippedAttr(counts map[accessload.SkipReason]int64) slog.Attr {
 		attrs = append(attrs, slog.Int64(string(reason), counts[reason]))
 	}
 
-	return slog.Group("areas_skipped", append([]any{slog.Int64("total", total)}, attrs...)...)
+	return slog.Group(name, append([]any{slog.Int64("total", total)}, attrs...)...)
 }

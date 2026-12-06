@@ -209,11 +209,14 @@ jobs:
       # The Go tests that need the schema, executed against it rather than
       # argued: `internal/zonestore`'s, built under the `postgis` tag (#27) —
       # today `FR-023` AC1, the corridor query and the pool it runs under — and
-      # `internal/syncstore`'s write path (#38, #39). A scratch database in
+      # `internal/syncstore`'s write path (#38, #39), and the access-marking
+      # writer's skip of an area PostGIS draws nothing from (`internal/
+      # accessload`, ADR-0009), which loads into a database of its own it
+      # creates from `migrations/` and drops. A scratch database in
       # this job's container gets `migrations/` applied by psql, the tests run
-      # against it with the race detector, and it is dropped. Both packages
-      # write `zone` and refuse a copy that already holds rows, so they run one
-      # at a time (-p 1); each empties what it wrote. Both steps run whatever
+      # against it with the race detector, and it is dropped. Both zone
+      # packages write `zone` and refuse a copy that already holds rows, so the
+      # packages run one at a time (-p 1); each empties what it wrote. Both steps run whatever
       # the step above concluded: the scratch database is one the rollbacks
       # above never touch.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -231,7 +234,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           db=turfgps_postgis_tests
-          pkgs=(./internal/zonestore ./internal/syncstore)
+          pkgs=(./internal/zonestore ./internal/syncstore ./internal/accessload)
           psql -v ON_ERROR_STOP=1 -q -d postgres -c "CREATE DATABASE \"$db\" TEMPLATE template0"
           trap 'psql -q -d postgres -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)"' EXIT
           find migrations -maxdepth 1 -type f -name '[0-9]*.sql' ! -name '*.verify.sql' ! -name '*.down.sql' | sort |

@@ -261,3 +261,119 @@ func TestAnAreaThatCannotBeReadWholeIsSkippedWithAWarning(t *testing.T) {
 		holdMarked(t, "a closed way of two distinct nodes", ex, way301(29, 4), "access", "private")
 	})
 }
+
+// withWay is case c's square, node 2 a barrier carrying access=no, and way 5
+// carrying the note and tags through nodes, which node 9, never written, may
+// be among.
+func withWay(c int, tags map[string]string, nodes ...int) constructed {
+	e := ringCase(c, nil, nil, nil)
+	e.nodes[1].tags = map[string]string{"barrier": "gate", "access": "no"}
+
+	w := osmWay{id: way301(c, 5), tags: map[string]string{"note": note301}}
+	maps.Copy(w.tags, tags)
+
+	for _, n := range nodes {
+		w.nodes = append(w.nodes, node301(c, n))
+	}
+
+	e.ways = append(e.ways, w)
+
+	return e
+}
+
+// The tags of #301's AC15 road and AC14 closed way.
+var (
+	markedRoad = map[string]string{"highway": "service", "access": "private"}
+	markedArea = map[string]string{"access": "private"}
+)
+
+// TestAWayWhoseGeometryCannotBeBuiltIsSkippedWithAWarning holds #301's AC15
+// and AC14's second case at the reader (`RD-095`, ADR-0009, the Owner's second
+// decision on PR #306): a way carrying a key that
+// names a node the file does not hold, or has fewer than two nodes, is skipped
+// with one warning naming it, the reason and the node, and the load
+// continues; it leaves the count of ways read, so the writer's check still
+// holds every way taken. A barrier on it keeps its own row and its pair with
+// the way, by their ids. A closed way that is an area as well is skipped from
+// both tables, with one warning for each. The same extract made whole is read
+// with the way taken and nothing logged, so the warning is the class's.
+func TestAWayWhoseGeometryCannotBeBuiltIsSkippedWithAWarning(t *testing.T) {
+	t.Parallel()
+
+	road, area := markedRoad, markedArea
+
+	for _, tc := range []struct {
+		name          string
+		c             int
+		whole, broken constructed
+		reason        SkipReason
+		member        int64
+		isArea        bool
+	}{
+		{"a road naming a node the file does not hold", 30, withWay(30, road, 1, 2, 3), withWay(30, road, 1, 2, 9), SkipMissingNode, node301(30, 9), false},
+		{"a road of one node", 31, withWay(31, road, 1, 2), withWay(31, road, 2), SkipTooFewNodes, 0, false},
+		{"a closed way that is an area, naming a node the file does not hold", 32, withWay(32, area, 1, 2, 3, 4, 1), withWay(32, area, 1, 2, 9, 4, 1), SkipMissingNode, node301(32, 9), true},
+	} {
+		id, barrier := way301(tc.c, 5), node301(tc.c, 2)
+
+		ex, logged, err := readLogged(tc.whole.write(t))
+		if err != nil || len(logged) != 0 || !slices.ContainsFunc(ex.Ways, func(w Way) bool { return w.ID == id }) {
+			t.Fatalf("%s: the premise does not hold: the extract made whole is not read with way %d taken and nothing logged: %v, %+v", tc.name, id, err, logged)
+		}
+
+		ex, logged, err = readLogged(tc.broken.write(t))
+		if err != nil {
+			t.Errorf("%s: the extract is refused, want it read with way %d skipped: %v", tc.name, id, err)
+
+			continue
+		}
+
+		if slices.ContainsFunc(ex.Ways, func(w Way) bool { return w.ID == id }) {
+			t.Errorf("%s: way %d is read into access_way, want it skipped and not stored", tc.name, id)
+		}
+
+		if ex.WayFeatures != int64(len(ex.Ways)) {
+			t.Errorf("%s: %d way features are counted for %d ways read, so the writer would refuse the load", tc.name, ex.WayFeatures, len(ex.Ways))
+		}
+
+		if !maps.Equal(ex.SkippedWays, map[SkipReason]int64{tc.reason: 1}) {
+			t.Errorf("%s: the skipped ways are counted as %v, want %s once", tc.name, ex.SkippedWays, tc.reason)
+		}
+
+		wantAreas, wantLogged := map[SkipReason]int64{}, 1
+		if tc.isArea {
+			wantAreas, wantLogged = map[SkipReason]int64{tc.reason: 1}, 2
+		}
+
+		if !maps.Equal(ex.Skipped, wantAreas) || slices.ContainsFunc(ex.Areas, func(a Area) bool { return a.ID == id }) || ex.AreaFeatures != int64(len(ex.Areas)) {
+			t.Errorf("%s: the skipped areas are counted as %v with %d areas counted for %d read, want %v", tc.name, ex.Skipped, ex.AreaFeatures, len(ex.Areas), wantAreas)
+		}
+
+		if len(logged) != wantLogged {
+			t.Errorf("%s: the read logged %d records, want %d: %+v", tc.name, len(logged), wantLogged, logged)
+		}
+
+		for _, w := range logged {
+			for key, v := range map[string]any{"osm_type": "way", "osm_id": id, "reason": string(tc.reason), "member": tc.member} {
+				if got, ok := w.attrs[key]; w.level != slog.LevelWarn || !ok || got.Any() != v {
+					t.Errorf("%s: the %s warning's %s is %v, want %v", tc.name, w.level, key, got, v)
+				}
+			}
+
+			for key, v := range w.attrs {
+				if v.Kind() == slog.KindFloat64 || strings.Contains(v.String(), "57.1") || strings.Contains(v.String(), "11.70") {
+					t.Errorf("%s: the warning's %s is %v, which carries a coordinate", tc.name, key, v)
+				}
+			}
+		}
+
+		b := slices.IndexFunc(ex.Barriers, func(b Barrier) bool { return b.ID == barrier })
+		if b < 0 || ex.Barriers[b].Values[slices.Index(Keys[:], "access")] == nil || *ex.Barriers[b].Values[slices.Index(Keys[:], "access")] != "no" {
+			t.Errorf("%s: barrier %d on way %d is not read with access=no, want it kept with its own marking", tc.name, barrier, id)
+		}
+
+		if !slices.Contains(ex.BarrierWays, Pair{Way: id, Node: barrier}) {
+			t.Errorf("%s: barrier %d is not paired with way %d, want the pair kept by their ids", tc.name, barrier, id)
+		}
+	}
+}

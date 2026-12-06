@@ -9,11 +9,28 @@
 //
 // A FEATURE LOST ON LOAD FAILS THE LOAD. The reader counts every feature it
 // takes as it reads it, and the writer records that count beside the rows each
-// table received; the load record's CHECK refuses a row where the two differ,
-// and a way whose geometry cannot be built from the file fails the read before
-// anything is written. A failed load writes nothing: the previous load stays
-// current, or none is. An area the reader cannot take whole is the exception:
-// it is skipped and counted apart, never counted as taken (below).
+// table received; the load record's CHECK refuses a row where the two differ.
+// A failed load writes nothing: the previous load stays current, or none is.
+// A feature the file does not hold whole is the exception (ADR-0009, the
+// Owner's decisions on PR #306): an area the reader cannot take whole, an area
+// read whole that PostGIS draws nothing from (write.go), and a way whose
+// geometry cannot be built are each skipped with one warning and counted
+// apart by reason, never counted as taken, so the count still catches a
+// feature lost after it was taken (below).
+//
+// A WAY WHOSE GEOMETRY CANNOT BE BUILT — one naming a node the file does not
+// hold, or one of fewer than two nodes — is not stored in access_way, whose
+// geometry is required. The routing engine builds no edge from such a way
+// either (Valhalla 3.9.1 drops a way of fewer than two nodes,
+// `src/mjolnir/pbfgraphparser.cc` lines 2361–2365, and builds no edge from a
+// way any of whose nodes has no coordinate, `src/mjolnir/graphbuilder.cc`
+// lines 241–255), so no leg built on tiles from the same file runs along it
+// and the route check, which reads a way's marking by the way ids of a leg's
+// edges, has no id of it to read. A barrier node on it keeps its row and its
+// pair with the way, by their ids. Its marking is lost where the route check
+// reads by position: a gap's segment near it (`Architecture.md § The route
+// check`, step 5) and the run's network, which then reads a highway way among
+// the skipped ones as unmarked and ends a run sooner, a smaller least run.
 //
 // IT IS NEVER ON A REQUEST PATH. `cmd/accessload` runs it; nothing the request
 // surface imports reaches it.
@@ -127,6 +144,10 @@ type Area struct {
 
 	Values Values
 
+	// Kind is a relation's type, and empty for a closed way: the warning
+	// naming an area the writer skips carries it.
+	Kind string
+
 	// Lines is the area's linework: the closed way itself, or each way the
 	// relation names, in member order.
 	Lines []Line
@@ -162,12 +183,18 @@ type Extract struct {
 
 	// WayFeatures, BarrierFeatures and AreaFeatures are the counts of
 	// features in the file carrying any of the keys, counted as they were
-	// read; AreaFeatures counts only the areas read whole.
+	// read; WayFeatures counts only the ways whose geometry was built, and
+	// AreaFeatures only the areas read whole.
 	WayFeatures, BarrierFeatures, AreaFeatures int64
 
 	// Skipped counts, by reason, the areas the reader could not take whole
 	// and skipped, each logged once as a warning (ADR-0009).
 	Skipped map[SkipReason]int64
+
+	// SkippedWays counts, by reason, the ways carrying a key whose geometry
+	// could not be built, each skipped and logged once as a warning
+	// (ADR-0009).
+	SkippedWays map[SkipReason]int64
 }
 
 // SkipReason is why an area was skipped: the operator's count and the
@@ -200,12 +227,28 @@ const (
 	// SkipDegenerateRing: a closed way, or a member way, has too few nodes
 	// to enclose anything.
 	SkipDegenerateRing SkipReason = "degenerate_ring"
+
+	// SkipNotDrawn: an area read whole whose linework PostGIS draws no area
+	// from (write.go).
+	SkipNotDrawn SkipReason = "not_drawn"
+
+	// SkipTooFewNodes: a way carrying a key has fewer than two nodes, so no
+	// line can be built from it. A way naming a node the file does not hold
+	// is skipped as SkipMissingNode.
+	SkipTooFewNodes SkipReason = "too_few_nodes"
 )
 
-// skipper logs and counts the skipped areas, each once, whatever number of
-// reasons it has: the first found is the one named.
+// The warnings a skip logs, one for each table a feature is skipped from.
+const (
+	areaSkipped = "an area the loader cannot read whole is skipped and not stored; the ways carrying a key keep their own markings (ADR-0009)"
+	waySkipped  = "a way carrying an access key whose geometry cannot be built is skipped and not stored; the routing engine builds no edge from it, and its barriers keep their own markings (ADR-0009)"
+)
+
+// skipper logs and counts the features skipped from one table, each once,
+// whatever number of reasons it has: the first found is the one named.
 type skipper struct {
 	log    *slog.Logger
+	msg    string
 	seen   map[skipped]bool
 	counts map[SkipReason]int64
 }
@@ -216,17 +259,17 @@ type skipped struct {
 	id  int64
 }
 
-func newSkipper(log *slog.Logger) *skipper {
+func newSkipper(log *slog.Logger, msg string) *skipper {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 
-	return &skipper{log: log, seen: map[skipped]bool{}, counts: map[SkipReason]int64{}}
+	return &skipper{log: log, msg: msg, seen: map[skipped]bool{}, counts: map[SkipReason]int64{}}
 }
 
-// skip records that the area typ/id is not stored, for reason, naming the
-// member it concerns; a second call for the same area does nothing. The
-// warning carries ids and no coordinate.
+// skip records that the feature typ/id is not stored, for reason, naming the
+// member or node it concerns; a second call for the same feature does nothing.
+// The warning carries ids and no coordinate.
 func (s *skipper) skip(typ byte, id int64, kind string, reason SkipReason, member int64, detail string) {
 	k := skipped{typ, id}
 	if s.seen[k] {
@@ -241,12 +284,12 @@ func (s *skipper) skip(typ byte, id int64, kind string, reason SkipReason, membe
 		osmType = "way"
 	}
 
-	s.log.Warn("an area the loader cannot read whole is skipped and not stored; the ways carrying a key keep their own markings (ADR-0009)",
+	s.log.Warn(s.msg,
 		"osm_type", osmType, "osm_id", id, "type", kind, "reason", string(reason), "member", member, "detail", detail)
 }
 
-// unreadable is why an area cannot be drawn: its reason and the member it
-// concerns.
+// unreadable is why a feature's geometry cannot be built: its reason and the
+// member or node it concerns.
 type unreadable struct {
 	reason SkipReason
 	member int64
@@ -259,14 +302,16 @@ func cannotDraw(reason SkipReason, member int64, format string, args ...any) err
 	return &unreadable{reason: reason, member: member, msg: fmt.Sprintf(format, args...)}
 }
 
-// ReadFile reads the extract at path, logging to log each area it skips; a nil
-// log discards them, and Extract.Skipped counts them either way. The file is
+// ReadFile reads the extract at path, logging to log each area and way it
+// skips; a nil log discards them, and Extract.Skipped and Extract.SkippedWays
+// count them either way. The file is
 // read three times — the area relations decide which member ways' nodes are
 // kept, and the ways the tables take decide which node coordinates are — and
 // every read must hash to the same SHA-256, so a file replaced between them
 // fails the read.
 func ReadFile(path string, log *slog.Logger) (*Extract, error) {
-	skips := newSkipper(log)
+	skips := newSkipper(log, areaSkipped)
+	waySkips := newSkipper(log, waySkipped)
 	rels := &relationsPass{members: map[int64]bool{}, oldStyle: map[int64][]oldStyleRelation{}, skips: skips}
 
 	sha, err := readHashed(path, rels)
@@ -303,16 +348,21 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 		BarrierFeatures: second.barrierFeatures,
 		AreaFeatures:    int64(len(first.areaWays) + len(rels.areas)),
 		Skipped:         skips.counts,
+		SkippedWays:     waySkips.counts,
 	}
 
+	// A way whose geometry cannot be built is skipped and leaves the count of
+	// ways read, as an area that cannot be drawn does below.
 	for _, w := range first.ways {
-		lons, lats, err := second.line(w.Nodes)
+		lons, lats, err := second.wayLine(w.ID, w.Nodes)
 		if err != nil {
-			return nil, fmt.Errorf("way %d carries an access key and %w, so its geometry cannot be built", w.ID, err)
-		}
+			if !skipUnreadable(waySkips, 'w', w.ID, "", err) {
+				return nil, fmt.Errorf("way %d carries an access key and %w, so its geometry cannot be built", w.ID, err)
+			}
 
-		if len(w.Nodes) < 2 {
-			return nil, fmt.Errorf("way %d carries an access key and has %d node(s), so its geometry cannot be built", w.ID, len(w.Nodes))
+			ex.WayFeatures--
+
+			continue
 		}
 
 		w.Lons, w.Lats = lons, lats
@@ -778,14 +828,25 @@ func (p *nodesPass) Way(w osmpbf.Way) error {
 
 func (p *nodesPass) Relation(osmpbf.Relation) error { return p.at(2, "relation") }
 
-// line returns the coordinates of the nodes, in their order.
+// wayLine is a way's line, refused where it has fewer than two nodes or names
+// a node the file does not hold.
+func (p *nodesPass) wayLine(id int64, nodes []int64) (lons, lats []float64, err error) {
+	if len(nodes) < 2 {
+		return nil, nil, cannotDraw(SkipTooFewNodes, 0, "has %d node(s), too few for a line", len(nodes))
+	}
+
+	return p.line(nodes)
+}
+
+// line returns the coordinates of the nodes, in their order, refused with
+// SkipMissingNode, naming the node, where the file does not hold one.
 func (p *nodesPass) line(nodes []int64) (lons, lats []float64, err error) {
 	lons, lats = make([]float64, len(nodes)), make([]float64, len(nodes))
 
 	for i, n := range nodes {
 		c, ok := p.coords[n]
 		if !ok {
-			return nil, nil, fmt.Errorf("references node %d, which the file does not hold", n)
+			return nil, nil, cannotDraw(SkipMissingNode, n, "references node %d, which the file does not hold", n)
 		}
 
 		lons[i], lats[i] = c[0], c[1]
@@ -796,7 +857,7 @@ func (p *nodesPass) line(nodes []int64) (lons, lats []float64, err error) {
 
 // wayArea is a closed way's area, refused where its nodes are not all in the
 // file or are too few to enclose anything: a ring of fewer than three distinct
-// nodes encloses nothing. ReadFile skips an area refused for the second.
+// nodes encloses nothing. ReadFile skips an area refused for either.
 func (p *nodesPass) wayArea(a areaWay) (Area, error) {
 	if len(a.nodes) < 4 {
 		return Area{}, cannotDraw(SkipDegenerateRing, a.id, "is closed with %d node(s), too few to enclose an area", len(a.nodes))
@@ -818,7 +879,7 @@ func (p *nodesPass) wayArea(a areaWay) (Area, error) {
 // every member way's linework is taken, an inner ring's included (write.go).
 // ReadFile skips an area refused here (ADR-0009).
 func (p *nodesPass) relationArea(r areaRelation, memberNodes map[int64][]int64) (Area, error) {
-	area := Area{Type: 'r', ID: r.id, Values: r.values}
+	area := Area{Type: 'r', ID: r.id, Kind: r.kind, Values: r.values}
 	ends := map[int64]int{}
 
 	for _, id := range r.ways {
