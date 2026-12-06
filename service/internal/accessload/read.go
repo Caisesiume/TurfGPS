@@ -559,17 +559,6 @@ func (p *waysPass) Way(w osmpbf.Way) error {
 	// Owner's decision on PR #306). Only a marked member that is neither an
 	// area nor a road can hold the marking of the area the relation draws.
 	if _, road := w.Tags["highway"]; road {
-		// RED RUN — not for merge: a road member lifts the missing-way failure.
-		// Each p.oldStyle entry holds a copy of its relation taken as its ways
-		// were being named, so the relation is matched by id over every member.
-		for _, r := range p.oldStyle[w.ID] {
-			for m, rs := range p.oldStyle {
-				if slices.ContainsFunc(rs, func(o oldStyleRelation) bool { return o.id == r.id }) {
-					p.oldStyleSeen[m] = true
-				}
-			}
-		}
-
 		return nil
 	}
 
