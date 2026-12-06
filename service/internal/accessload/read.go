@@ -671,16 +671,6 @@ func (p *waysPass) Way(w osmpbf.Way) error {
 
 	p.keep(w.Nodes)
 
-	if _, ok := p.oldStyle[w.ID]; ok && !isArea(w) {
-		if _, road := w.Tags["highway"]; !road {
-			for _, r := range p.oldStyle[w.ID] {
-				p.skips.skip('r', r.id, r.kind, SkipOldStyleMarkedMember, w.ID, "")
-			}
-
-			return nil
-		}
-	}
-
 	p.ways = append(p.ways, Way{ID: w.ID, Values: v, Nodes: slices.Clone(w.Nodes)})
 
 	if isArea(w) {
