@@ -219,10 +219,6 @@ func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, log *slog.Logger
 	// warning, as an area the reader could not take whole is (ADR-0009), and
 	// leaves the count of areas taken; the record's own CHECK then refuses
 	// counts that differ for any other reason, and this says which.
-	if rec.AreaRows != ex.AreaFeatures { // RED RUN: an area PostGIS draws nothing from fails the load again
-		return Record{}, fmt.Errorf("a feature was lost on load: %d areas read and %d drawn", ex.AreaFeatures, rec.AreaRows)
-	}
-
 	if rec.AreaRows != ex.AreaFeatures {
 		undrawn, err := undrawnIn(ctx, tx)
 		if err != nil {
