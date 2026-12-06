@@ -93,7 +93,6 @@ func skippedAttr(counts map[accessload.SkipReason]int64) slog.Attr {
 
 	for _, reason := range slices.Sorted(maps.Keys(counts)) {
 		total += counts[reason]
-		attrs = append(attrs, slog.Int64(string(reason), counts[reason]))
 	}
 
 	return slog.Group("areas_skipped", append([]any{slog.Int64("total", total)}, attrs...)...)
