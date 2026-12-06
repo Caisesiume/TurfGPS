@@ -273,8 +273,12 @@ func undrawnIn(ctx context.Context, tx pgx.Tx) ([]skipped, error) {
 			id  int64
 		)
 
-		if err := row.Scan(&typ, &id); err != nil || len(typ) != 1 {
-			return skipped{}, fmt.Errorf("an area not drawn reads as %q %d: %w", typ, id, err)
+		if err := row.Scan(&typ, &id); err != nil {
+			return skipped{}, err
+		}
+
+		if len(typ) != 1 {
+			return skipped{}, fmt.Errorf("an area not drawn reads as osm_type %q, id %d", typ, id)
 		}
 
 		return skipped{typ: typ[0], id: id}, nil
