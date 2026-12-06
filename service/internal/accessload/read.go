@@ -30,8 +30,8 @@
 // too few nodes to enclose anything. Node members are not linework and are
 // passed over: they enclose nothing under any reading.
 //
-// AN OLD-STYLE AREA RELATION FAILS THE READ (#301, `RD-087`). In the older
-// tagging an area relation carries no key that defines a feature and the
+// AN OLD-STYLE AREA RELATION FAILS THE READ (#301, `RD-087`, whose
+// interpretation `RD-093` supersedes). In the older tagging an area relation carries no key that defines a feature and the
 // feature's tags sit on its ring's ways. Where those are ways this reader
 // takes neither as areas nor as roads, the marking would be read as a way's
 // and the area the relation draws as no area at all, so the unmarked ways
@@ -178,7 +178,7 @@ func ReadFile(path string) (*Extract, error) {
 	}
 
 	if len(first.oldStyleFound) != 0 {
-		return nil, fmt.Errorf("%s cannot be loaded: %d member way(s) of an old-style area relation carry the marking of the area the relation draws, which would be loaded as unmarked (#301, RD-087): %s",
+		return nil, fmt.Errorf("%s cannot be loaded: %d member way(s) of an old-style area relation carry the marking of the area the relation draws, which would be loaded as unmarked (#301, RD-087, RD-093): %s",
 			path, len(first.oldStyleFound), strings.Join(first.oldStyleFound, "; "))
 	}
 
@@ -376,8 +376,8 @@ var featureKeys = map[string]bool{
 }
 
 // oldStyleTags reports whether an area relation's tags are those of the older
-// tagging, which puts the feature's tags on its ring's ways (`RD-087`): it
-// carries no key that defines a feature (featureKeys). Such a relation
+// tagging, which puts the feature's tags on its ring's ways (`RD-087`,
+// `RD-093`): it carries no key that defines a feature (featureKeys). Such a relation
 // describes no feature of its own, so a member way carrying an access key and
 // taken neither as an area nor as a road (one carrying `highway`, whose
 // marking is its own, the Owner's decision on PR #306) marks the area the

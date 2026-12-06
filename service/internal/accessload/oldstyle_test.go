@@ -221,8 +221,8 @@ func ringCase(c int, rel map[string]string, members []int, wayTags map[int]map[s
 	return e
 }
 
-// TestAnOldStyleAreaRelationFailsTheRead holds #301's AC1 and AC2 (`RD-087`):
-// an area relation carrying no key that defines a feature, one of whose member
+// TestAnOldStyleAreaRelationFailsTheRead holds #301's AC1 and AC2 (`RD-087`,
+// `RD-093`): an area relation carrying no key that defines a feature, one of whose member
 // ways carries an access key and is neither an area nor a road, fails the
 // read with a message naming both; the N1 cases are the sentinel's on PR #306.
 // AC2's third case, a marked open `highway=service` member, reads since the
@@ -466,101 +466,132 @@ func TestARoadBesideAMarkedNonRoadMemberFailsTheRead(t *testing.T) {
 	}
 }
 
-// TestAnOldStyleAreaRelationMissingAMemberFailsTheRead holds the lead's
-// ruling on PR #306: an old-style area relation naming a way the file does not
-// hold, as one clipped at the extract's edge may, fails the read, naming the
-// relation and the way. The missing way cannot be checked for a marking and may
-// be the one carrying it, so the read fails closed, as it does on a missing
-// member of a relation carrying a key. The same extract holding the way, which
-// carries no key, is read whole, so the failure is the missing way's.
+// TestAnOldStyleAreaRelationMissingAMemberFailsTheRead holds #301's AC8
+// (`RD-093`, the lead's ruling on PR #306): an old-style area relation naming a
+// way the file does not hold, as one clipped at the extract's edge may, fails
+// the read, naming the relation and the way. The missing way cannot be checked
+// for a marking and may be the one carrying it, so the read fails closed, as it
+// does on a missing member of a relation carrying a key. Case 6's held way
+// carries no key; case 17's is a road carrying `access=private`, whose marking
+// is its own and which lifts no failure (`RD-093`, the second ladder edge). The
+// same extract holding the way is read whole, so the failure is the missing
+// way's.
 func TestAnOldStyleAreaRelationMissingAMemberFailsTheRead(t *testing.T) {
 	t.Parallel()
 
-	whole := ringCase(6, map[string]string{"type": "multipolygon"}, []int{1, 2}, nil)
+	for _, tc := range []struct {
+		name string
+		c    int
+		way1 map[string]string
+	}{
+		{"AC8: the held way carries no access key", 6, nil},
+		{"AC8: the held way is a road carrying access=private", 17, map[string]string{"highway": "service", "access": "private"}},
+	} {
+		whole := ringCase(tc.c, map[string]string{"type": "multipolygon"}, []int{1, 2}, map[int]map[string]string{1: tc.way1})
 
-	if _, err := ReadFile(whole.write(t)); err != nil {
-		t.Fatalf("the premise does not hold: the extract holding every member way is refused: %v", err)
-	}
-
-	clipped := whole
-	clipped.ways = slices.DeleteFunc(slices.Clone(whole.ways), func(w osmWay) bool { return w.id == way301(6, 2) })
-
-	ex, err := ReadFile(clipped.write(t))
-	if err == nil {
-		t.Fatalf("the extract missing member way %d of old-style relation %d is read, with %d areas and %d ways, want it refused",
-			way301(6, 2), rel301(6), len(ex.Areas), len(ex.Ways))
-	}
-
-	t.Logf("%v", err)
-
-	if ex != nil {
-		t.Errorf("a refused read returned an extract, which a load could write")
-	}
-
-	for _, want := range []string{fmt.Sprintf("relation %d ", rel301(6)), fmt.Sprintf("names way %d, which the file does not hold", way301(6, 2))} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the read fails with %q, which does not name %q", err, strings.TrimSpace(want))
+		if _, err := ReadFile(whole.write(t)); err != nil {
+			t.Fatalf("%s: the premise does not hold: the extract holding every member way is refused: %v", tc.name, err)
 		}
-	}
 
-	if strings.Contains(err.Error(), fmt.Sprintf("way %d,", way301(6, 1))) {
-		t.Errorf("the read fails with %q, which names member way %d, which the file holds", err, way301(6, 1))
+		clipped := whole
+		clipped.ways = slices.DeleteFunc(slices.Clone(whole.ways), func(w osmWay) bool { return w.id == way301(tc.c, 2) })
+
+		ex, err := ReadFile(clipped.write(t))
+		if err == nil {
+			t.Errorf("%s: the extract missing member way %d of old-style relation %d is read, with %d areas and %d ways, want it refused",
+				tc.name, way301(tc.c, 2), rel301(tc.c), len(ex.Areas), len(ex.Ways))
+
+			continue
+		}
+
+		t.Logf("%s: %v", tc.name, err)
+
+		if ex != nil {
+			t.Errorf("%s: a refused read returned an extract, which a load could write", tc.name)
+		}
+
+		for _, want := range []string{fmt.Sprintf("relation %d ", rel301(tc.c)), fmt.Sprintf("names way %d, which the file does not hold", way301(tc.c, 2))} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the read fails with %q, which does not name %q", tc.name, err, strings.TrimSpace(want))
+			}
+		}
+
+		if strings.Contains(err.Error(), fmt.Sprintf("way %d", way301(tc.c, 1))) {
+			t.Errorf("%s: the read fails with %q, which names member way %d, which the file holds", tc.name, err, way301(tc.c, 1))
+		}
 	}
 }
 
-// TestAnOldStyleAreaRelationNamingARelationFailsTheRead holds the sentinel's
-// N2 on PR #306 and the lead's ruling on it: an old-style area relation naming
-// a relation as a member fails the read, naming both, as a relation carrying a
-// key does. The guard checks the ways an old-style relation names, not a
-// member relation's, and a marking on those may be the area's. Case 12's
-// relation names relation 9×10¹⁸ + 3,013, a `type=collection` naming case 12's
-// ways, so the marking sits on a way of the member relation's; no case 13 is
-// built. The extract without case 12's relation, and with it describing a
-// feature of its own, are each read, so the failure is the old-style rule's.
+// TestAnOldStyleAreaRelationNamingARelationFailsTheRead holds #301's AC7
+// (`RD-093`, the sentinel's N2 on PR #306 and the lead's ruling on it): an
+// old-style area relation naming a relation as a member fails the read, naming
+// both, as a relation carrying a key does. The guard checks the ways an
+// old-style relation names, not a member relation's, and a marking on those may
+// be the area's. Case 12's relation names relation 9×10¹⁸ + 3,013, a
+// `type=collection` naming case 12's ways, so the marking sits on a way of the
+// member relation's. Case 18's is the same but that its one member way carrying
+// an access key is a road, `highway=service` and `access=private`, which the
+// relation also names directly, so a road member lifting the failure, against
+// the second ladder edge, is caught whichever way it reaches the guard; its
+// member relation is 9×10¹⁸ + 3,029. No case 13 or 19 is built. The extract
+// without the case's relation, and with it describing a feature of its own,
+// are each read, so the failure is the old-style rule's.
 func TestAnOldStyleAreaRelationNamingARelationFailsTheRead(t *testing.T) {
 	t.Parallel()
 
-	sub := osmRelation{id: rel301(13), tags: map[string]string{"type": "collection"}, ways: []int64{way301(12, 1), way301(12, 2)}}
+	for _, tc := range []struct {
+		name   string
+		c, sub int
+		way1   map[string]string
+		direct []int64
+	}{
+		{"AC7: the marked way of the member relation carries no highway key", 12, 13, map[string]string{"access": "private"}, nil},
+		{"AC7: the marked member way is a road", 18, 19, map[string]string{"highway": "service", "access": "private"}, []int64{way301(18, 1)}},
+	} {
+		sub := osmRelation{id: rel301(tc.sub), tags: map[string]string{"type": "collection"}, ways: []int64{way301(tc.c, 1), way301(tc.c, 2)}}
 
-	with := func(tags map[string]string) constructed {
-		e := ringCase(12, nil, nil, map[int]map[string]string{1: {"access": "private"}})
-		if tags != nil {
-			e.rels = append(e.rels, osmRelation{id: rel301(12), tags: tags, relations: []int64{rel301(13)}})
+		with := func(tags map[string]string) constructed {
+			e := ringCase(tc.c, nil, nil, map[int]map[string]string{1: tc.way1})
+			if tags != nil {
+				e.rels = append(e.rels, osmRelation{id: rel301(tc.c), tags: tags, ways: tc.direct, relations: []int64{rel301(tc.sub)}})
+			}
+
+			e.rels = append(e.rels, sub)
+
+			return e
 		}
 
-		e.rels = append(e.rels, sub)
+		alone, err := ReadFile(with(nil).write(t))
+		if err != nil {
+			t.Fatalf("%s: the premise does not hold: the extract without relation %d is refused: %v", tc.name, rel301(tc.c), err)
+		}
 
-		return e
-	}
+		if !slices.ContainsFunc(alone.Ways, func(w Way) bool { return w.ID == way301(tc.c, 1) }) {
+			t.Fatalf("%s: the premise does not hold: way %d is not read as a way carrying an access key", tc.name, way301(tc.c, 1))
+		}
 
-	alone, err := ReadFile(with(nil).write(t))
-	if err != nil {
-		t.Fatalf("the premise does not hold: the extract without relation %d is refused: %v", rel301(12), err)
-	}
+		if _, err := ReadFile(with(map[string]string{"type": "multipolygon", "landuse": "residential"}).write(t)); err != nil {
+			t.Fatalf("%s: the premise does not hold: the extract with relation %d describing a feature is refused: %v", tc.name, rel301(tc.c), err)
+		}
 
-	if !slices.ContainsFunc(alone.Ways, func(w Way) bool { return w.ID == way301(12, 1) }) {
-		t.Fatalf("the premise does not hold: way %d is not read as a way carrying an access key", way301(12, 1))
-	}
+		ex, err := ReadFile(with(map[string]string{"type": "multipolygon"}).write(t))
+		if err == nil {
+			t.Errorf("%s: the extract whose old-style relation %d names relation %d is read, with %d areas and %d ways, want it refused",
+				tc.name, rel301(tc.c), rel301(tc.sub), len(ex.Areas), len(ex.Ways))
 
-	if _, err := ReadFile(with(map[string]string{"type": "multipolygon", "landuse": "residential"}).write(t)); err != nil {
-		t.Fatalf("the premise does not hold: the extract with relation %d describing a feature is refused: %v", rel301(12), err)
-	}
+			continue
+		}
 
-	ex, err := ReadFile(with(map[string]string{"type": "multipolygon"}).write(t))
-	if err == nil {
-		t.Fatalf("the extract whose old-style relation %d names relation %d is read, with %d areas and %d ways, want it refused",
-			rel301(12), rel301(13), len(ex.Areas), len(ex.Ways))
-	}
+		t.Logf("%s: %v", tc.name, err)
 
-	t.Logf("%v", err)
+		if ex != nil {
+			t.Errorf("%s: a refused read returned an extract, which a load could write", tc.name)
+		}
 
-	if ex != nil {
-		t.Errorf("a refused read returned an extract, which a load could write")
-	}
-
-	for _, want := range []string{fmt.Sprintf("relation %d ", rel301(12)), fmt.Sprintf("names relation %d as a member", rel301(13))} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the read fails with %q, which does not name %q", err, strings.TrimSpace(want))
+		for _, want := range []string{fmt.Sprintf("relation %d ", rel301(tc.c)), fmt.Sprintf("names relation %d as a member", rel301(tc.sub))} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the read fails with %q, which does not name %q", tc.name, err, strings.TrimSpace(want))
+			}
 		}
 	}
 }
