@@ -310,11 +310,13 @@ the engine (`/locate`) which, and requires that at least one is mapped to J.
 ### #301's cases — not in this file
 
 #301's criteria name area relations of the older tagging, whose marking sits
-on a member way, and area relations the loader cannot read whole; since
-ADR-0009 each is skipped with a warning and the load continues. None of #301's
-cases is in this file: each test counts the warnings its own case logs, so
-`../../accessload/oldstyle_test.go` and `../../accessload/skip_test.go` write
-each into an extract of its own and read it with the loader's reader. Their ids are a range of their own
+on a member way, area relations and closed ways the loader cannot read whole
+or draw, and ways whose geometry cannot be built; since ADR-0009 each is
+skipped with a warning and the load continues. None of #301's cases is in this
+file: each test counts the warnings its own case logs, so
+`../../accessload/oldstyle_test.go`, `../../accessload/skip_test.go` and
+`../../accessload/write_postgis_test.go` write each into an extract of its own
+and read it with the loader's reader, the last loading it into PostGIS too. Their ids are a range of their own
 all the same, so that no later story's synthetic cases take it: nodes
 9×10¹⁸ + 301,000 + 100c + k, ways 9×10¹⁸ + 30,100 + 20c + k and relations
 9×10¹⁸ + 3,010 + c, and every way carries
