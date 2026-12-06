@@ -4740,3 +4740,161 @@ Affects:        RD-087's interpretation, superseded where it lists the tags a
                 edited by PR #306, which cites RD-087 and is to cite this
                 entry. `README.md`, recording the pass.
 ```
+
+## RD-094 — Does an area relation the access-marking load cannot read whole fail the load, or is it passed over? (supersedes the fail-the-load parts of RD-087's and RD-093's interpretations, and corrects RD-093's provenance)
+
+```
+Date:           2026-12-06
+Decided-by:     The Owner, on PR #306, which builds #301, through
+                AskUserQuestion and against the lead's recommendation, posted
+                by the lead at
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7458594087,
+                verbatim: "Owner decision (AskUserQuestion, 2026-12-06),
+                verbatim option **"Skip them, log a warning"**, whose
+                description read: "Every country loads, but a private area we
+                couldn't read becomes routable. Not recommended: unsafe." This
+                was chosen against the lead's recommendation." The lead's
+                reading of its scope, in the same comment, verbatim: "Lead
+                reading of its scope (p_true 0.8): an area relation the loader
+                cannot read whole (old-style, a relation member, a missing
+                member way, a ring that does not close, no way) no longer
+                fails the load. Its area is not stored, and one warning naming
+                the relation id and the reason is logged. Every member way
+                still keeps its own access marking as a way, so only the area
+                fill is lost. The production extract is still cut so
+                multipolygons stay whole (#304), which keeps the skip count
+                low. This supersedes the fail-the-load rule of
+                ADR-0008/Architecture.md § Loading (#296) and RD-087/RD-093;
+                an ADR and an RD entry follow." The question was put in the
+                lead's comment holding the merge,
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7457657217,
+                verbatim: "Owner question: should an area relation the loader
+                cannot read whole fail the load, or fail closed locally? The
+                lead recommends **fail closed locally**: mark every member way
+                of the unreadable relation and refuse legs crossing its
+                extent, so the load continues, and cut the production extract
+                with osmium's smart strategy so that multipolygons are
+                complete." Relayed to the analyst in `@engineering-lead`'s
+                dispatch of 2026-12-06, which directed this entry and the
+                scope it records. The same PR carries an earlier Owner answer,
+                on the breadth of RD-093's road exception, posted by the lead
+                at
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7456940402,
+                verbatim: "I would appreachiate for it to be as compatible
+                with all countries as possile, so we should go with what
+                solution supports that goal the most." The lead read it, in
+                the same comment, verbatim: "Lead reading (p_true 0.75): keep
+                the exception as built, so any highway key counts as a road."
+                The lead's six-country count,
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7457647168,
+                found that reading and the narrower one to differ in no
+                country, so RD-093's first ladder edge stands, now on the
+                Owner's goal as the lead read it. This entry records rulings
+                made elsewhere, with three edges they leave open decided on
+                the ladder below.
+Question:       PR #306's guard, with the rules #296 put on main, fails the
+                access-marking load on an area relation the loader cannot read
+                whole. The lead's count over the Geofabrik extracts of
+                2026-12-05 for the six countries of `Architecture.md § D5`
+                found the load failing for Sweden, Norway, Finland, Germany
+                and Great Britain, on main and at PR #306's head, and only
+                Denmark loading, against the Owner's goal of compatibility
+                with every country. Should such a relation fail the load, fail
+                closed locally, or be passed over?
+Interpretation: **A `type=multipolygon` or `type=boundary` relation that the
+                access-marking load reads, one carrying any of the twelve
+                access keys or old-style as `DECISIONS.md § RD-093` reads it,
+                and that the load cannot read whole, no longer fails the load:
+                no area is stored for it, one warning naming the relation and
+                the reason is logged, the relation is counted among the areas
+                the load passed over, and each of its member ways keeps the
+                marking it carries, as the feature it is.** The reasons are
+                every one on which the load failed such a relation, and any
+                other that stops it being read whole: old-style and naming a
+                member way that carries any of the twelve access keys and is
+                neither an area nor a road; naming a relation; naming a way
+                the file does not hold, or a way some of whose nodes it does
+                not hold; naming no way; and linework whose ends do not pair
+                into rings. What makes a relation one the load cannot read
+                whole is not reread: an old-style relation is old-style by
+                RD-093's fifty feature keys, and a member way that is a road
+                still fails nothing and is not reported. A failure becomes a
+                report and a skip, and nothing else. Three things still fail
+                the load, each until the Owner widens the decision: a closed
+                way carrying the keys that the load cannot draw, one of fewer
+                than three distinct nodes among them; a way carrying the keys
+                whose geometry cannot be built; and a site relation the map
+                data marks as private or access-restricted that the file
+                cannot read whole, an area relation it names that the load
+                cannot read whole included. RD-093's provenance is corrected:
+                the lead's cycle-2 ruling on the safety sentinel's N1 and N2,
+                which RD-093's `Decided-by` says was "not posted as a comment
+                of its own", was posted by the lead on PR #306 at
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-6929293792
+                at 21:04:40Z on 2026-11-16, five minutes after RD-093 was
+                committed in `b015232`, verbatim: "Lead ruling, cycle 2,
+                recorded here for provenance (given in the dispatch and now
+                cited by RD-093 in PR #305). This is the strict direction and
+                the lead's to decide, since RD-087 itself says widening is
+                safe. (1) Invert the test: an area relation is old-style when
+                it carries no feature-defining key, not when it carries only
+                listed housekeeping keys. area=yes, layer, alt_name, old_name
+                and wikidata must not hide a marking. (2) An old-style
+                relation's relation members fail the load, as the carrying
+                path already does. Sentinel source:
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-6926890689".
+                The posted text names no wiki page and no count of keys; the
+                fifty keys of `Top-level tag` at revision 2875567 rest, as
+                RD-093 says, on the dispatch's wording and the analyst's
+                reading of the page, and RD-093's reading of the ruling
+                stands.
+Rung:           n/a for the decision and for its scope: the decision is the
+                Owner's, put through AskUserQuestion as a change to a safety
+                rule and to accessibility classification, which are the
+                Owner's (`team-protocol § Escalation and human judgement`),
+                and the scope is the lead's reading of the option, at p_true
+                0.8. The ladder had reached rung 2 before the question:
+                `Architecture.md § Loading from the extract the tiles are built from`
+                fails the load on a feature lost, and the cost of that rule to
+                the Owner's goal, which the count showed, is a business
+                trade-off no rung weighs. Three edges are read on the ladder.
+                First, the relation is counted, on rung 2 with the lead's
+                dispatch, which says "skipped, logged and counted":
+                `Architecture.md § What the tables hold` gives
+                `osm_extract_load` the count of features in the extract each
+                table takes beside the rows it receives, so a relation passed
+                over is counted apart or the two disagree with nothing to say
+                why. Second, a closed way and a way still fail the load, on
+                rung 7 with rung 2: the question and the lead's scope name an
+                area relation and nothing else, and widening a decision that
+                makes a private area routable is the Owner's alone. Third, a
+                marked site's failures stand, on rung 4:
+                `DECISIONS.md § RD-089` records the Owner's ruling that "a
+                site not readable whole fails the load", which an answer put
+                about area relations does not reach. `DECISIONS.md § RD-090`'s
+                third ladder edge, which failed an area relation member of a
+                marked site that the load cannot draw because
+                `Architecture.md § Loading from the extract the tiles are built from`
+                failed every such feature, rests on RD-089's (c) instead, and
+                its outcome does not change; no loader reads a site yet, #303
+                being open. No Turf mechanic is read and no constant is
+                introduced.
+Affects:        RD-087's interpretation, superseded where it fails the load on
+                an old-style area relation; the rest stands as RD-093 left it.
+                RD-093's interpretation, superseded where the load fails on a
+                marked member way that is neither an area nor a road, on a
+                member relation and on a member way the file does not hold;
+                its old-style test, its road exception and its two ladder
+                edges stand. The lead's ruling at `#issuecomment-6919465611`,
+                superseded where it fails the load. RD-093's `Decided-by`, its
+                provenance corrected here. RD-090's third ladder edge,
+                re-grounded. FR-144, new, for the skip, its report and the
+                member ways. FR-128, whose statement excepts an area relation
+                FR-144 loads past, with its `Depends-on`, `Volatility` and
+                `Rationale`; FR-142's text is unchanged. #301, gaining AC10 to
+                AC13 and FR-144 on its `Resolves:` line; #253 and #303, each
+                told in a note. ADR-0009, drafted in PR #306, and
+                `Architecture.md § Loading from the extract the tiles are built from`,
+                edited by it. `README.md`, `INDEX.md` and `TRACEABILITY.md`,
+                recording the pass.
+```

@@ -1290,8 +1290,9 @@ Resolved-by:  #256
 ```
 Statement:    The system shall treat a way, or the part of one, lying within
               an area that the map data marks as private or access-restricted
-              on an area feature enclosing it as a way so marked for FR-125,
-              FR-126, FR-127, FR-129, FR-130, FR-131, FR-137 and FR-138.
+              on an area feature enclosing it, other than an area relation
+              FR-144 loads past, as a way so marked for FR-125, FR-126,
+              FR-127, FR-129, FR-130, FR-131, FR-137 and FR-138.
 Category:     Safety exclusions
 Source:       SPECIFICATION.md § Enforceable exclusions
 Priority:     MUST
@@ -1331,7 +1332,8 @@ Acceptance:   given two points on ways outside an area that the map data marks
               where one exists, and not produced where none does other than
               as a warned leg FR-129 admits
 Status:       to-build
-Depends-on:   FR-125; FR-126; FR-127; FR-129; FR-130; FR-131; FR-137; FR-138
+Depends-on:   FR-125; FR-126; FR-127; FR-129; FR-130; FR-131; FR-137; FR-138;
+              FR-144
 Volatility:   open-question — which area features, and which tags on them,
               spell the marking is proposed in
               `Architecture.md § What the tables hold` and not yet confirmed;
@@ -1343,7 +1345,11 @@ Volatility:   open-question — which area features, and which tags on them,
               directional and conditional forms read as
               `DECISIONS.md § RD-064`, `DECISIONS.md § RD-065` and
               `DECISIONS.md § RD-066` decide; and a spelling found wrong is
-              corrected without narrowing it
+              corrected without narrowing it. An area relation the load cannot
+              read whole is stored as no area, so its ways are not so treated,
+              as the Owner decided against the lead's recommendation
+              (`DECISIONS.md § RD-094`, ADR-0009, drafted in PR #306), FR-144
+              reporting it
 Risk:         A car park, an estate or a compound drawn as one area and marked
               customers-only or private on that area alone routes as public
               road, because its own ways carry no marking, and the leg cuts
@@ -1376,8 +1382,14 @@ Rationale:    The cited section binds the area, and FR-125 reads the area's
               it reachable (`DECISIONS.md § RD-061`). A way's own markings do
               not lift the marking of the area enclosing it. The record
               reaches a driving leg; the walking access path's half stays owed
-              with FR-075 until an access path is built. No mechanism is
-              named, and a penalty is not an exclusion.
+              with FR-075 until an access path is built. An area relation the
+              load cannot read whole is the one exception: the Owner chose on
+              PR #306 that it is passed over rather than failing the load,
+              accepting that a private area so drawn routes as public road so
+              that every country loads, and the record excepts it rather than
+              claim what the load cannot hold, while each of its member ways
+              keeps the marking it carries (`DECISIONS.md § RD-094`). No
+              mechanism is named, and a penalty is not an exclusion.
 Resolved-by:  #253, #292, #293, #301, #302, #303
 ```
 
@@ -2490,4 +2502,76 @@ Rationale:    FR-142 reads no node member, because a site's node is usually
               second position may be offered from that one. No mechanism is
               named.
 Resolved-by:  #276, #303
+```
+
+## FR-144 — Load past an area relation the access-marking load cannot read whole, reporting it
+
+```
+Statement:    The system shall complete the access-marking load of an extract
+              holding an area relation that the load cannot read whole and
+              that no site relation the map data marks as private or
+              access-restricted names, without an area for that relation,
+              reporting the relation by its identity and the reason.
+Category:     Safety exclusions
+Source:       SPECIFICATION.md § Enforceable exclusions;
+              Architecture.md § Loading from the extract the tiles are built from
+Priority:     MUST
+Verification: test — loading constructed extracts, each holding an area
+              relation of one kind the load cannot read whole, completes with
+              no area held for that relation, one warning and one count
+              apiece, and the relation's member ways held with their own
+              markings, while an extract holding none reports none
+Acceptance:   given an extract holding a `type=multipolygon` or
+              `type=boundary` relation that carries any of the twelve access
+              keys, or is old-style as `DECISIONS.md § RD-093` reads it, and
+              that no marked site relation names, which the load cannot read
+              whole because it names a way the file does not hold or a way
+              some of whose nodes it does not hold, names a relation, names no
+              way, has linework whose ends do not pair into rings, or is
+              old-style and names a way carrying an access key that is neither
+              an area nor a road, when the extract is loaded, then the load
+              completes and becomes current, no area is held for that
+              relation, and one warning names the relation and its reason
+              given the same extract, when the load is recorded, then its
+              record counts each relation so passed over, one for each
+              warning; and given an extract holding no such relation, then it
+              records none and logs no such warning
+              given such a relation one of whose member ways carries any of
+              the twelve access keys, when the extract is loaded, then that
+              way is held with its own values as the feature it is, a way, or
+              an area where it is closed and carries no `highway` key
+Status:       to-build
+Depends-on:   none
+Volatility:   settled — the Owner decided it on PR #306, against the lead's
+              recommendation, and the lead read its scope
+              (`DECISIONS.md § RD-094`, ADR-0009, drafted in PR #306); which
+              relation is old-style and which member way is a road are
+              `DECISIONS.md § RD-093`'s, and a marked site that the file
+              cannot read whole stays `DECISIONS.md § RD-089`'s, failing the
+              load
+Risk:         Built to pass such a relation silently, a private area drawn as
+              a relation routes as public road and nothing says which or why.
+              Built to drop the relation's member ways with it, a way marked
+              on its own feature routes as public road too. Built to pass more
+              than such a relation, a closed way the load cannot draw or a
+              marked site's member, it loses a marking the Owner did not
+              release.
+Rationale:    The Owner chose "Skip them, log a warning" on PR #306, against
+              the lead's recommendation to fail closed locally, accepting, in
+              the option's own words, that "a private area we couldn't read
+              becomes routable", so that every country of
+              `Architecture.md § D5` loads: failing the whole load stopped
+              five of the six (`DECISIONS.md § RD-094`). The record keeps what
+              the decision keeps. The area alone is lost; each member way
+              keeps the marking it carries; and the loss is reported where
+              whoever runs the load sees it, the warning naming the relation
+              and the count making one load's losses comparable with
+              another's. An extract cut so multipolygons stay whole (#304)
+              keeps the count low. A relation a marked site names is left out
+              because the Owner ruled that a site not readable whole fails the
+              load (`DECISIONS.md § RD-089`) and the question put on PR #306
+              named area relations alone; a closed way the load cannot draw
+              still fails it for the same reason (`DECISIONS.md § RD-094`).
+              No mechanism is named and no constant is introduced.
+Resolved-by:  #301
 ```
