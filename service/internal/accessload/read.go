@@ -229,9 +229,6 @@ func newSkipper(log *slog.Logger) *skipper {
 // warning carries ids and no coordinate.
 func (s *skipper) skip(typ byte, id int64, kind string, reason SkipReason, member int64, detail string) {
 	k := skipped{typ, id}
-	if s.seen[k] {
-		return
-	}
 
 	s.seen[k] = true
 	s.counts[reason]++
