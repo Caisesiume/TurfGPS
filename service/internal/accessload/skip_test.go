@@ -2,6 +2,7 @@ package accessload
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -375,5 +376,49 @@ func TestAWayWhoseGeometryCannotBeBuiltIsSkippedWithAWarning(t *testing.T) {
 		if !slices.Contains(ex.BarrierWays, Pair{Way: id, Node: barrier}) {
 			t.Errorf("%s: barrier %d is not paired with way %d, want the pair kept by their ids", tc.name, barrier, id)
 		}
+	}
+}
+
+// TestOnlyTheEnumeratedReasonsAreSkipped holds the lead's ruling B1 on PR #306
+// (ADR-0009): a feature is skipped only for one of the nine reasons ADR-0009
+// names, and a feature that cannot be read for any other reason fails the
+// load, logging and counting nothing. The reader's error path (skipUnreadable)
+// and a direct skip are both held, and so is an error that names no reason.
+func TestOnlyTheEnumeratedReasonsAreSkipped(t *testing.T) {
+	t.Parallel()
+
+	for _, r := range []SkipReason{
+		SkipOldStyleMarkedMember, SkipRelationMember, SkipMissingWay, SkipMissingNode, SkipNoWay,
+		SkipRingNotClosed, SkipDegenerateRing, SkipNotDrawn, SkipTooFewNodes,
+	} {
+		h := &recording{}
+		s := newSkipper(slog.New(h), areaSkipped)
+
+		if err := skipUnreadable(s, 'r', 7, "multipolygon", cannotDraw(r, 8, "names way 8")); err != nil || s.counts[r] != 1 || len(h.records) != 1 {
+			t.Errorf("%s: the feature gave %v, counted %v, logged %d records; want it skipped, counted once and warned of once", r, err, s.counts, len(h.records))
+		}
+	}
+
+	const other SkipReason = "an_unlisted_reason"
+
+	h := &recording{}
+	s := newSkipper(slog.New(h), areaSkipped)
+
+	err := skipUnreadable(s, 'r', 7, "multipolygon", cannotDraw(other, 8, "names way 8, which cannot be drawn"))
+	if err == nil || !strings.Contains(err.Error(), string(other)) || !strings.Contains(err.Error(), "names way 8, which cannot be drawn") {
+		t.Errorf("a feature that cannot be read for a reason not enumerated gave %v, want an error failing the load that names the reason and the detail", err)
+	}
+
+	if err := s.skip('w', 9, "", other, 0, "cannot be drawn"); err == nil {
+		t.Errorf("a direct skip for a reason not enumerated gave no error, want one failing the load")
+	}
+
+	plain := errors.New("a fault reading the file")
+	if err := skipUnreadable(s, 'w', 10, "", plain); !errors.Is(err, plain) {
+		t.Errorf("an error naming no reason gave %v, want it returned to fail the read", err)
+	}
+
+	if len(s.counts) != 0 || len(h.records) != 0 {
+		t.Errorf("the features not skipped were counted %v and logged %d records, want neither", s.counts, len(h.records))
 	}
 }

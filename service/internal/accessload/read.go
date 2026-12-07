@@ -16,7 +16,11 @@
 // read whole that PostGIS draws nothing from (write.go), and a way whose
 // geometry cannot be built are each skipped with one warning and counted
 // apart by reason, never counted as taken, so the count still catches a
-// feature lost after it was taken (below).
+// feature lost after it was taken (below). A feature is skipped only for one
+// of the reasons skippable names; any other reason it cannot be read for
+// fails the load (the lead's ruling B1 on PR #306). And a load that skipped
+// more features than the current load by more than a configured margin is
+// not made current (write.go, the mass-skip guard).
 //
 // A WAY WHOSE GEOMETRY CANNOT BE BUILT — one naming a node the file does not
 // hold, or one of fewer than two nodes — is not stored in access_way, whose
@@ -201,7 +205,9 @@ type Extract struct {
 // warning's `reason` both name it.
 type SkipReason string
 
-// The reasons an area is skipped (ADR-0009).
+// The reasons a feature is skipped (ADR-0009). They are the whole list:
+// skippable names each, and a feature that cannot be read for any other reason
+// fails the load (the lead's ruling B1 on PR #306).
 const (
 	// SkipOldStyleMarkedMember: an old-style area relation names a way
 	// carrying a key that is neither an area nor a road.
@@ -244,6 +250,21 @@ const (
 	waySkipped  = "a way carrying an access key whose geometry cannot be built is skipped and not stored; the routing engine builds no edge from it, and its barriers keep their own markings (ADR-0009)"
 )
 
+// skippable reports whether reason is one a feature may be skipped for: the
+// reasons of ADR-0009, each named here. Any other reason a feature cannot be
+// read whole fails the load, as every such feature did before ADR-0009 (the
+// lead's ruling B1 on PR #306), so a reason added to the reader is a failure
+// until it is added here, which is a change to a safety rule.
+func skippable(reason SkipReason) bool {
+	switch reason {
+	case SkipOldStyleMarkedMember, SkipRelationMember, SkipMissingWay, SkipMissingNode, SkipNoWay,
+		SkipRingNotClosed, SkipDegenerateRing, SkipNotDrawn, SkipTooFewNodes:
+		return true
+	default:
+		return false
+	}
+}
+
 // skipper logs and counts the features skipped from one table, each once,
 // whatever number of reasons it has: the first found is the one named.
 type skipper struct {
@@ -269,11 +290,16 @@ func newSkipper(log *slog.Logger, msg string) *skipper {
 
 // skip records that the feature typ/id is not stored, for reason, naming the
 // member or node it concerns; a second call for the same feature does nothing.
-// The warning carries ids and no coordinate.
-func (s *skipper) skip(typ byte, id int64, kind string, reason SkipReason, member int64, detail string) {
+// The warning carries ids and no coordinate. A reason skippable does not name
+// skips nothing, logs nothing and is returned as the error that fails the load.
+func (s *skipper) skip(typ byte, id int64, kind string, reason SkipReason, member int64, detail string) error {
+	if !skippable(reason) {
+		return fmt.Errorf("%s, and %q is not a reason the loader skips a feature for (ADR-0009)", detail, reason)
+	}
+
 	k := skipped{typ, id}
 	if s.seen[k] {
-		return
+		return nil
 	}
 
 	s.seen[k] = true
@@ -286,6 +312,8 @@ func (s *skipper) skip(typ byte, id int64, kind string, reason SkipReason, membe
 
 	s.log.Warn(s.msg,
 		"osm_type", osmType, "osm_id", id, "type", kind, "reason", string(reason), "member", member, "detail", detail)
+
+	return nil
 }
 
 // unreadable is why a feature's geometry cannot be built: its reason and the
@@ -325,7 +353,9 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 		return nil, err
 	}
 
-	rels.oldStyleMissing(first.oldStyleSeen)
+	if err := rels.oldStyleMissing(first.oldStyleSeen); err != nil {
+		return nil, err
+	}
 
 	second := &nodesPass{
 		ways:       first.ways,
@@ -356,7 +386,7 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 	for _, w := range first.ways {
 		lons, lats, err := second.wayLine(w.ID, w.Nodes)
 		if err != nil {
-			if !skipUnreadable(waySkips, 'w', w.ID, "", err) {
+			if err := skipUnreadable(waySkips, 'w', w.ID, "", err); err != nil {
 				return nil, fmt.Errorf("way %d carries an access key and %w, so its geometry cannot be built", w.ID, err)
 			}
 
@@ -374,7 +404,7 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 	for _, a := range first.areaWays {
 		area, err := second.wayArea(a)
 		if err != nil {
-			if !skipUnreadable(skips, 'w', a.id, "", err) {
+			if err := skipUnreadable(skips, 'w', a.id, "", err); err != nil {
 				return nil, fmt.Errorf("way %d is an area carrying an access key and %w, so its area cannot be drawn", a.id, err)
 			}
 
@@ -389,7 +419,7 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 	for _, r := range rels.areas {
 		area, err := second.relationArea(r, first.memberNodes)
 		if err != nil {
-			if !skipUnreadable(skips, 'r', r.id, r.kind, err) {
+			if err := skipUnreadable(skips, 'r', r.id, r.kind, err); err != nil {
 				return nil, fmt.Errorf("relation %d is a type=%s relation carrying an access key and %w, so its area cannot be drawn", r.id, r.kind, err)
 			}
 
@@ -404,17 +434,16 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 	return ex, nil
 }
 
-// skipUnreadable skips the area typ/id where err says why it cannot be drawn,
-// and reports whether it did; any other error is the read's.
-func skipUnreadable(skips *skipper, typ byte, id int64, kind string, err error) bool {
+// skipUnreadable skips the feature typ/id where err says why it cannot be
+// drawn for a reason skippable names, and returns nil; any other error, and a
+// reason skippable does not name, is returned and fails the read.
+func skipUnreadable(skips *skipper, typ byte, id int64, kind string, err error) error {
 	var u *unreadable
 	if !errors.As(err, &u) {
-		return false
+		return err
 	}
 
-	skips.skip(typ, id, kind, u.reason, u.member, u.msg)
-
-	return true
+	return skips.skip(typ, id, kind, u.reason, u.member, u.msg)
 }
 
 // readAgain reads the file at path into h and fails unless it hashes to sha,
@@ -508,17 +537,21 @@ type oldStyleRelation struct {
 // does not hold, given the member ways the ways pass saw, naming the first
 // such way. Such a way cannot be checked for a marking, and it may be the one
 // that carries it (#301, AC8; ADR-0009).
-func (p *relationsPass) oldStyleMissing(seen map[int64]bool) {
+func (p *relationsPass) oldStyleMissing(seen map[int64]bool) error {
 	for _, r := range p.oldStyleRels {
 		for _, w := range r.ways {
 			if !seen[w] {
-				p.skips.skip('r', r.id, r.kind, SkipMissingWay, w, fmt.Sprintf(
-					"an old-style relation carrying no key that defines a feature names way %d, which the file does not hold, so whether it carries the marking of the area the relation draws cannot be checked (#301)", w))
+				if err := p.skips.skip('r', r.id, r.kind, SkipMissingWay, w, fmt.Sprintf(
+					"an old-style relation carrying no key that defines a feature names way %d, which the file does not hold, so whether it carries the marking of the area the relation draws cannot be checked (#301)", w)); err != nil {
+					return err
+				}
 
 				break
 			}
 		}
 	}
+
+	return nil
 }
 
 // featureKeys are the keys that say what feature an element is: the top-level
@@ -610,10 +643,8 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 		case osmpbf.MemberRelation:
 			// Neither the area reader takes a member relation's linework
 			// nor the guard its ways (#301, AC7).
-			p.skips.skip('r', r.ID, kind, SkipRelationMember, m.Ref, fmt.Sprintf(
+			return p.skips.skip('r', r.ID, kind, SkipRelationMember, m.Ref, fmt.Sprintf(
 				"names relation %d as a member, whose ways this reader does not take", m.Ref))
-
-			return nil
 		case osmpbf.MemberNode:
 		}
 	}
@@ -631,9 +662,7 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 	}
 
 	if len(ways) == 0 {
-		p.skips.skip('r', r.ID, kind, SkipNoWay, 0, "carries an access key and names no way, so its area cannot be drawn")
-
-		return nil
+		return p.skips.skip('r', r.ID, kind, SkipNoWay, 0, "carries an access key and names no way, so its area cannot be drawn")
 	}
 
 	for _, w := range ways {
@@ -738,8 +767,10 @@ func (p *waysPass) Way(w osmpbf.Way) error {
 	}
 
 	for _, r := range p.oldStyle[w.ID] {
-		p.skips.skip('r', r.id, r.kind, SkipOldStyleMarkedMember, w.ID, fmt.Sprintf(
-			"an old-style relation carrying no key that defines a feature names way %d, which carries an access key and is neither an area nor a road, so the marking of the area the relation draws is read as the way's (#301)", w.ID))
+		if err := p.skips.skip('r', r.id, r.kind, SkipOldStyleMarkedMember, w.ID, fmt.Sprintf(
+			"an old-style relation carrying no key that defines a feature names way %d, which carries an access key and is neither an area nor a road, so the marking of the area the relation draws is read as the way's (#301)", w.ID)); err != nil {
+			return err
+		}
 	}
 
 	return nil
