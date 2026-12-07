@@ -5215,3 +5215,118 @@ Affects:        RD-094's interpretation, superseded where it passes over an
                 `README.md`, `INDEX.md` and `TRACEABILITY.md`, recording the
                 pass.
 ```
+
+## RD-097 — Which load goes current with nothing to compare it with, and which features lost for a reason FR-144 does not name fail the load? (supersedes RD-096's fourth ladder edge where a load made while none is current goes current whatever its count, and RD-096's interpretation where only a feature carrying the keys fails the load; corrects RD-096's provenance)
+
+```
+Date:           2026-12-07
+Decided-by:     The lead, on PR #308, answering the safety sentinel's verdict
+                at `1754a7b`
+                (https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7490955295),
+                in a ruling posted for provenance at
+                https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7490966486,
+                verbatim: "Lead ruling, posted for provenance (sentinel N4,
+                https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7490955295).
+                The enumerated skip reasons are old_style_marked_member,
+                relation_member, missing_way, missing_node, no_way,
+                ring_not_closed, degenerate_ring, not_drawn and too_few_nodes,
+                plus the site-member reasons under #303. Any other loss fails
+                the load. Two strict tightenings follow (lead's call): (N2)
+                'the first load' means the first ever, so a load with no
+                current predecessor but with any earlier load record is still
+                guarded against the most recent load's count; (N3) FR-144's
+                fourth criterion covers any feature the statement reaches, not
+                only one carrying keys." The sentinel's notes it answers, in
+                the same verdict, verbatim: N2, ""No current load" (any reset
+                of the load record) is wider than "the first ever load", and
+                that load goes current unguarded."; N3, "FR-144's fourth
+                criterion and RD-096 say "a feature carrying the keys". A
+                keyless site member, or an old-style relation, lost for an
+                unnamed reason fails only through the Statement and FR-142's
+                Rationale. Widen the criterion to "any feature the statement
+                reaches"."; and N4, "the list's provenance: posted ruling
+                7490451115 says only "an enumerated list". The reasons come
+                from an unposted dispatch, so the Owner should confirm the
+                list at merge." Relayed to the analyst in
+                `@engineering-lead`'s dispatch of 2026-12-07. This entry
+                records rulings made elsewhere, with three edges they leave
+                open decided on the ladder below.
+Question:       `DECISIONS.md § RD-096` let a load made while no load is
+                current go current whatever it passes over, and failed the
+                load on a loss for an unnamed reason only for "a feature
+                carrying the keys", its list of reasons resting on a dispatch
+                nobody posted. Which load goes current unguarded, which
+                features lost for an unnamed reason fail the load, and where
+                is the list recorded?
+Interpretation: **Only the first ever load goes current unguarded: a load made
+                while none is current, after any load was made current, is
+                compared with the load most recently made current, as `FR-145`
+                compares one with the current load; and a feature of any kind
+                `FR-144`'s statement names, whatever keys it carries, lost for
+                a reason it does not name fails the load, as a feature
+                carrying the keys does.** `FR-145` is retitled and restated
+                with its predecessor: the current load, or the load most
+                recently made current where none is. The guard's other
+                readings in `RD-096` stand: the margin, its origin and its
+                absence, and a predecessor whose record carries no count read
+                as having passed over none. `FR-144`'s `Verification` and
+                fourth criterion name a feature that carries the keys or that
+                the statement reaches whatever keys it carries, a marked
+                site's member carrying none among them; the sentinel's other
+                example, an old-style relation, holds nothing of its own,
+                being stored as no area whether it is passed over or not, so
+                nothing of it can be lost but as a marked site's member, which
+                the criterion reaches. RD-096's fourth ladder edge is
+                superseded where it reads "with no load current, the new load
+                goes current whatever its count", and its interpretation where
+                it reads "any other loss of a feature carrying the keys fails
+                the load". **RD-096's provenance is corrected:** the list of
+                reasons it quotes from the lead's unposted dispatch is the
+                list the lead posted at `#issuecomment-7490966486`, name for
+                name, so nothing RD-096 asserts moves, and its list now rests
+                on a posted ruling. The rest of the sentinel's N2, a defect
+                growing by up to the margin on each load and a margin left
+                raised after a country is added, and its N1, `not_drawn`
+                produced by a defect as easily as by data, are not ruled here
+                and stay with the lead, for the Owner. Three edges are read on
+                the ladder. First, "any earlier load record" is a load made
+                current: the loader inserts its `osm_extract_load` row as
+                `current` only when the load completes, so every row is a load
+                once made current, and a load the guard or anything else
+                refuses records nothing and is no predecessor, so a run of
+                refused loads cannot raise the count compared with. Second,
+                "the most recent load" is the one whose row was made current
+                last, read from the time the row records the load completing,
+                `loaded_at`. Third, a load table holding no row reads as no
+                load ever made current: the table is the system's only memory
+                of earlier loads, so a table emptied of every row is
+                indistinguishable, to the loader, from a first ever load, and
+                goes current unguarded.
+Rung:           n/a for the decisions: both tightenings and the posted list
+                are the lead's rulings on a safety verdict, each stricter than
+                RD-096 and loosening nothing past the Owner's decision. The
+                three ladder edges: the first rests on rung 2,
+                `Architecture.md § Loading from the extract the tiles are built from`,
+                where the loader inserts the `osm_extract_load` row as
+                `current` and a failed load swaps nothing, with rung 7, a
+                refused load as a predecessor letting refusals ratchet the
+                count compared with upward; the second on rung 2,
+                `Architecture.md § What the tables hold`, whose
+                `osm_extract_load` carries `loaded_at`; the third on rung 7,
+                the most conservative reading the data allows, since no record
+                outlives the table. No Turf mechanic is read and no constant
+                is introduced.
+Affects:        RD-096's fourth ladder edge, superseded where a load made
+                while none is current goes current whatever its count, and its
+                interpretation, superseded where only a feature carrying the
+                keys fails the load on a loss for an unnamed reason; RD-096's
+                provenance, corrected, nothing it asserts moving. FR-145:
+                title, statement, `Verification`, criteria, `Volatility`,
+                `Risk` and `Rationale`. FR-144: `Verification`, fourth
+                criterion and `Volatility`. #301, gaining AC21, which
+                supersedes AC19's second case, and AC22, which supersedes
+                AC20. #303, gaining AC24. ADR-0009, drafted in PR #306, and
+                `Architecture.md § Loading from the extract the tiles are built from`,
+                edited by it. `README.md`, `INDEX.md` and `TRACEABILITY.md`,
+                recording the pass.
+```

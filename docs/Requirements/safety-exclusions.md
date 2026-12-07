@@ -2593,7 +2593,8 @@ Verification: test — loading constructed extracts, each holding one feature of
               and one count for each form the feature is not held in, and what
               the load can read of it held as it would otherwise be, while an
               extract holding none reports none, and a load in which a feature
-              carrying the keys is lost for a reason not named here fails,
+              carrying the keys, or any feature of a kind named here whatever
+              keys it carries, is lost for a reason not named here fails,
               leaving the load that was current current
 Acceptance:   given an extract holding, apiece, a feature of each kind the
               statement names, for each reason it names for that kind, when
@@ -2618,11 +2619,13 @@ Acceptance:   given an extract holding, apiece, a feature of each kind the
               member the load passes over still naming one
               given an extract holding a way or a barrier carrying any of the
               twelve keys that the load reads whole and builds, but that
-              yields no row of its own, or any other feature carrying them
-              that the load cannot hold for a reason the statement does not
-              name, when the extract is loaded, then the load fails naming the
-              feature, nothing is swapped, and the load that was current stays
-              current, or none is
+              yields no row of its own, or any other feature that carries them
+              or that the statement reaches whatever keys it carries, a marked
+              site's member carrying none among them, that the load cannot
+              hold for a reason the statement does not name, when the extract
+              is loaded, then the load fails naming the feature, nothing is
+              swapped, and the load that was current stays current, or none
+              is
 Status:       to-build
 Depends-on:   FR-142
 Volatility:   settled — the Owner decided it on PR #306 for an area relation,
@@ -2634,7 +2637,10 @@ Volatility:   settled — the Owner decided it on PR #306 for an area relation,
               failing the load, and a site's closed way member passed over as
               an area is still held as a way, both on the lead's rulings
               (`DECISIONS.md § RD-096`), superseding the "any other" of
-              `DECISIONS.md § RD-094`; which relation is old-style and which
+              `DECISIONS.md § RD-094`, the list posted in the lead's ruling
+              that also has any other failure of a feature the statement
+              reaches fail the load, whatever keys it carries
+              (`DECISIONS.md § RD-097`); which relation is old-style and which
               member way is a road are `DECISIONS.md § RD-093`'s; that a site
               loses the member and not the site, and that a closed way passed
               over as an area is still held as a way, are
@@ -2701,15 +2707,17 @@ Rationale:    The Owner chose "Skip them, log a warning" on PR #306, against
 Resolved-by:  #301, #303
 ```
 
-## FR-145 — Make no access-marking load current whose passed-over count jumps past the current load's by more than the skip margin
+## FR-145 — Make no access-marking load current whose passed-over count jumps past its predecessor's by more than the skip margin
 
 ```
-Statement:    The system shall make an access-marking load current, while
-              another load is current, only where the skip margin is
+Statement:    The system shall make an access-marking load current, where any
+              load was made current before it, only where the skip margin is
               configured with its origin and the count of features FR-144
-              passes over in the new load exceeds the current load's count by
-              no more than that margin, the new load otherwise failing with
-              the current load left current and the reason logged.
+              passes over in the new load exceeds its predecessor's count by
+              no more than that margin, its predecessor being the current
+              load, or the load most recently made current where none is, the
+              new load otherwise failing with any current load left current
+              and the reason logged.
 Category:     Safety exclusions
 Source:       SPECIFICATION.md § Enforceable exclusions;
               Architecture.md § Loading from the extract the tiles are built from
@@ -2719,25 +2727,29 @@ Verification: test — against a current load whose record counts features
               the configured margin together fails, leaving the current load
               current and logging both counts and the margin with its origin,
               one passing over exactly that many becomes current, and one made
-              with no margin configured fails; and a load made while no load
-              is current becomes current whatever it passes over and whether
-              or not a margin is configured
-Acceptance:   given a current load whose record counts features FR-144 passed
-              over, and the skip margin configured with its origin, when an
-              extract whose load passes over more features than that count
-              and the margin together is loaded, then the load fails, the
-              current load stays current, and one log line names the new
-              count, the current load's count, the margin and its origin
+              with no margin configured fails; with no load current but an
+              earlier load made current, the same three hold against the load
+              most recently made current, each failure leaving none current;
+              and a load made when no load was ever made current becomes
+              current whatever it passes over and whether or not a margin is
+              configured
+Acceptance:   given a predecessor whose record counts features FR-144 passed
+              over, the current load or, where none is, the load most recently
+              made current, and the skip margin configured with its origin,
+              when an extract whose load passes over more features than that
+              count and the margin together is loaded, then the load fails,
+              any current load stays current, and one log line names the new
+              count, the predecessor's count, the margin and its origin
               given the same, when an extract whose load passes over no more
               features than that count and the margin together is loaded, then
               that load becomes current
-              given a current load and no skip margin configured with its
-              origin, when an extract is loaded, then the load fails, the
+              given a predecessor and no skip margin configured with its
+              origin, when an extract is loaded, then the load fails, any
               current load stays current, and the log says no margin is
               configured
-              given no current load, when an extract is loaded, then the load
-              becomes current, whatever it passes over and whether or not a
-              margin is configured, unless it fails for another reason
+              given no load ever made current, when an extract is loaded, then
+              the load becomes current, whatever it passes over and whether or
+              not a margin is configured, unless it fails for another reason
 Status:       to-build
 Depends-on:   FR-144
 Volatility:   open-question — no document gives the skip margin a value, and
@@ -2750,7 +2762,10 @@ Volatility:   open-question — no document gives the skip margin a value, and
               tolerance, by #301; that it is a number of features and not a
               ratio, and that it is the whole count compared and not a count
               by reason, are the analyst's ladder readings
-              (`DECISIONS.md § RD-096`)
+              (`DECISIONS.md § RD-096`); that the first load is the first
+              ever, a load made while none is current after one was being
+              compared with the load most recently made current, is the lead's
+              ruling on PR #308 (`DECISIONS.md § RD-097`)
 Risk:         Built without it, a load that passes over thousands of marked
               features through a defect, a draw that fails across many areas
               after a PostGIS upgrade, an extract cut without keeping
@@ -2758,10 +2773,15 @@ Risk:         Built without it, a load that passes over thousands of marked
               every warning logged and nothing stopping it, and every private
               road and area it lost routes as public road. Built to read an
               unset margin as no bound, the guard never fires on a deployment
-              that never set one. Built to compare against a fixed ceiling
-              rather than the current load, a country whose normal skips sit
-              above the ceiling never loads, and one far below it can lose a
-              great deal before the guard fires.
+              that never set one. Built to read no current load as the first
+              load, a load table whose current row was cleared, by a reset or
+              a restore, lets the next load go current whatever it passes
+              over. Built to compare with the last load attempted rather than
+              the last made current, a run of refused loads raises the count
+              compared with until a mass skip passes. Built to compare against
+              a fixed ceiling rather than the current load, a country whose
+              normal skips sit above the ceiling never loads, and one far
+              below it can lose a great deal before the guard fires.
 Rationale:    FR-144 turns a feature the load cannot read from a failed load
               into a warning and a count, which the Owner accepted
               (`DECISIONS.md § RD-094`), and the safety sentinel found on PR
@@ -2784,9 +2804,17 @@ Rationale:    FR-144 turns a feature the load cannot read from a failed load
               by default
               (`SPECIFICATION.md § Reconciling this with the absolute ceiling`,
               stating the posture of
-              `SPECIFICATION.md § Enforceable exclusions`); the first load has
-              nothing to compare with and goes current, as the Owner said. A
-              current load whose record carries no count was made by a loader
+              `SPECIFICATION.md § Enforceable exclusions`). Only the first
+              ever load has nothing to compare with and goes current, as the
+              Owner said: the lead ruled on PR #308 that a load made while
+              none is current, after one was, is compared with the load most
+              recently made current (`DECISIONS.md § RD-097`), since a cleared
+              current row leaves the earlier loads' counts to be read. A load
+              the guard or anything else refused was never made current and is
+              no predecessor, so refusals cannot raise the count compared
+              with. The load table is the system's only memory of earlier
+              loads, so a table emptied of every load reads as the first ever.
+              A predecessor whose record carries no count was made by a loader
               that failed on every feature it could not read, so it passed
               over none, and its count is read as zero. An extract that
               legitimately passes over many more, a country added to it, is
