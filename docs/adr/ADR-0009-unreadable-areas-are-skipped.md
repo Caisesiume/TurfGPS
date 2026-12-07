@@ -68,7 +68,7 @@ What is now true (`FR-144`; `DECISIONS.md § RD-094` for D1's area relations, `�
 
 ## The six countries, reader and writer
 
-`turfgps load-access-markings`, the reader and the writer, run on CI (`ubuntu-24.04`, PostGIS 17-3.6) over each Geofabrik country extract downloaded on 2026-12-06, one throwaway database each, on PR #306's code at `722ac93`. **All six load, and each load record is current.** Each country's counts of areas read and skipped are the same as the reader-only count on the 2026-12-05 files.
+`turfgps load-access-markings`, the reader and the writer, run on CI (`ubuntu-24.04`, PostGIS 17-3.6) over each Geofabrik country extract, one throwaway database each: Denmark, Finland, Sweden and Norway downloaded on 2026-12-06 and loaded by PR #306's code at `722ac93`, Great Britain and Germany downloaded on 2026-12-07 and loaded by the writer as built, with the staging index of #309 (¹). **All six load, and each load record is current.** The four countries of 2026-12-06 have the same counts of areas read and skipped as the reader-only count on the 2026-12-05 files.
 
 | | areas drawn | areas skipped, by reason | `not_drawn` | ways skipped | ways / barriers written | load time / peak memory |
 |---|---|---|---|---|---|---|
@@ -76,10 +76,10 @@ What is now true (`FR-144`; `DECISIONS.md § RD-094` for D1's area relations, `�
 | Finland | 58,030 | 7: `missing_way` 6, `relation_member` 1 | 0 | 0 | 172,699 / 38,412 | 7 min 38 s / 0.6 GB |
 | Sweden | 50,043 | 17: `missing_way` 14, `relation_member` 3 | 0 | 0 | 111,892 / 48,900 | 4 min 14 s / 0.5 GB |
 | Norway | 20,408 | 5: `missing_way` 5 | 0 | 0 | 66,210 / 20,301 | 5 min 7 s / 0.3 GB |
-| Great Britain ¹ | 421,753 | 12: `relation_member` 7, `ring_not_closed` 3, `missing_way` 1, `old_style_marked_member` 1 | 0 | 0 | 1,352,306 / 186,991 | 7 min 31 s / 4.7 GB |
-| Germany ¹ | 738,657 | 86: `missing_way` 70, `relation_member` 13, `no_way` 1, `old_style_marked_member` 1, `ring_not_closed` 1 | 0 | 0 | 2,845,760 / 609,523 | 14 min 51 s / 9.4 GB |
-| **six** | | **127** | **0** | **0** | | |
+| Great Britain ¹ | 421,806 | 12: `relation_member` 7, `ring_not_closed` 3, `missing_way` 1, `old_style_marked_member` 1 | 0 | 0 | 1,352,496 / 187,021 | 10 min 3 s / 4.5 GB |
+| Germany ¹ | 738,847 | 87: `missing_way` 70, `relation_member` 13, `ring_not_closed` 2, `no_way` 1, `old_style_marked_member` 1 | 0 | 0 | 2,846,308 / 609,738 | 21 min 7 s / 9.3 GB |
+| **six** | | **128** | **0** | **0** | | |
 
 No warning carries a coordinate. PostGIS drew every area the reader took whole, and no way carrying a key failed to build, so on these files the two classes the second decision added skip nothing. The rule matters for other cuts and other countries.
 
-¹ Through a scratch writer that also indexes its staging lines. With the writer as built, Great Britain and Germany were still writing after 82 and 113 minutes and were cancelled. Its area insert scans every staged line once for each area, which is quadratic (#309). The index changes how long the load takes, not what it writes. Germany needs about 9.4 GB of memory to load.
+¹ Through the writer as built, which indexes its staged area lines by area and analyses them before the area insert (#309): Great Britain at `c1c9795` ([run 47885109643](https://github.com/Caisesiume/TurfGPS/actions/runs/47885109643)), Germany at `ff9b66c` ([run 47882413634](https://github.com/Caisesiume/TurfGPS/actions/runs/47882413634)), the two differing only in an error message. Each load record holds the counts it skipped (`areas_skipped` 12 and 87, `ways_skipped` 0). Without the index the area insert scanned every staged line once for each area, which is quadratic, and Great Britain and Germany were still writing after 82 and 113 minutes when they were cancelled. Through a scratch writer with the index alone, on the 2026-12-06 files, they took 7 min 31 s and 14 min 51 s; the index changes how long the load takes, not what it writes. The times are one runner each and vary between runners. Germany needs about 9.3 GB of memory to load.
