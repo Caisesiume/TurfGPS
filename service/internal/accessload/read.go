@@ -19,8 +19,8 @@
 // feature lost after it was taken (below). A feature is skipped only for one
 // of the reasons skippable names; any other reason it cannot be read for
 // fails the load (the lead's ruling B1 on PR #306). And a load that skipped
-// more features than the current load by more than a configured margin is
-// not made current (write.go, the mass-skip guard).
+// more features than its predecessor by more than a configured margin is not
+// made current (write.go, the mass-skip guard).
 //
 // A WAY WHOSE GEOMETRY CANNOT BE BUILT — one naming a node the file does not
 // hold, or one of fewer than two nodes — is not stored in access_way, whose

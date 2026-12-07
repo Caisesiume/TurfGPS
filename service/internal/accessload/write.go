@@ -29,7 +29,7 @@ type Record struct {
 
 // SkipMargin is the mass-skip guard's margin (the Owner's decision on PR #306,
 // https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7490451704): the
-// most features a load may skip beyond the current load's count and still go
+// most features a load may skip beyond its predecessor's count and still go
 // current. It is configured, with its origin, and has no default
 // (config.LoadAccessSkipMargin); a smaller margin is the stricter.
 type SkipMargin struct {
@@ -38,29 +38,41 @@ type SkipMargin struct {
 }
 
 // SkipJumpError is a load the guard kept from going current: it skipped more
-// features than the current load by more than the margin, or there is no
-// margin to compare by. Nothing is written, and the current load stays
-// current.
+// features than its predecessor by more than the margin, or there is no margin
+// to compare by. Nothing is written: a current load stays current, and where
+// none was, none is.
 type SkipJumpError struct {
 	// Skipped is the features this load skipped, areas and ways together.
 	Skipped int64
 
-	// Current is the current load's id, and CurrentSkipped the features it
-	// skipped.
-	Current, CurrentSkipped int64
+	// Predecessor is the id of the load compared with, and PredecessorSkipped
+	// the features it skipped: the current load, or, where none is, the load
+	// most recently made current (FR-145, DECISIONS.md § RD-097).
+	Predecessor, PredecessorSkipped int64
+
+	// PredecessorCurrent is whether the predecessor is the current load.
+	PredecessorCurrent bool
 
 	// Margin is the margin compared by, nil where none is set.
 	Margin *SkipMargin
 }
 
 func (e *SkipJumpError) Error() string {
-	if e.Margin == nil {
-		return fmt.Sprintf("the load skipped %d features and current load %d skipped %d, and no skip margin is set to compare them by, so the load is not made current and load %d stays current (ADR-0009)",
-			e.Skipped, e.Current, e.CurrentSkipped, e.Current)
+	predecessor := fmt.Sprintf("current load %d", e.Predecessor)
+	outcome := fmt.Sprintf("load %d stays current", e.Predecessor)
+
+	if !e.PredecessorCurrent {
+		predecessor = fmt.Sprintf("load %d, the load most recently made current", e.Predecessor)
+		outcome = "no load is current"
 	}
 
-	return fmt.Sprintf("the load skipped %d features, %d more than current load %d's %d, which is over the skip margin of %d (origin: %s), so the load is not made current and load %d stays current (ADR-0009)",
-		e.Skipped, e.Skipped-e.CurrentSkipped, e.Current, e.CurrentSkipped, e.Margin.Count, e.Margin.Origin, e.Current)
+	if e.Margin == nil {
+		return fmt.Sprintf("the load skipped %d features against the %d skipped by %s, and no skip margin is set to compare them by, so the load is not made current and %s (ADR-0009)",
+			e.Skipped, e.PredecessorSkipped, predecessor, outcome)
+	}
+
+	return fmt.Sprintf("the load skipped %d features, %d more than the %d of %s, which is over the skip margin of %d (origin: %s), so the load is not made current and %s (ADR-0009)",
+		e.Skipped, e.Skipped-e.PredecessorSkipped, e.PredecessorSkipped, predecessor, e.Margin.Count, e.Margin.Origin, outcome)
 }
 
 // keyColumns are the twelve access keys' columns, in Keys' order.
@@ -192,9 +204,20 @@ SELECT a.osm_type, a.osm_id
 	indexAreaLines = `CREATE INDEX ON pg_temp.access_load_area_line (osm_type, osm_id)`
 	analyzeStaged  = `ANALYZE pg_temp.access_load_area, pg_temp.access_load_area_line`
 
-	// The current load and the features it skipped, locked until the swap
-	// commits, so the guard compares with the load this one replaces.
-	currentSkips = `SELECT id, areas_skipped + ways_skipped FROM public.osm_extract_load WHERE current FOR UPDATE`
+	// The load the guard compares with, the features it skipped and whether it
+	// is current: the current load, or, where none is, the load most recently
+	// made current, read from loaded_at, the time its row records the load
+	// completing (FR-145, DECISIONS.md § RD-097). Every row is a load once
+	// made current, since the writer inserts its row as current and a refused
+	// load writes none. Locked until the swap commits, so the guard compares
+	// with the load this one follows. No row means no load was ever made
+	// current.
+	predecessorSkips = `
+SELECT id, areas_skipped + ways_skipped, current
+  FROM public.osm_extract_load
+ ORDER BY current DESC, loaded_at DESC, id DESC
+ LIMIT 1
+   FOR UPDATE`
 
 	retireCurrent = `UPDATE public.osm_extract_load SET current = false WHERE current`
 
@@ -212,12 +235,15 @@ RETURNING id`
 // Record.AreasSkipped counts them either way. Any failure rolls the whole load
 // back.
 //
-// THE MASS-SKIP GUARD (the Owner's decision on PR #306, ADR-0009). Where a load
-// is current, this one replaces it only if it skipped no more features, areas
-// and ways together, than the current load did plus margin; with margin nil it
-// replaces none. Otherwise it returns a *SkipJumpError, writes nothing, and the
-// current load stays current. The first load, with none current, has nothing
-// to compare with and goes current whatever it skipped.
+// THE MASS-SKIP GUARD (the Owner's decision on PR #306, ADR-0009, FR-145). The
+// load's predecessor is the current load, or, where none is, the load most
+// recently made current. Where there is one, this load goes current only if it
+// skipped no more features, areas and ways together, than the predecessor did
+// plus margin; with margin nil it goes current only where there is none.
+// Otherwise it returns a *SkipJumpError and writes nothing: a current load
+// stays current, and where none was, none is. Only the first load ever, into
+// a load table holding no row, has nothing to compare with and goes current
+// whatever it skipped (DECISIONS.md § RD-097).
 func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, margin *SkipMargin, log *slog.Logger) (Record, error) {
 	if ex == nil {
 		return Record{}, errors.New("no extract to load")
@@ -331,24 +357,28 @@ func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, margin *SkipMarg
 }
 
 // guardSkips refuses, as a *SkipJumpError, a load that skipped skipped
-// features where a load is current and margin is nil, or where skipped exceeds
-// the current load's count by more than margin.
+// features where it has a predecessor and margin is nil, or where skipped
+// exceeds the predecessor's count by more than margin. Only a load table
+// holding no row leaves a load unguarded.
 func guardSkips(ctx context.Context, tx pgx.Tx, skipped int64, margin *SkipMargin) error {
-	var current, currentSkipped int64
+	var (
+		predecessor, predecessorSkipped int64
+		isCurrent                       bool
+	)
 
-	err := tx.QueryRow(ctx, currentSkips).Scan(&current, &currentSkipped)
+	err := tx.QueryRow(ctx, predecessorSkips).Scan(&predecessor, &predecessorSkipped, &isCurrent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 
 	if err != nil {
-		return fmt.Errorf("reading what the current load skipped: %w", err)
+		return fmt.Errorf("reading what the predecessor load skipped: %w", err)
 	}
 
-	// skipped and currentSkipped are counts, never negative, so the
+	// skipped and predecessorSkipped are counts, never negative, so the
 	// difference cannot overflow where their sum with the margin could.
-	if margin == nil || skipped-currentSkipped > margin.Count {
-		return &SkipJumpError{Skipped: skipped, Current: current, CurrentSkipped: currentSkipped, Margin: margin}
+	if margin == nil || skipped-predecessorSkipped > margin.Count {
+		return &SkipJumpError{Skipped: skipped, Predecessor: predecessor, PredecessorSkipped: predecessorSkipped, PredecessorCurrent: isCurrent, Margin: margin}
 	}
 
 	return nil

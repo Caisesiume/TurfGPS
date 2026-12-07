@@ -6,7 +6,8 @@ import (
 )
 
 // TestTheSkipMarginHasNoDefault (ADR-0009, the Owner's decision on PR #306):
-// with nothing set there is no margin, so no load replaces a current one —
+// with nothing set there is no margin, so no load goes current once any load
+// has been made current —
 // never a value from here.
 func TestTheSkipMarginHasNoDefault(t *testing.T) {
 	t.Parallel()

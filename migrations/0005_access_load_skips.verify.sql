@@ -13,7 +13,8 @@
 -- (`scripts/db/migrate-verify.sh`, #153), after 0001 to 0005 are applied.
 --
 -- Part A  the two columns: a row that names them keeps them, a row that does not reads 0, a negative count is refused
--- Part B  the guard's read: the current load's skipped features, areas and ways together, and none where no load is current
+-- Part B  the guard's read: the predecessor's skipped features, areas and ways together — the current load, else the load
+--         most recently made current by loaded_at — and none where the load table holds no row
 
 -- === Part A — the columns ===================================================
 
@@ -76,38 +77,62 @@ ROLLBACK;
 
 -- === Part B — the guard's read ==============================================
 --
--- The statement `service/internal/accessload/write.go` runs as `currentSkips`:
--- the current load and its skipped features, areas and ways together.
+-- The statement `service/internal/accessload/write.go` runs as
+-- `predecessorSkips`: the load the guard compares with, its skipped features,
+-- areas and ways together, and whether it is current — the current load, or,
+-- where none is, the load most recently made current, by `loaded_at`
+-- (FR-145, DECISIONS.md § RD-097). The rows below are inserted so that the
+-- latest `loaded_at` is not the highest id, and the current row is neither.
 
 BEGIN;
 
 DO $$
 DECLARE
     n integer;
+    id_latest bigint;
     id_current bigint;
+    got bigint;
     s bigint;
+    c boolean;
 BEGIN
-    IF EXISTS (SELECT 1 FROM public.osm_extract_load WHERE current) THEN
-        RAISE NOTICE 'a load is current on this copy, so part B cannot read the no-current case — not a pass';
+    IF EXISTS (SELECT 1 FROM public.osm_extract_load) THEN
+        RAISE NOTICE 'the load table holds a row on this copy, so part B cannot read the empty case — not a pass';
         RETURN;
     END IF;
 
-    SELECT count(*) INTO n FROM (SELECT id, areas_skipped + ways_skipped FROM public.osm_extract_load WHERE current FOR UPDATE) q;
+    SELECT count(*) INTO n FROM (
+        SELECT id, areas_skipped + ways_skipped, current FROM public.osm_extract_load
+         ORDER BY current DESC, loaded_at DESC, id DESC LIMIT 1 FOR UPDATE) q;
     IF n <> 0 THEN
-        RAISE EXCEPTION 'with no load current the guard reads % rows, want none', n;
+        RAISE EXCEPTION 'with the load table empty the guard reads % rows, want none', n;
     END IF;
 
+    -- Three loads, none current: the latest made current is inserted first,
+    -- so it has the lowest id.
     INSERT INTO public.osm_extract_load (extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
-                                         barrier_way_rows, way_exit_rows, areas_skipped, ways_skipped, current)
-    VALUES (repeat('f', 64), 0, 0, 0, 0, 0, 0, 12, 3, false),
-           (repeat('0', 64), 0, 0, 0, 0, 0, 0, 7, 1, true);
+                                         barrier_way_rows, way_exit_rows, areas_skipped, ways_skipped, current, loaded_at)
+    VALUES (repeat('1', 64), 0, 0, 0, 0, 0, 0, 7, 1, false, now() - interval '1 hour')
+    RETURNING id INTO id_latest;
 
-    SELECT id INTO id_current FROM public.osm_extract_load WHERE current;
+    INSERT INTO public.osm_extract_load (extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
+                                         barrier_way_rows, way_exit_rows, areas_skipped, ways_skipped, current, loaded_at)
+    VALUES (repeat('f', 64), 0, 0, 0, 0, 0, 0, 12, 3, false, now() - interval '3 hours'),
+           (repeat('0', 64), 0, 0, 0, 0, 0, 0, 40, 2, false, now() - interval '2 hours');
 
-    SELECT count(*) INTO n FROM (SELECT id, areas_skipped + ways_skipped FROM public.osm_extract_load WHERE current FOR UPDATE) q;
-    SELECT areas_skipped + ways_skipped INTO s FROM public.osm_extract_load WHERE current FOR UPDATE;
-    IF n <> 1 OR s IS DISTINCT FROM 8 THEN
-        RAISE EXCEPTION 'the guard reads % rows and % features skipped for current load %, want one row and 8, the current load''s areas and ways together', n, s, id_current;
+    SELECT id, areas_skipped + ways_skipped, current INTO got, s, c FROM public.osm_extract_load
+     ORDER BY current DESC, loaded_at DESC, id DESC LIMIT 1 FOR UPDATE;
+    IF got IS DISTINCT FROM id_latest OR s IS DISTINCT FROM 8 OR c THEN
+        RAISE EXCEPTION 'with no load current the guard reads load % skipping % (current=%), want load %, the latest by loaded_at, skipping 8 and not current', got, s, c, id_latest;
+    END IF;
+
+    -- The oldest made current again: the current load comes first, whatever
+    -- its loaded_at.
+    UPDATE public.osm_extract_load SET current = true WHERE extract_sha256 = repeat('f', 64) RETURNING id INTO id_current;
+
+    SELECT id, areas_skipped + ways_skipped, current INTO got, s, c FROM public.osm_extract_load
+     ORDER BY current DESC, loaded_at DESC, id DESC LIMIT 1 FOR UPDATE;
+    IF got IS DISTINCT FROM id_current OR s IS DISTINCT FROM 15 OR NOT c THEN
+        RAISE EXCEPTION 'with load % current the guard reads load % skipping % (current=%), want the current load, skipping 15', id_current, got, s, c;
     END IF;
 END
 $$;

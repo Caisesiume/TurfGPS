@@ -8,9 +8,11 @@
 --
 -- WHY. The mass-skip guard (the Owner's decision on PR #306,
 -- https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7490451704,
--- ADR-0009): a load that skipped more features than the current load by more
+-- ADR-0009): a load that skipped more features than its predecessor by more
 -- than a configured margin is not made current. The next load compares with
--- the current load's record, so the record holds what it skipped.
+-- its predecessor's record, the current load's or, where none is, that of the
+-- load most recently made current (FR-145), so the record holds what it
+-- skipped.
 --
 -- ----------------------------------------------------------------------------
 -- A SAFETY PATH. The two columns feed the guard that keeps a load skipping many

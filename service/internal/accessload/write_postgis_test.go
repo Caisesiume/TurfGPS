@@ -306,11 +306,15 @@ SELECT (SELECT current FROM public.osm_extract_load WHERE id = $1),
 
 // TestTheMassSkipGuard holds the Owner's decision on PR #306 (ADR-0009,
 // https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7490451704): a
-// load whose skip count, areas and ways together, exceeds the current load's
-// by more than the margin is not made current, nor is any load while a load is
-// current and no margin is set; nothing it read is written, and the current
-// load keeps serving. The first load, with none current, goes current whatever
-// it skipped. Each load records what it skipped, so the next can compare.
+// load whose skip count, areas and ways together, exceeds its predecessor's by
+// more than the margin is not made current, nor is any load with a
+// predecessor while no margin is set; nothing it read is written, and the
+// current load keeps serving. The predecessor is the current load, or, where
+// none is, the load most recently made current (FR-145, DECISIONS.md
+// § RD-097), so a load made after the current flag is cleared is guarded too,
+// and its refusal leaves none current. Only the first load ever, into an empty
+// load table, goes current whatever it skipped. Each load records what it
+// skipped, so the next can compare.
 //
 // Case 40's extract skips one way (its way 5 has a single node) and holds
 // case 40's barrier; case 41's skips nothing and holds case 41's barrier, so
@@ -347,9 +351,9 @@ SELECT l.id, l.areas_skipped, l.ways_skipped, (SELECT b.node_id FROM public.acce
 		return id, areas, ways, barrier
 	}
 
-	// refused holds that a load was refused as a jump past the current load,
-	// with margin as given, and that the current load still serves.
-	refused := func(t *testing.T, name string, err error, current int64, currentSkipped, skipped int64, margin *SkipMargin) {
+	// refusal holds that a load was refused as a jump past predecessor, which
+	// is the current load where isCurrent, with margin as given.
+	refusal := func(t *testing.T, name string, err error, predecessor, predecessorSkipped, skipped int64, isCurrent bool, margin *SkipMargin) {
 		t.Helper()
 
 		var jump *SkipJumpError
@@ -357,10 +361,18 @@ SELECT l.id, l.areas_skipped, l.ways_skipped, (SELECT b.node_id FROM public.acce
 			t.Fatalf("%s: the load gave %v, want it refused by the mass-skip guard", name, err)
 		}
 
-		if jump.Current != current || jump.CurrentSkipped != currentSkipped || jump.Skipped != skipped || jump.Margin != margin {
-			t.Errorf("%s: the refusal names current load %d skipping %d, this load skipping %d, margin %v; want %d, %d, %d, %v",
-				name, jump.Current, jump.CurrentSkipped, jump.Skipped, jump.Margin, current, currentSkipped, skipped, margin)
+		if jump.Predecessor != predecessor || jump.PredecessorSkipped != predecessorSkipped || jump.PredecessorCurrent != isCurrent || jump.Skipped != skipped || jump.Margin != margin {
+			t.Errorf("%s: the refusal names predecessor load %d skipping %d (current=%v), this load skipping %d, margin %v; want %d, %d (current=%v), %d, %v",
+				name, jump.Predecessor, jump.PredecessorSkipped, jump.PredecessorCurrent, jump.Skipped, jump.Margin, predecessor, predecessorSkipped, isCurrent, skipped, margin)
 		}
+	}
+
+	// refused holds that a load was refused as a jump past the current load,
+	// with margin as given, and that the current load still serves.
+	refused := func(t *testing.T, name string, err error, current int64, currentSkipped, skipped int64, margin *SkipMargin) {
+		t.Helper()
+
+		refusal(t, name, err, current, currentSkipped, skipped, true, margin)
 
 		if id, _, _, barrier := serving(t); id != current || barrier != node301(40, 2) {
 			t.Errorf("%s: load %d is current and the tables hold barrier %d, want load %d still serving with case 40's barrier %d",
@@ -370,7 +382,7 @@ SELECT l.id, l.areas_skipped, l.ways_skipped, (SELECT b.node_id FROM public.acce
 
 	rec, err := Load(t.Context(), pool, first, nil, nil)
 	if err != nil {
-		t.Fatalf("the first load, with none current and no margin set, is refused, want it current: %v", err)
+		t.Fatalf("the first load ever, into an empty load table with no margin set, is refused, want it current: %v", err)
 	}
 
 	if id, areas, ways, barrier := serving(t); id != rec.ID || areas != 0 || ways != 1 || barrier != node301(40, 2) {
@@ -406,5 +418,49 @@ SELECT l.id, l.areas_skipped, l.ways_skipped, (SELECT b.node_id FROM public.acce
 
 	if id, _, _, barrier := serving(t); id != last.ID || barrier != node301(40, 2) {
 		t.Errorf("a load skipping fewer, margin 0: load %d is current holding barrier %d, want load %d holding %d", id, barrier, last.ID, node301(40, 2))
+	}
+
+	// NO LOAD CURRENT, EARLIER LOADS RECORDED (FR-145, DECISIONS.md § RD-097):
+	// the current flag is cleared, as a restore or an operator stopping
+	// planning may clear it. The predecessor is then the load most recently
+	// made current, last, which skipped 1; next, made current before it,
+	// skipped 3, so a guard reading any other row, or none, lets case 41's
+	// three areas through with margin 1.
+	if _, err := pool.Exec(t.Context(), `UPDATE public.osm_extract_load SET current = false WHERE current`); err != nil {
+		t.Fatalf("clearing the current flag: %v", err)
+	}
+
+	// noneCurrent holds that a refused load left no load current and the
+	// tables as last left them.
+	noneCurrent := func(t *testing.T, name string) {
+		t.Helper()
+
+		var n, barrier int64
+		if err := pool.QueryRow(t.Context(), `
+SELECT (SELECT count(*) FROM public.osm_extract_load WHERE current), (SELECT b.node_id FROM public.access_barrier b)`).Scan(&n, &barrier); err != nil {
+			t.Fatalf("%s: reading the load table: %v", name, err)
+		}
+
+		if n != 0 || barrier != node301(40, 2) {
+			t.Errorf("%s: %d load(s) current and the tables hold barrier %d, want none current and case 40's barrier %d untouched", name, n, barrier, node301(40, 2))
+		}
+	}
+
+	_, err = Load(t.Context(), pool, other, nil, nil)
+	refusal(t, "none current, no margin set", err, last.ID, 1, 0, false, nil)
+	noneCurrent(t, "none current, no margin set")
+
+	_, err = Load(t.Context(), pool, &more, one, nil)
+	refusal(t, "none current, a load skipping 3 over the last current load's 1, margin 1", err, last.ID, 1, 3, false, one)
+	noneCurrent(t, "none current, margin 1")
+
+	after, err := Load(t.Context(), pool, &more, two, nil)
+	if err != nil {
+		t.Fatalf("none current, a load skipping 3 over the last current load's 1, margin 2, exactly the margin, is refused, want it current: %v", err)
+	}
+
+	if id, areas, _, barrier := serving(t); id != after.ID || areas != 3 || barrier != node301(41, 2) {
+		t.Errorf("none current, margin 2: load %d is current recording %d areas skipped, holding barrier %d; want load %d recording 3, holding %d",
+			id, areas, barrier, after.ID, node301(41, 2))
 	}
 }

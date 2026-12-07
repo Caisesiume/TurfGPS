@@ -9,22 +9,23 @@ import (
 // The mass-skip guard's margin (the Owner's decision on PR #306,
 // https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7490451704,
 // ADR-0009): how many more features, areas and ways together, a load of the
-// access markings may skip than the current load did and still go current.
-// A load that skips more is not made current, and the current load keeps
-// serving.
+// access markings may skip than its predecessor did and still go current. The
+// predecessor is the current load, or, where none is, the load most recently
+// made current (FR-145, DECISIONS.md § RD-097). A load that skips more is not
+// made current: a current load keeps serving, and where none was, none is.
 //
 // IT HAS NO DEFAULT, AND NONE MAY BE ADDED. No document gives its value, so a
 // figure compiled in here would be an unexplained literal on a safety path
-// (`CalculationSpecification.md § Conventions`). While it is unset, a load
-// replaces no current load: only the first load, with none current, goes
-// current. It is read by the loader alone (`turfgps load-access-markings`),
-// never by the service.
+// (`CalculationSpecification.md § Conventions`). While it is unset, no load
+// goes current once any load has been made current: only the first load ever,
+// into a load table holding no row, goes current. It is read by the loader
+// alone (`turfgps load-access-markings`), never by the service.
 //
 // ITS STRICT DIRECTION IS DOWNWARD. A skipped area is read as no area, so a
 // leg through it is not refused by the area (ADR-0009); a larger margin lets a
 // load that skipped more go current, and zero lets none go current that
-// skipped more than the load it replaces. Which value is safe is the Owner's
-// to set; what this block holds is that a value arrives with the origin that
+// skipped more than its predecessor. Which value is safe is the Owner's to
+// set; what this block holds is that a value arrives with the origin that
 // justifies it.
 const (
 	EnvAccessSkipMargin       = "TURFGPS_ACCESS_SKIP_MARGIN"
@@ -33,7 +34,7 @@ const (
 
 // AccessSkipMargin is the mass-skip guard's margin and where it comes from.
 type AccessSkipMargin struct {
-	// Count is the most features a load may skip beyond the current load's
+	// Count is the most features a load may skip beyond its predecessor's
 	// count: zero or more.
 	Count int64
 
@@ -44,8 +45,8 @@ type AccessSkipMargin struct {
 
 // LoadAccessSkipMargin reads the mass-skip guard's margin.
 //
-// It returns (nil, nil) when neither variable is set: no load replaces a
-// current one. A margin without its origin, or an origin without a margin, is
+// It returns (nil, nil) when neither variable is set: no load goes current
+// once any load has been made current. A margin without its origin, or an origin without a margin, is
 // refused as a partial configuration, and so is a margin that is not a whole
 // number at or above zero. A refusal stops the loader before it reads the
 // file, so nothing is loaded.

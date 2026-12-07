@@ -27,9 +27,10 @@ import (
 // the planner plans nothing while the two record different files. It writes
 // the feature tables and the load record in one transaction, so a failed load
 // leaves the previous one current, or none. A load that skipped more features
-// than the current one by more than TURFGPS_ACCESS_SKIP_MARGIN, or any load
-// while a load is current and the margin is unset, is not made current and
-// fails (ADR-0009, the mass-skip guard). It is a deliberate operator's act,
+// than its predecessor by more than TURFGPS_ACCESS_SKIP_MARGIN, or any load
+// with a predecessor while the margin is unset, is not made current and fails
+// (ADR-0009, the mass-skip guard); the predecessor is the current load, or,
+// where none is, the load most recently made current (FR-145). It is a deliberate operator's act,
 // never run by the service and never on a timer, as `DEPLOYMENT.md` describes
 // the tile build; it applies no migration, and needs
 // `migrations/0003_access_markings.sql` applied first.
@@ -83,7 +84,7 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 
 	var jump *accessload.SkipJumpError
 	if errors.As(err, &jump) && jump.Margin == nil {
-		return fmt.Errorf("%w; %s and %s are not set, so no load replaces a current one", err, config.EnvAccessSkipMargin, config.EnvAccessSkipMarginOrigin)
+		return fmt.Errorf("%w; %s and %s are not set, so no load goes current once any load has been made current", err, config.EnvAccessSkipMargin, config.EnvAccessSkipMarginOrigin)
 	}
 
 	if err != nil {
