@@ -4740,3 +4740,593 @@ Affects:        RD-087's interpretation, superseded where it lists the tags a
                 edited by PR #306, which cites RD-087 and is to cite this
                 entry. `README.md`, recording the pass.
 ```
+
+## RD-094 — Does an area relation the access-marking load cannot read whole fail the load, or is it passed over? (supersedes the fail-the-load parts of RD-087's and RD-093's interpretations, and corrects RD-093's provenance)
+
+```
+Date:           2026-12-06
+Decided-by:     The Owner, on PR #306, which builds #301, through
+                AskUserQuestion and against the lead's recommendation, posted
+                by the lead at
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7458594087,
+                verbatim: "Owner decision (AskUserQuestion, 2026-12-06),
+                verbatim option **"Skip them, log a warning"**, whose
+                description read: "Every country loads, but a private area we
+                couldn't read becomes routable. Not recommended: unsafe." This
+                was chosen against the lead's recommendation." The lead's
+                reading of its scope, in the same comment, verbatim: "Lead
+                reading of its scope (p_true 0.8): an area relation the loader
+                cannot read whole (old-style, a relation member, a missing
+                member way, a ring that does not close, no way) no longer
+                fails the load. Its area is not stored, and one warning naming
+                the relation id and the reason is logged. Every member way
+                still keeps its own access marking as a way, so only the area
+                fill is lost. The production extract is still cut so
+                multipolygons stay whole (#304), which keeps the skip count
+                low. This supersedes the fail-the-load rule of
+                ADR-0008/Architecture.md § Loading (#296) and RD-087/RD-093;
+                an ADR and an RD entry follow." The question was put in the
+                lead's comment holding the merge,
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7457657217,
+                verbatim: "Owner question: should an area relation the loader
+                cannot read whole fail the load, or fail closed locally? The
+                lead recommends **fail closed locally**: mark every member way
+                of the unreadable relation and refuse legs crossing its
+                extent, so the load continues, and cut the production extract
+                with osmium's smart strategy so that multipolygons are
+                complete." Relayed to the analyst in `@engineering-lead`'s
+                dispatch of 2026-12-06, which directed this entry and the
+                scope it records. The same PR carries an earlier Owner answer,
+                on the breadth of RD-093's road exception, posted by the lead
+                at
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7456940402,
+                verbatim: "I would appreachiate for it to be as compatible
+                with all countries as possile, so we should go with what
+                solution supports that goal the most." The lead read it, in
+                the same comment, verbatim: "Lead reading (p_true 0.75): keep
+                the exception as built, so any highway key counts as a road."
+                The lead's six-country count,
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7457647168,
+                found that reading and the narrower one to differ in no
+                country, so RD-093's first ladder edge stands, now on the
+                Owner's goal as the lead read it. This entry records rulings
+                made elsewhere, with three edges they leave open decided on
+                the ladder below.
+Question:       PR #306's guard, with the rules #296 put on main, fails the
+                access-marking load on an area relation the loader cannot read
+                whole. The lead's count over the Geofabrik extracts of
+                2026-12-05 for the six countries of `Architecture.md § D5`
+                found the load failing for Sweden, Norway, Finland, Germany
+                and Great Britain, on main and at PR #306's head, and only
+                Denmark loading, against the Owner's goal of compatibility
+                with every country. Should such a relation fail the load, fail
+                closed locally, or be passed over?
+Interpretation: **A `type=multipolygon` or `type=boundary` relation that the
+                access-marking load reads, one carrying any of the twelve
+                access keys or old-style as `DECISIONS.md § RD-093` reads it,
+                and that the load cannot read whole, no longer fails the load:
+                no area is stored for it, one warning naming the relation and
+                the reason is logged, the relation is counted among the areas
+                the load passed over, and each of its member ways keeps the
+                marking it carries, as the feature it is.** The reasons are
+                every one on which the load failed such a relation, and any
+                other that stops it being read whole: old-style and naming a
+                member way that carries any of the twelve access keys and is
+                neither an area nor a road; naming a relation; naming a way
+                the file does not hold, or a way some of whose nodes it does
+                not hold; naming no way; and linework whose ends do not pair
+                into rings. What makes a relation one the load cannot read
+                whole is not reread: an old-style relation is old-style by
+                RD-093's fifty feature keys, and a member way that is a road
+                still fails nothing and is not reported. A failure becomes a
+                report and a skip, and nothing else. Three things still fail
+                the load, each until the Owner widens the decision: a closed
+                way carrying the keys that the load cannot draw, one of fewer
+                than three distinct nodes among them; a way carrying the keys
+                whose geometry cannot be built; and a site relation the map
+                data marks as private or access-restricted that the file
+                cannot read whole, an area relation it names that the load
+                cannot read whole included. RD-093's provenance is corrected:
+                the lead's cycle-2 ruling on the safety sentinel's N1 and N2,
+                which RD-093's `Decided-by` says was "not posted as a comment
+                of its own", was posted by the lead on PR #306 at
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-6929293792
+                at 21:04:40Z on 2026-11-16, five minutes after RD-093 was
+                committed in `b015232`, verbatim: "Lead ruling, cycle 2,
+                recorded here for provenance (given in the dispatch and now
+                cited by RD-093 in PR #305). This is the strict direction and
+                the lead's to decide, since RD-087 itself says widening is
+                safe. (1) Invert the test: an area relation is old-style when
+                it carries no feature-defining key, not when it carries only
+                listed housekeeping keys. area=yes, layer, alt_name, old_name
+                and wikidata must not hide a marking. (2) An old-style
+                relation's relation members fail the load, as the carrying
+                path already does. Sentinel source:
+                https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-6926890689".
+                The posted text names no wiki page and no count of keys; the
+                fifty keys of `Top-level tag` at revision 2875567 rest, as
+                RD-093 says, on the dispatch's wording and the analyst's
+                reading of the page, and RD-093's reading of the ruling
+                stands.
+Rung:           n/a for the decision and for its scope: the decision is the
+                Owner's, put through AskUserQuestion as a change to a safety
+                rule and to accessibility classification, which are the
+                Owner's (`team-protocol § Escalation and human judgement`),
+                and the scope is the lead's reading of the option, at p_true
+                0.8. The ladder had reached rung 2 before the question:
+                `Architecture.md § Loading from the extract the tiles are built from`
+                fails the load on a feature lost, and the cost of that rule to
+                the Owner's goal, which the count showed, is a business
+                trade-off no rung weighs. Three edges are read on the ladder.
+                First, the relation is counted, on rung 2 with the lead's
+                dispatch, which says "skipped, logged and counted":
+                `Architecture.md § What the tables hold` gives
+                `osm_extract_load` the count of features in the extract each
+                table takes beside the rows it receives, so a relation passed
+                over is counted apart or the two disagree with nothing to say
+                why. Second, a closed way and a way still fail the load, on
+                rung 7 with rung 2: the question and the lead's scope name an
+                area relation and nothing else, and widening a decision that
+                makes a private area routable is the Owner's alone. Third, a
+                marked site's failures stand, on rung 4:
+                `DECISIONS.md § RD-089` records the Owner's ruling that "a
+                site not readable whole fails the load", which an answer put
+                about area relations does not reach. `DECISIONS.md § RD-090`'s
+                third ladder edge, which failed an area relation member of a
+                marked site that the load cannot draw because
+                `Architecture.md § Loading from the extract the tiles are built from`
+                failed every such feature, rests on RD-089's (c) instead, and
+                its outcome does not change; no loader reads a site yet, #303
+                being open. No Turf mechanic is read and no constant is
+                introduced.
+Affects:        RD-087's interpretation, superseded where it fails the load on
+                an old-style area relation; the rest stands as RD-093 left it.
+                RD-093's interpretation, superseded where the load fails on a
+                marked member way that is neither an area nor a road, on a
+                member relation and on a member way the file does not hold;
+                its old-style test, its road exception and its two ladder
+                edges stand. The lead's ruling at `#issuecomment-6919465611`,
+                superseded where it fails the load. RD-093's `Decided-by`, its
+                provenance corrected here. RD-090's third ladder edge,
+                re-grounded. FR-144, new, for the skip, its report and the
+                member ways. FR-128, whose statement excepts an area relation
+                FR-144 loads past, with its `Depends-on`, `Volatility` and
+                `Rationale`; FR-142's text is unchanged. #301, gaining AC10 to
+                AC13 and FR-144 on its `Resolves:` line; #253 and #303, each
+                told in a note. ADR-0009, drafted in PR #306, and
+                `Architecture.md § Loading from the extract the tiles are built from`,
+                edited by it. `README.md`, `INDEX.md` and `TRACEABILITY.md`,
+                recording the pass.
+```
+
+## RD-095 — Does the skip RD-094 records reach a closed way the load cannot draw, a way whose geometry cannot be built, and a marked site the file cannot read whole? (supersedes RD-094's second and third ladder edges, RD-089's (c) where a marked site not readable whole fails the load, and RD-090's third ladder edge)
+
+```
+Date:           2026-12-06
+Decided-by:     The Owner, on PR #308, through AskUserQuestion and on the
+                lead's recommendation, posted by the lead at
+                https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7458913444,
+                verbatim: "Owner decision (AskUserQuestion, 2026-12-06),
+                verbatim option **"Yes, same rule (Recommended)"**, whose
+                description read: "Consistent with your goal that every
+                country loads: skip, log and count them. Roads keep their own
+                tags where they can be read. Folded into #306 before it
+                merges." It covers a closed way the loader cannot draw, a way
+                whose geometry cannot be built, and a marked site that cannot
+                be read whole: each is skipped, logged and counted, and the
+                load continues." The question was the analyst's, put to the
+                lead in PR #308's description at `260bc31`, verbatim: "**Owner
+                question, recommended.** Should skip-and-warn also reach (a) a
+                marked site the file cannot read whole, the Owner's own RD-089
+                (c), and (b) a closed way the load cannot draw? RD-094 keeps
+                both failing because the question put to the Owner named area
+                relations only." Relayed to the analyst in
+                `@engineering-lead`'s dispatch of 2026-12-06, which directed
+                this entry and read the decision, verbatim: "a closed way the
+                load cannot draw, a way whose geometry cannot be built, and a
+                marked site not readable whole are skipped, logged and counted
+                — not load failures". This entry records a ruling made
+                elsewhere, with four edges it leaves open decided on the
+                ladder below.
+Question:       `DECISIONS.md § RD-094` passed over an area relation the
+                access-marking load cannot read whole, on the Owner's decision
+                on PR #306, and kept three things failing the load on the
+                ladder because the question put named area relations alone: a
+                closed way carrying the access keys that the load cannot draw,
+                one of fewer than three distinct nodes among them; a way
+                carrying the keys whose geometry cannot be built; and a site
+                relation the map data marks as private or access-restricted
+                that the file cannot read whole, which the Owner's ruling in
+                `DECISIONS.md § RD-089`'s (c) fails. Does the same rule reach
+                them?
+Interpretation: **Yes: each is passed over, warned and counted, and the load
+                completes, filed by widening FR-144.** RD-094's second and
+                third ladder edges are superseded, and so are RD-089's (c)
+                where it fails the load on a marked site the file cannot read
+                whole, and RD-090's third ladder edge, which failed such a
+                site on a member the file does not hold and on an area
+                relation member the load cannot draw. A closed way carrying
+                any of the twelve access keys that the load takes as an area,
+                and cannot draw because it has fewer than three distinct nodes
+                or names a node the file does not hold, has no area held. A
+                way carrying any of the twelve keys whose geometry cannot be
+                built, because it names fewer than two nodes or a node the
+                file does not hold, has no row held as a way. Each is reported
+                by a warning naming it and the reason, and counted. Four edges
+                are read on the ladder. First, a closed way passed over as an
+                area is still held as a way wherever its line can be built,
+                with its own values: only its area is lost, as only an area
+                relation's area is. Second, what a marked site loses is the
+                member the load cannot read, never the site: a member way the
+                file does not hold, a member way whose geometry cannot be
+                built, a member closed way or area relation the load cannot
+                draw, and a perimeter member the load cannot draw, whatever
+                keys each carries, are each passed over, warned and counted,
+                and the site's marking reaches every other member as FR-142
+                reads it. The area of a perimeter member passed over is not
+                held, and the site still names a member in the role
+                `perimeter`, so it reopens no member by its own keys, as
+                `DECISIONS.md § RD-092` reads an outline whatever that member
+                encloses. A member way the file does not hold is warned of
+                although nothing of it could be held, so the loss is visible.
+                The dispatch's "skipped" is read as the member skipped. Third,
+                a feature is warned of once for each form it is not held in,
+                as a way, as an area or as a marked site's member, each
+                warning naming the feature, the reason and any such site
+                naming it, and the load's record counts one feature passed
+                over for each warning; so a closed way naming a node the file
+                does not hold is warned of twice, as a way and as an area.
+                Fourth, the exception is stated in the three records through
+                which every other reads a marking: FR-125's statement excepts
+                a way FR-144 loads past, FR-128's an area feature it loads
+                past, widened from an area relation, and FR-142's a member it
+                loads past and the area such a member encloses. No other
+                record's statement changes. FR-140 and FR-143 read parking
+                areas, owed with the OSM-derived feature tables, and are
+                unchanged. The Owner's description, "Roads keep their own tags
+                where they can be read", is read as the first edge and as
+                FR-144's third criterion: whatever the load can read of a road
+                it holds.
+Rung:           n/a for the decision — Owner ruling, put by the lead through
+                AskUserQuestion on the analyst's question, as a change to a
+                safety rule and to the Owner's own ruling in RD-089's (c). The
+                ladder had stopped at rung 7 with rung 2 for the closed way
+                and the way, and at rung 4 for the site
+                (`DECISIONS.md § RD-094`), each short of releasing a marking,
+                which is the Owner's alone. The first ladder edge rests on
+                rung 2: `Architecture.md § What the tables hold` holds a way
+                carrying the keys in `access_way` and an area feature in
+                `access_area`, two tables, with rung 5, the reader on main
+                taking every way carrying the keys as a way before it takes
+                any as an area (`service/internal/accessload/read.go`,
+                `waysPass.Way`). The second rests on rung 4,
+                `DECISIONS.md § RD-090`'s Owner ruling that a site member the
+                load cannot draw as an area "is ignored and the rest loads",
+                and `DECISIONS.md § RD-092`'s outline, with rung 7: of the
+                readings "skipped" admits, passing over the member alone keeps
+                every member the load can read marked, where passing over the
+                site would release them all. The third rests on rung 4,
+                RD-094's first ladder edge and FR-144's count of one for each
+                warning, with rung 2,
+                `Architecture.md § What the tables hold`, which counts what
+                each table takes. The fourth rests on rung 4: FR-126, FR-127,
+                FR-129, FR-130, FR-131, FR-137 and FR-138 each say in
+                `Volatility` that the markings they read are FR-125's, FR-128
+                is the record through which every other reads an area, as
+                RD-094 already used it, and FR-142 the one through which every
+                other reads a site. No Turf mechanic is read and no constant
+                is introduced.
+Affects:        RD-094's second and third ladder edges, superseded. RD-089's
+                (c), superseded where a marked site the file cannot read whole
+                fails the load; that no hull is drawn round a site stands.
+                RD-090's third ladder edge, superseded. FR-144: title,
+                statement, `Verification`, criteria, `Depends-on`,
+                `Volatility`, `Risk` and `Rationale`, and #303 in
+                `Resolved-by`. FR-125: statement, `Depends-on`, `Volatility`
+                and `Rationale`. FR-128: statement, from an area relation to
+                an area feature FR-144 loads past, `Volatility` and
+                `Rationale`. FR-142: statement, `Depends-on`, `Volatility` and
+                `Rationale`. #301, gaining AC14 to AC16, which supersede AC12
+                and AC13. #303, gaining AC20 and AC21, which supersede AC4 and
+                AC13's last case, and FR-144 on its `Resolves:` line.
+                ADR-0009, drafted in PR #306, and
+                `Architecture.md § Loading from the extract the tiles are built from`,
+                edited by it. `README.md`, `INDEX.md` and `TRACEABILITY.md`,
+                recording the pass.
+```
+
+## RD-096 — Which features may the access-marking load pass over, and what stops a load that passes over many going current? (supersedes RD-094's "and any other that stops it being read whole", and RD-095's second ladder edge where it passes over a site's closed way member whole)
+
+```
+Date:           2026-12-07
+Decided-by:     The Owner and the lead, on PR #308, answering the safety
+                sentinel's verdict at `e92146e`
+                (https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7459185748),
+                posted by the lead at
+                https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7490451115,
+                verbatim: "Owner decision (AskUserQuestion, 2026-12-07),
+                verbatim option **"Yes, guard against jumps (Recommended)"**,
+                whose description read: "A new map whose skip count jumps
+                sharply above the current map's (a set margin, recorded with
+                its source like the tolerances) doesn't go live; the old map
+                keeps serving and the reason is logged. Normal data skips
+                still load. The first ever load has nothing to compare with
+                and goes live." This answers the sentinel's N5 on PR #308
+                (https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7459185748).
+                Lead rulings on the same verdict: B1, skips are limited to an
+                enumerated list of reasons and anything else still fails the
+                load; the Owner's 'closed shape the loader can't draw' covers
+                the writer's not_drawn, which stays on the list. N1, cite the
+                Valhalla 3.9.1 behaviour the skip relies on. N2, FR-125 names
+                only the way. N3, a site member's closed way is held as a way.
+                N4, holding the rings of an area relation that do close goes
+                to a follow-up story. N6 is already confirmed: the Owner's
+                question named 'a road whose geometry can't be built'." The
+                sentinel's B1, in the same verdict, verbatim: "The lead's
+                posted scope named five reasons (old-style, relation member,
+                missing member way, ring not closing, no way), and RD-095
+                names its own reasons. The record skips any reason at all."
+                and its fix: "limit the Statement to the reasons FR-144's
+                criteria name, state that any other failure still fails the
+                load, and supersede RD-094's "any other" in an entry". Relayed
+                to the analyst in `@engineering-lead`'s dispatch of
+                2026-12-07, which listed the reasons, verbatim:
+                "old_style_marked_member, relation_member, missing_way,
+                missing_node, no_way, ring_not_closed, degenerate_ring,
+                not_drawn, too_few_nodes, and the site-member reasons", and
+                read the guard, verbatim: "a load whose skip count exceeds the
+                current load's by more than a configured margin does not go
+                current; the margin is an enforcement constant recorded with
+                its origin, no default". This entry records rulings made
+                elsewhere, with six edges they leave open decided on the
+                ladder below.
+Question:       `DECISIONS.md § RD-094` passed over an area relation the load
+                cannot read whole for the reasons it listed "and any other
+                that stops it being read whole", and `FR-144`'s statement
+                carried that breadth into a closed way, a way and a marked
+                site's member, so a feature lost for a reason nobody named,
+                an area PostGIS draws nothing from among them, was warned of
+                and dropped and the load went current. Which reasons may the
+                load pass over, what does any other do, and what stops a load
+                passing over many features going current?
+Interpretation: **The load passes over a feature only for a reason `FR-144`
+                names, any other loss of a feature carrying the keys fails the
+                load as before RD-094, and a load passing over more features
+                than the current load by more than the skip margin fails,
+                leaving the current load current, filed as `FR-145`.** The
+                reasons, in `FR-144`'s statement and in the names PR #306 at
+                `c9056a3` gives them (`service/internal/accessload/read.go`,
+                the `SkipReason` constants), are: for an area relation, naming
+                a relation (`relation_member`), naming no way (`no_way`),
+                naming a way the file does not hold (`missing_way`), naming a
+                way of fewer than two nodes (`degenerate_ring`), naming a way
+                that names a node the file does not hold (`missing_node`),
+                member ways whose ends do not pair into rings
+                (`ring_not_closed`), being old-style and naming a way carrying
+                an access key that is neither an area nor a road
+                (`old_style_marked_member`), and being read whole with no area
+                drawn from it (`not_drawn`); for a closed way taken as an
+                area, fewer than three distinct nodes (`degenerate_ring`), a
+                node the file does not hold (`missing_node`) and being read
+                whole with no area drawn from it (`not_drawn`); for a way,
+                fewer than two nodes (`too_few_nodes`) and a node the file
+                does not hold (`missing_node`); and for a member of a marked
+                site, a member the file does not hold, or a way, a closed way
+                or an area relation the load cannot read whole for one of the
+                reasons above, whatever keys it carries. The names are the
+                code's and bind no build; the record names the reasons in
+                words. RD-094's "and any other that stops it being read
+                whole" is superseded, and so is RD-095's second ladder edge
+                where it passes over a site's member closed way the load
+                cannot draw whole: its area alone is passed over, and it is
+                held as a member way wherever its line can be built, so the
+                site's marking reaches it as `FR-142` reads a member way, as
+                RD-095's first ladder edge holds any closed way. `FR-125`'s
+                exception names the way alone, since `FR-144` passes over no
+                node. Passing over a way is safe for a car leg only while the
+                routing engine builds no edge from it, and the analyst read
+                Valhalla at the tag 3.9.1, the version CI pins, on this pass:
+                `src/mjolnir/graphbuilder.cc` lines 241–255 build no edge from
+                a way any of whose nodes has no coordinate ("Do not add
+                edge!"), lines 235–239 none from a way that is part of an
+                area, `src/mjolnir/pbfgraphparser.cc` lines 2361–2365 add no
+                way of fewer than two nodes, and `lua/graph.lua` lines 926–933
+                filter a way tagged `area=yes` other than a pedestrian area;
+                `FR-144` and `FR-125` cite them in `Volatility`, to be re-read
+                on any upgrade of the engine. Holding the rings that close of
+                an area relation `FR-144` passes over is filed as `FR-146`,
+                `SHOULD`, and taken by #310. Six edges are read on the ladder.
+                First, a member of a marked site that is a relation the file
+                does not hold is on the list beside a member way the file does
+                not hold: the Owner's answer in RD-095 covers "a marked site
+                that cannot be read whole", and RD-095 named only the way.
+                Second, a member the load does not read at all, a node or a
+                relation that is not an area relation, is neither passed over
+                nor a failure, as `FR-142` reads neither. Third, the skip
+                margin is a number of features compared with the difference
+                between the new load's count and the current load's, not a
+                ratio, and it is the whole count compared, not a count by
+                reason; a load whose count exceeds the current load's by
+                exactly the margin goes current. Fourth, with a load current
+                and no margin configured with its origin, the new load fails;
+                with no load current, the new load goes current whatever its
+                count; and a current load whose record carries no count is
+                read as having passed over none. Fifth, the guard's refusal is
+                a failed load, so the deployment's act stops at its third step
+                and deletes the tiles built beside it
+                (`DEPLOYMENT.md § The tile build`), which is how "the old map
+                keeps serving". Sixth, the margin's definition, without a
+                value, belongs in `Architecture.md § What is not decided`,
+                beside the barrier tolerance, and its variables in
+                `DEPLOYMENT.md`, both edited by the PR closing #301, and not
+                under
+                `CalculationSpecification.md § Enforcement constants that do not yet exist`.
+Rung:           n/a for the decisions: the guard is the Owner's, put through
+                AskUserQuestion as a change to a safety rule, and B1, N1 to N4
+                and N6 are the lead's rulings on a safety verdict. The six
+                ladder edges: the first rests on rung 4, RD-095's Owner answer
+                naming a marked site that cannot be read whole, with rung 7,
+                a member the file does not hold being unreadable whatever its
+                type, and widening nothing the Owner did not answer. The
+                second rests on rung 4, `FR-142`'s statement reading a site's
+                way and area relation members alone and RD-089's node member
+                read by `FR-143` alone. The third rests on rung 6: "the
+                tolerances" the Owner's description names, the barrier and
+                leg-end tolerances, are absolute values with their origin, and
+                the dispatch's "exceeds the current load's by more than a
+                configured margin" is a difference; the Owner's "skip count"
+                is one count; and the boundary follows "by more than". The
+                fourth rests on rung 1:
+                `SPECIFICATION.md § Reconciling this with the absolute ceiling`
+                states, as the posture of
+                `SPECIFICATION.md § Enforceable exclusions`, that "a check
+                that cannot be evaluated fails, and never passes by default";
+                the first load on the Owner's words; a current load with no
+                count on rung 5, since the loader on main fails every load
+                holding a feature it cannot read, so a load it made passed
+                over none. The fifth rests on rung 2,
+                `Architecture.md § Loading from the extract the tiles are built from`,
+                where a failed load leaves the previous load current, and
+                `DEPLOYMENT.md § The tile build`'s table for a failure at
+                step 3. The sixth rests on rung 4 with rung 6: `FR-091`
+                refuses every journey while a constant filed under that
+                section of `CalculationSpecification.md` is unset, a refusal
+                beyond what the Owner's guard asks, and the barrier tolerance,
+                an enforcement constant configured with its origin whose unset
+                state refuses only what it guards, is defined in
+                `Architecture.md § What is not decided`. The skip margin is an
+                enforcement constant with no value and no default, its strict
+                direction downward; no value is given. No Turf mechanic is
+                read.
+Affects:        RD-094's interpretation, superseded where it passes over an
+                area relation for "any other" reason. RD-095's second ladder
+                edge, superseded where it passes over a site's member closed
+                way whole. FR-144: title, statement, `Verification`, criteria,
+                `Volatility`, `Risk` and `Rationale`. FR-145, new, for the
+                guard. FR-146, new, for the closing rings, taken by #310,
+                filed in the same pass. FR-125: statement, `Volatility` and
+                `Rationale`. FR-128: statement, `Volatility` and `Rationale`.
+                FR-142: statement, `Volatility` and `Rationale`. #301, gaining
+                AC17 to AC20, which supersede AC16, and FR-145 on its
+                `Resolves:` line. #303, gaining AC22 and AC23. ADR-0009,
+                drafted in PR #306, and
+                `Architecture.md § Loading from the extract the tiles are built from`
+                and `Architecture.md § What is not decided`, edited by it.
+                `README.md`, `INDEX.md` and `TRACEABILITY.md`, recording the
+                pass.
+```
+
+## RD-097 — Which load goes current with nothing to compare it with, and which features lost for a reason FR-144 does not name fail the load? (supersedes RD-096's fourth ladder edge where a load made while none is current goes current whatever its count, and RD-096's interpretation where only a feature carrying the keys fails the load; corrects RD-096's provenance)
+
+```
+Date:           2026-12-07
+Decided-by:     The lead, on PR #308, answering the safety sentinel's verdict
+                at `1754a7b`
+                (https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7490955295),
+                in a ruling posted for provenance at
+                https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7490966486,
+                verbatim: "Lead ruling, posted for provenance (sentinel N4,
+                https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7490955295).
+                The enumerated skip reasons are old_style_marked_member,
+                relation_member, missing_way, missing_node, no_way,
+                ring_not_closed, degenerate_ring, not_drawn and too_few_nodes,
+                plus the site-member reasons under #303. Any other loss fails
+                the load. Two strict tightenings follow (lead's call): (N2)
+                'the first load' means the first ever, so a load with no
+                current predecessor but with any earlier load record is still
+                guarded against the most recent load's count; (N3) FR-144's
+                fourth criterion covers any feature the statement reaches, not
+                only one carrying keys." The sentinel's notes it answers, in
+                the same verdict, verbatim: N2, ""No current load" (any reset
+                of the load record) is wider than "the first ever load", and
+                that load goes current unguarded."; N3, "FR-144's fourth
+                criterion and RD-096 say "a feature carrying the keys". A
+                keyless site member, or an old-style relation, lost for an
+                unnamed reason fails only through the Statement and FR-142's
+                Rationale. Widen the criterion to "any feature the statement
+                reaches"."; and N4, "the list's provenance: posted ruling
+                7490451115 says only "an enumerated list". The reasons come
+                from an unposted dispatch, so the Owner should confirm the
+                list at merge." Relayed to the analyst in
+                `@engineering-lead`'s dispatch of 2026-12-07. This entry
+                records rulings made elsewhere, with three edges they leave
+                open decided on the ladder below.
+Question:       `DECISIONS.md § RD-096` let a load made while no load is
+                current go current whatever it passes over, and failed the
+                load on a loss for an unnamed reason only for "a feature
+                carrying the keys", its list of reasons resting on a dispatch
+                nobody posted. Which load goes current unguarded, which
+                features lost for an unnamed reason fail the load, and where
+                is the list recorded?
+Interpretation: **Only the first ever load goes current unguarded: a load made
+                while none is current, after any load was made current, is
+                compared with the load most recently made current, as `FR-145`
+                compares one with the current load; and a feature of any kind
+                `FR-144`'s statement names, whatever keys it carries, lost for
+                a reason it does not name fails the load, as a feature
+                carrying the keys does.** `FR-145` is retitled and restated
+                with its predecessor: the current load, or the load most
+                recently made current where none is. The guard's other
+                readings in `RD-096` stand: the margin, its origin and its
+                absence, and a predecessor whose record carries no count read
+                as having passed over none. `FR-144`'s `Verification` and
+                fourth criterion name a feature that carries the keys or that
+                the statement reaches whatever keys it carries, a marked
+                site's member carrying none among them; the sentinel's other
+                example, an old-style relation, holds nothing of its own,
+                being stored as no area whether it is passed over or not, so
+                nothing of it can be lost but as a marked site's member, which
+                the criterion reaches. RD-096's fourth ladder edge is
+                superseded where it reads "with no load current, the new load
+                goes current whatever its count", and its interpretation where
+                it reads "any other loss of a feature carrying the keys fails
+                the load". **RD-096's provenance is corrected:** the list of
+                reasons it quotes from the lead's unposted dispatch is the
+                list the lead posted at `#issuecomment-7490966486`, name for
+                name, so nothing RD-096 asserts moves, and its list now rests
+                on a posted ruling. The rest of the sentinel's N2, a defect
+                growing by up to the margin on each load and a margin left
+                raised after a country is added, and its N1, `not_drawn`
+                produced by a defect as easily as by data, are not ruled here
+                and stay with the lead, for the Owner. Three edges are read on
+                the ladder. First, "any earlier load record" is a load made
+                current: the loader inserts its `osm_extract_load` row as
+                `current` only when the load completes, so every row is a load
+                once made current, and a load the guard or anything else
+                refuses records nothing and is no predecessor, so a run of
+                refused loads cannot raise the count compared with. Second,
+                "the most recent load" is the one whose row was made current
+                last, read from the time the row records the load completing,
+                `loaded_at`. Third, a load table holding no row reads as no
+                load ever made current: the table is the system's only memory
+                of earlier loads, so a table emptied of every row is
+                indistinguishable, to the loader, from a first ever load, and
+                goes current unguarded.
+Rung:           n/a for the decisions: both tightenings and the posted list
+                are the lead's rulings on a safety verdict, each stricter than
+                RD-096 and loosening nothing past the Owner's decision. The
+                three ladder edges: the first rests on rung 2,
+                `Architecture.md § Loading from the extract the tiles are built from`,
+                where the loader inserts the `osm_extract_load` row as
+                `current` and a failed load swaps nothing, with rung 7, a
+                refused load as a predecessor letting refusals ratchet the
+                count compared with upward; the second on rung 2,
+                `Architecture.md § What the tables hold`, whose
+                `osm_extract_load` carries `loaded_at`; the third on rung 7,
+                the most conservative reading the data allows, since no record
+                outlives the table. No Turf mechanic is read and no constant
+                is introduced.
+Affects:        RD-096's fourth ladder edge, superseded where a load made
+                while none is current goes current whatever its count, and its
+                interpretation, superseded where only a feature carrying the
+                keys fails the load on a loss for an unnamed reason; RD-096's
+                provenance, corrected, nothing it asserts moving. FR-145:
+                title, statement, `Verification`, criteria, `Volatility`,
+                `Risk` and `Rationale`. FR-144: `Verification`, fourth
+                criterion and `Volatility`. #301, gaining AC21, which
+                supersedes AC19's second case, and AC22, which supersedes
+                AC20. #303, gaining AC24. ADR-0009, drafted in PR #306, and
+                `Architecture.md § Loading from the extract the tiles are built from`,
+                edited by it. `README.md`, `INDEX.md` and `TRACEABILITY.md`,
+                recording the pass.
+```
