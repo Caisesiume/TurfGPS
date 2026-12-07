@@ -59,8 +59,8 @@ func (e *SkipJumpError) Error() string {
 			e.Skipped, e.Current, e.CurrentSkipped, e.Current)
 	}
 
-	return fmt.Sprintf("the load skipped %d features, more than current load %d's %d by over the skip margin of %d (origin: %s), so the load is not made current and load %d stays current (ADR-0009)",
-		e.Skipped, e.Current, e.CurrentSkipped, e.Margin.Count, e.Margin.Origin, e.Current)
+	return fmt.Sprintf("the load skipped %d features, %d more than current load %d's %d, which is over the skip margin of %d (origin: %s), so the load is not made current and load %d stays current (ADR-0009)",
+		e.Skipped, e.Skipped-e.CurrentSkipped, e.Current, e.CurrentSkipped, e.Margin.Count, e.Margin.Origin, e.Current)
 }
 
 // keyColumns are the twelve access keys' columns, in Keys' order.
