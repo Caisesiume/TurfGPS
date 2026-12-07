@@ -215,7 +215,6 @@ SELECT a.osm_type, a.osm_id
 	predecessorSkips = `
 SELECT id, areas_skipped + ways_skipped, current
   FROM public.osm_extract_load
- WHERE current
  ORDER BY current DESC, loaded_at DESC, id DESC
  LIMIT 1
    FOR UPDATE`
