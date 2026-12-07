@@ -5034,3 +5034,184 @@ Affects:        RD-094's second and third ladder edges, superseded. RD-089's
                 edited by it. `README.md`, `INDEX.md` and `TRACEABILITY.md`,
                 recording the pass.
 ```
+
+## RD-096 — Which features may the access-marking load pass over, and what stops a load that passes over many going current? (supersedes RD-094's "and any other that stops it being read whole", and RD-095's second ladder edge where it passes over a site's closed way member whole)
+
+```
+Date:           2026-12-07
+Decided-by:     The Owner and the lead, on PR #308, answering the safety
+                sentinel's verdict at `e92146e`
+                (https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7459185748),
+                posted by the lead at
+                https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7490451115,
+                verbatim: "Owner decision (AskUserQuestion, 2026-12-07),
+                verbatim option **"Yes, guard against jumps (Recommended)"**,
+                whose description read: "A new map whose skip count jumps
+                sharply above the current map's (a set margin, recorded with
+                its source like the tolerances) doesn't go live; the old map
+                keeps serving and the reason is logged. Normal data skips
+                still load. The first ever load has nothing to compare with
+                and goes live." This answers the sentinel's N5 on PR #308
+                (https://github.com/Caisesiume/TurfGPS/pull/308#issuecomment-7459185748).
+                Lead rulings on the same verdict: B1, skips are limited to an
+                enumerated list of reasons and anything else still fails the
+                load; the Owner's 'closed shape the loader can't draw' covers
+                the writer's not_drawn, which stays on the list. N1, cite the
+                Valhalla 3.9.1 behaviour the skip relies on. N2, FR-125 names
+                only the way. N3, a site member's closed way is held as a way.
+                N4, holding the rings of an area relation that do close goes
+                to a follow-up story. N6 is already confirmed: the Owner's
+                question named 'a road whose geometry can't be built'." The
+                sentinel's B1, in the same verdict, verbatim: "The lead's
+                posted scope named five reasons (old-style, relation member,
+                missing member way, ring not closing, no way), and RD-095
+                names its own reasons. The record skips any reason at all."
+                and its fix: "limit the Statement to the reasons FR-144's
+                criteria name, state that any other failure still fails the
+                load, and supersede RD-094's "any other" in an entry". Relayed
+                to the analyst in `@engineering-lead`'s dispatch of
+                2026-12-07, which listed the reasons, verbatim:
+                "old_style_marked_member, relation_member, missing_way,
+                missing_node, no_way, ring_not_closed, degenerate_ring,
+                not_drawn, too_few_nodes, and the site-member reasons", and
+                read the guard, verbatim: "a load whose skip count exceeds the
+                current load's by more than a configured margin does not go
+                current; the margin is an enforcement constant recorded with
+                its origin, no default". This entry records rulings made
+                elsewhere, with six edges they leave open decided on the
+                ladder below.
+Question:       `DECISIONS.md § RD-094` passed over an area relation the load
+                cannot read whole for the reasons it listed "and any other
+                that stops it being read whole", and `FR-144`'s statement
+                carried that breadth into a closed way, a way and a marked
+                site's member, so a feature lost for a reason nobody named,
+                an area PostGIS draws nothing from among them, was warned of
+                and dropped and the load went current. Which reasons may the
+                load pass over, what does any other do, and what stops a load
+                passing over many features going current?
+Interpretation: **The load passes over a feature only for a reason `FR-144`
+                names, any other loss of a feature carrying the keys fails the
+                load as before RD-094, and a load passing over more features
+                than the current load by more than the skip margin fails,
+                leaving the current load current, filed as `FR-145`.** The
+                reasons, in `FR-144`'s statement and in the names PR #306 at
+                `c9056a3` gives them (`service/internal/accessload/read.go`,
+                the `SkipReason` constants), are: for an area relation, naming
+                a relation (`relation_member`), naming no way (`no_way`),
+                naming a way the file does not hold (`missing_way`), naming a
+                way of fewer than two nodes (`degenerate_ring`), naming a way
+                that names a node the file does not hold (`missing_node`),
+                member ways whose ends do not pair into rings
+                (`ring_not_closed`), being old-style and naming a way carrying
+                an access key that is neither an area nor a road
+                (`old_style_marked_member`), and being read whole with no area
+                drawn from it (`not_drawn`); for a closed way taken as an
+                area, fewer than three distinct nodes (`degenerate_ring`), a
+                node the file does not hold (`missing_node`) and being read
+                whole with no area drawn from it (`not_drawn`); for a way,
+                fewer than two nodes (`too_few_nodes`) and a node the file
+                does not hold (`missing_node`); and for a member of a marked
+                site, a member the file does not hold, or a way, a closed way
+                or an area relation the load cannot read whole for one of the
+                reasons above, whatever keys it carries. The names are the
+                code's and bind no build; the record names the reasons in
+                words. RD-094's "and any other that stops it being read
+                whole" is superseded, and so is RD-095's second ladder edge
+                where it passes over a site's member closed way the load
+                cannot draw whole: its area alone is passed over, and it is
+                held as a member way wherever its line can be built, so the
+                site's marking reaches it as `FR-142` reads a member way, as
+                RD-095's first ladder edge holds any closed way. `FR-125`'s
+                exception names the way alone, since `FR-144` passes over no
+                node. Passing over a way is safe for a car leg only while the
+                routing engine builds no edge from it, and the analyst read
+                Valhalla at the tag 3.9.1, the version CI pins, on this pass:
+                `src/mjolnir/graphbuilder.cc` lines 241–255 build no edge from
+                a way any of whose nodes has no coordinate ("Do not add
+                edge!"), lines 235–239 none from a way that is part of an
+                area, `src/mjolnir/pbfgraphparser.cc` lines 2361–2365 add no
+                way of fewer than two nodes, and `lua/graph.lua` lines 926–933
+                filter a way tagged `area=yes` other than a pedestrian area;
+                `FR-144` and `FR-125` cite them in `Volatility`, to be re-read
+                on any upgrade of the engine. Holding the rings that close of
+                an area relation `FR-144` passes over is filed as `FR-146`,
+                `SHOULD`, and taken by #310. Six edges are read on the ladder.
+                First, a member of a marked site that is a relation the file
+                does not hold is on the list beside a member way the file does
+                not hold: the Owner's answer in RD-095 covers "a marked site
+                that cannot be read whole", and RD-095 named only the way.
+                Second, a member the load does not read at all, a node or a
+                relation that is not an area relation, is neither passed over
+                nor a failure, as `FR-142` reads neither. Third, the skip
+                margin is a number of features compared with the difference
+                between the new load's count and the current load's, not a
+                ratio, and it is the whole count compared, not a count by
+                reason; a load whose count exceeds the current load's by
+                exactly the margin goes current. Fourth, with a load current
+                and no margin configured with its origin, the new load fails;
+                with no load current, the new load goes current whatever its
+                count; and a current load whose record carries no count is
+                read as having passed over none. Fifth, the guard's refusal is
+                a failed load, so the deployment's act stops at its third step
+                and deletes the tiles built beside it
+                (`DEPLOYMENT.md § The tile build`), which is how "the old map
+                keeps serving". Sixth, the margin's definition, without a
+                value, belongs in `Architecture.md § What is not decided`,
+                beside the barrier tolerance, and its variables in
+                `DEPLOYMENT.md`, both edited by the PR closing #301, and not
+                under
+                `CalculationSpecification.md § Enforcement constants that do not yet exist`.
+Rung:           n/a for the decisions: the guard is the Owner's, put through
+                AskUserQuestion as a change to a safety rule, and B1, N1 to N4
+                and N6 are the lead's rulings on a safety verdict. The six
+                ladder edges: the first rests on rung 4, RD-095's Owner answer
+                naming a marked site that cannot be read whole, with rung 7,
+                a member the file does not hold being unreadable whatever its
+                type, and widening nothing the Owner did not answer. The
+                second rests on rung 4, `FR-142`'s statement reading a site's
+                way and area relation members alone and RD-089's node member
+                read by `FR-143` alone. The third rests on rung 6: "the
+                tolerances" the Owner's description names, the barrier and
+                leg-end tolerances, are absolute values with their origin, and
+                the dispatch's "exceeds the current load's by more than a
+                configured margin" is a difference; the Owner's "skip count"
+                is one count; and the boundary follows "by more than". The
+                fourth rests on rung 1:
+                `SPECIFICATION.md § Reconciling this with the absolute ceiling`
+                states, as the posture of
+                `SPECIFICATION.md § Enforceable exclusions`, that "a check
+                that cannot be evaluated fails, and never passes by default";
+                the first load on the Owner's words; a current load with no
+                count on rung 5, since the loader on main fails every load
+                holding a feature it cannot read, so a load it made passed
+                over none. The fifth rests on rung 2,
+                `Architecture.md § Loading from the extract the tiles are built from`,
+                where a failed load leaves the previous load current, and
+                `DEPLOYMENT.md § The tile build`'s table for a failure at
+                step 3. The sixth rests on rung 4 with rung 6: `FR-091`
+                refuses every journey while a constant filed under that
+                section of `CalculationSpecification.md` is unset, a refusal
+                beyond what the Owner's guard asks, and the barrier tolerance,
+                an enforcement constant configured with its origin whose unset
+                state refuses only what it guards, is defined in
+                `Architecture.md § What is not decided`. The skip margin is an
+                enforcement constant with no value and no default, its strict
+                direction downward; no value is given. No Turf mechanic is
+                read.
+Affects:        RD-094's interpretation, superseded where it passes over an
+                area relation for "any other" reason. RD-095's second ladder
+                edge, superseded where it passes over a site's member closed
+                way whole. FR-144: title, statement, `Verification`, criteria,
+                `Volatility`, `Risk` and `Rationale`. FR-145, new, for the
+                guard. FR-146, new, for the closing rings, taken by #310,
+                filed in the same pass. FR-125: statement, `Volatility` and
+                `Rationale`. FR-128: statement, `Volatility` and `Rationale`.
+                FR-142: statement, `Volatility` and `Rationale`. #301, gaining
+                AC17 to AC20, which supersede AC16, and FR-145 on its
+                `Resolves:` line. #303, gaining AC22 and AC23. ADR-0009,
+                drafted in PR #306, and
+                `Architecture.md § Loading from the extract the tiles are built from`
+                and `Architecture.md § What is not decided`, edited by it.
+                `README.md`, `INDEX.md` and `TRACEABILITY.md`, recording the
+                pass.
+```

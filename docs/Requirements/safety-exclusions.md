@@ -830,11 +830,11 @@ Resolved-by:  #97
 ## FR-125 — Route no driving leg through a private or access-restricted way or barrier
 
 ```
-Statement:    The system shall produce no driving leg that runs along a way,
-              or passes a barrier, that the map data marks as private or
-              access-restricted and FR-144 does not load past, other than in
-              the run FR-126 admits at a location the user entered or as a
-              warned leg FR-129 admits.
+Statement:    The system shall produce no driving leg that runs along a way
+              the map data marks as private or access-restricted, other than a
+              way FR-144 loads past for a reason it names, or passes a barrier
+              the map data so marks, other than in the run FR-126 admits at a
+              location the user entered or as a warned leg FR-129 admits.
 Category:     Safety exclusions
 Source:       SPECIFICATION.md § Enforceable exclusions
 Priority:     MUST
@@ -997,9 +997,16 @@ Volatility:   open-question — how the tags are read is designed in
               entered, FR-129's warned leg replaces the refusal on the
               Owner's ruling in `DECISIONS.md § RD-067`, whose open edges
               await the Owner; and a way the access-marking load cannot read
-              whole is held as none, so no marking of it is read, as the Owner
-              decided on PR #308 (`DECISIONS.md § RD-095`), FR-144 reporting
-              it
+              whole, for a reason FR-144 names, is held as none, so no marking
+              of it is read, as the Owner decided on PR #308
+              (`DECISIONS.md § RD-095`), FR-144 reporting it, the exception
+              naming the way alone because FR-144 passes over no barrier
+              (`DECISIONS.md § RD-096`); which is safe for a car leg only
+              while the routing engine builds no edge from such a way, as
+              Valhalla 3.9.1 builds none from a way naming a node it does not
+              hold (`src/mjolnir/graphbuilder.cc` lines 241–255) or of fewer
+              than two nodes (`src/mjolnir/pbfgraphparser.cc` lines
+              2361–2365), re-read on any upgrade of the engine
 Risk:         A routing engine that prices a private road as a cost rather
               than a prohibition takes the shortcut through a gated estate or
               along a residents' road exactly where it saves the most time,
@@ -1086,12 +1093,18 @@ Rationale:    The cited section makes this a hard rule: no route may be
               reads a condition it cannot evaluate as a permission fails, and
               the half of that decision that errs strict is held as firmly as
               the twelfth holds the half that does not. A way the
-              access-marking load cannot read whole is the one exception: the
-              Owner chose on PR #308 that it is passed over and reported
-              rather than failing the load, so that every country loads, and
-              the record excepts it rather than claim what the load cannot
-              hold (`DECISIONS.md § RD-095`). No mechanism is named, and a
-              penalty is not an exclusion.
+              access-marking load cannot read whole, for a reason FR-144
+              names, is the one exception: the Owner chose on PR #308 that it
+              is passed over and reported rather than failing the load, so
+              that every country loads, and the record excepts it rather than
+              claim what the load cannot hold (`DECISIONS.md § RD-095`). The
+              exception names the way and not the barrier, since FR-144
+              passes over no node, and reaches no way lost for a reason
+              FR-144 does not name, which fails the load
+              (`DECISIONS.md § RD-096`). A way so passed over yields no edge
+              the leg could run along at the engine version `Volatility`
+              cites, which is why the exception opens no road. No mechanism is
+              named, and a penalty is not an exclusion.
 Resolved-by:  #248, #255, #256, #271
 ```
 
@@ -1300,8 +1313,9 @@ Resolved-by:  #256
 Statement:    The system shall treat a way, or the part of one, lying within
               an area that the map data marks as private or access-restricted
               on an area feature enclosing it, other than an area feature
-              FR-144 loads past, as a way so marked for FR-125, FR-126,
-              FR-127, FR-129, FR-130, FR-131, FR-137 and FR-138.
+              FR-144 loads past for a reason it names, as a way so marked for
+              FR-125, FR-126, FR-127, FR-129, FR-130, FR-131, FR-137 and
+              FR-138.
 Category:     Safety exclusions
 Source:       SPECIFICATION.md § Enforceable exclusions
 Priority:     MUST
@@ -1359,7 +1373,9 @@ Volatility:   open-question — which area features, and which tags on them,
               as the Owner decided against the lead's recommendation
               (`DECISIONS.md § RD-094`, ADR-0009, drafted in PR #306), and so
               is a closed way the load cannot draw, as the Owner decided on PR
-              #308 (`DECISIONS.md § RD-095`), FR-144 reporting each
+              #308 (`DECISIONS.md § RD-095`), FR-144 reporting each, in either
+              case only for a reason FR-144 names, any other loss failing the
+              load (`DECISIONS.md § RD-096`)
 Risk:         A car park, an estate or a compound drawn as one area and marked
               customers-only or private on that area alone routes as public
               road, because its own ways carry no marking, and the leg cuts
@@ -1401,8 +1417,13 @@ Rationale:    The cited section binds the area, and FR-125 reads the area's
               each of its member ways keeps the marking it carries
               (`DECISIONS.md § RD-094`); the Owner chose the same on PR #308
               for a closed way the load cannot draw, which is still held as a
-              way where its line can be built (`DECISIONS.md § RD-095`). No
-              mechanism is named, and a penalty is not an exclusion.
+              way where its line can be built (`DECISIONS.md § RD-095`). The
+              exception reaches only an area feature passed over for a reason
+              FR-144 names; an area lost for any other reason fails the load
+              (`DECISIONS.md § RD-096`), and the part of a marked area
+              relation that FR-146 holds is treated as this record treats any
+              area so marked. No mechanism is named, and a penalty is not an
+              exclusion.
 Resolved-by:  #253, #292, #293, #301, #302, #303
 ```
 
@@ -2282,13 +2303,14 @@ Resolved-by:  #276
 Statement:    The system shall treat the area enclosed by the perimeter member
               of a site relation the map data marks as private or
               access-restricted, and each way and each area relation that
-              relation names as a member, other than a member FR-144 loads
-              past and the area such a member encloses, unless that relation
-              names no member in the role `perimeter` and the member's own
-              access keys, read with each that relation carries and the member
-              does not, leave it unmarked, as a way or area so marked on its
-              own feature for FR-125, FR-126, FR-127, FR-128, FR-129, FR-130,
-              FR-131, FR-137, FR-138 and FR-140.
+              relation names as a member, in each form the load holds it in,
+              as a way or as an area, and in no form FR-144 loads it past in
+              for a reason FR-144 names, unless that relation names no member
+              in the role `perimeter` and the member's own access keys, read
+              with each that relation carries and the member does not, leave
+              it unmarked, as a way or area so marked on its own feature for
+              FR-125, FR-126, FR-127, FR-128, FR-129, FR-130, FR-131, FR-137,
+              FR-138 and FR-140.
 Category:     Safety exclusions
 Source:       SPECIFICATION.md § Enforceable exclusions
 Priority:     MUST
@@ -2348,7 +2370,10 @@ Volatility:   settled — the Owner ruled that a site relation so marked marks
               and a member the load cannot read, the perimeter member among
               them, is passed over with the rest of the site loading, as the
               Owner decided on PR #308 and the analyst read it
-              (`DECISIONS.md § RD-095`), FR-144 reporting it
+              (`DECISIONS.md § RD-095`), FR-144 reporting it, only for a
+              reason FR-144 names, and a member closed way passed over as an
+              area is still held as a member way where its line can be built,
+              both on the lead's rulings (`DECISIONS.md § RD-096`)
 Risk:         A customers-only car park mapped as a site relation over aisles
               that carry no marking of their own routes as public road: the
               marking the data carries sits on the grouping relation, which no
@@ -2408,7 +2433,14 @@ Rationale:    `SPECIFICATION.md § Enforceable exclusions` forbids a route
               loads, as the Owner decided on PR #308
               (`DECISIONS.md § RD-095`); a site naming a perimeter member so
               passed over still names one, so it reopens no member by its own
-              keys. No mechanism is named.
+              keys. The record excepts a member in the form FR-144 passes it
+              over in and no other: a closed way member whose area cannot be
+              drawn is still a way the site names wherever its line is held,
+              and so marked as one, on the lead's ruling on the safety
+              sentinel's N3 (`DECISIONS.md § RD-096`), which keeps a site's
+              closed way member as FR-144 keeps any closed way; and a member
+              lost for a reason FR-144 does not name fails the load. No
+              mechanism is named.
 Resolved-by:  #303
 ```
 
@@ -2527,44 +2559,48 @@ Rationale:    FR-142 reads no node member, because a site's node is usually
 Resolved-by:  #276, #303
 ```
 
-## FR-144 — Load past a feature the access-marking load cannot read whole, reporting it
+## FR-144 — Load past a feature the access-marking load cannot read whole for a named reason, reporting it
 
 ```
-Statement:    The system shall complete the access-marking load of an extract
-              holding an area relation, a closed way or a way that the load
-              cannot read whole, or a member of a site relation the map data
-              marks as private or access-restricted that it cannot read,
-              holding nothing the load cannot read and reporting each such
-              feature by its identity and the reason.
+Statement:    The system shall pass over a feature the access-marking load
+              cannot read whole, rather than fail the load on it, only where
+              the feature is one of those named here, holding nothing the load
+              cannot read and reporting each such feature by its identity and
+              its reason: a `type=multipolygon` or `type=boundary` relation
+              carrying any of the twelve access keys, or old-style as
+              `DECISIONS.md § RD-093` reads it, that names a relation, names
+              no way, names a way the file does not hold, names a way of fewer
+              than two nodes, names a way naming a node the file does not
+              hold, has member ways whose ends do not pair into rings, is
+              old-style and names a way carrying an access key that is neither
+              an area nor a road, or is read whole and has no area drawn from
+              it; a closed way carrying any of the keys that the load takes as
+              an area and that has fewer than three distinct nodes, names a
+              node the file does not hold, or is read whole and has no area
+              drawn from it; a way carrying any of the keys that names fewer
+              than two nodes or a node the file does not hold; and a member of
+              a site relation the map data marks as private or
+              access-restricted that the file does not hold, or that is a way,
+              a closed way or an area relation which, whatever keys it
+              carries, the load cannot read whole for one of those reasons.
 Category:     Safety exclusions
 Source:       SPECIFICATION.md § Enforceable exclusions;
               Architecture.md § Loading from the extract the tiles are built from
 Priority:     MUST
 Verification: test — loading constructed extracts, each holding one feature of
-              one kind the load cannot read whole, completes with nothing held
-              of what it cannot read, one warning and one count for each form
-              the feature is not held in, and what the load can read of it
-              held as it would otherwise be, while an extract holding none
-              reports none
-Acceptance:   given an extract holding, apiece, a `type=multipolygon` or
-              `type=boundary` relation that carries any of the twelve access
-              keys, or is old-style as `DECISIONS.md § RD-093` reads it, which
-              names a way the file does not hold or a way some of whose nodes
-              it does not hold, names a relation, names no way, has linework
-              whose ends do not pair into rings, or is old-style and names a
-              way carrying an access key that is neither an area nor a road; a
-              way carrying any of the twelve keys that names fewer than two
-              nodes or a node the file does not hold; a closed way carrying
-              any of them that the load takes as an area, of fewer than three
-              distinct nodes or naming a node the file does not hold; and a
-              site relation the map data marks as private or access-restricted
-              naming as a member, in the role `perimeter` or another and
-              whatever keys the member carries, a way the file does not hold,
-              or an area relation, a closed way or a way the load cannot read
-              whole for one of those reasons, when the extract is loaded, then
+              one kind the load cannot read whole for one reason named here,
+              completes with nothing held of what it cannot read, one warning
+              and one count for each form the feature is not held in, and what
+              the load can read of it held as it would otherwise be, while an
+              extract holding none reports none, and a load in which a feature
+              carrying the keys is lost for a reason not named here fails,
+              leaving the load that was current current
+Acceptance:   given an extract holding, apiece, a feature of each kind the
+              statement names, for each reason it names for that kind, when
+              the extract is loaded and FR-145 does not fail the load, then
               the load completes and becomes current, nothing is held of what
               the load cannot read, and one warning names the feature, its
-              reason and any such site naming it, once for each form the
+              reason and any marked site naming it, once for each form the
               feature is not held in: as a way, as an area or as that site's
               member
               given the same extract, when the load is recorded, then its
@@ -2576,27 +2612,55 @@ Acceptance:   given an extract holding, apiece, a `type=multipolygon` or
               otherwise be: each member way of the relation carrying any of
               the twelve keys with its own values, as a way, or as an area
               where the load takes it as one; the closed way as a way where
-              its line can be built; and each other member of the site as
-              FR-142 treats it, the site naming a perimeter member the load
-              passes over still naming one
+              its line can be built, a marked site naming it being treated as
+              naming a member way, as FR-142 treats one; and each other member
+              of the site as FR-142 treats it, the site naming a perimeter
+              member the load passes over still naming one
+              given an extract holding a way or a barrier carrying any of the
+              twelve keys that the load reads whole and builds, but that
+              yields no row of its own, or any other feature carrying them
+              that the load cannot hold for a reason the statement does not
+              name, when the extract is loaded, then the load fails naming the
+              feature, nothing is swapped, and the load that was current stays
+              current, or none is
 Status:       to-build
 Depends-on:   FR-142
 Volatility:   settled — the Owner decided it on PR #306 for an area relation,
               against the lead's recommendation (`DECISIONS.md § RD-094`), and
               on PR #308 for a closed way, a way and a marked site, on the
               lead's recommendation (`DECISIONS.md § RD-095`), ADR-0009,
-              drafted in PR #306, recording the first; which relation is
-              old-style and which member way is a road are
-              `DECISIONS.md § RD-093`'s; that a site loses the member and not
-              the site, and that a closed way passed over as an area is still
-              held as a way, are `DECISIONS.md § RD-095`'s ladder readings
-Risk:         Built to pass a feature silently, a private road or area the
-              load could not read routes as public road and nothing says which
-              or why. Built to drop what the load can read with it, a
-              relation's member ways, a closed way's line or a marked site's
-              other members, a marking the data carries and the load could
-              hold is lost too, and a private site loses its whole marking
-              because one member lay beyond the extract's edge.
+              drafted in PR #306, recording the first; the reasons are the
+              list the lead ruled on PR #308, every other failure still
+              failing the load, and a site's closed way member passed over as
+              an area is still held as a way, both on the lead's rulings
+              (`DECISIONS.md § RD-096`), superseding the "any other" of
+              `DECISIONS.md § RD-094`; which relation is old-style and which
+              member way is a road are `DECISIONS.md § RD-093`'s; that a site
+              loses the member and not the site, and that a closed way passed
+              over as an area is still held as a way, are
+              `DECISIONS.md § RD-095`'s ladder readings. Passing over a way is
+              safe for a car leg only while the routing engine builds no edge
+              from it: Valhalla 3.9.1 builds none from a way naming a node it
+              does not hold (`src/mjolnir/graphbuilder.cc` lines 241–255), of
+              fewer than two nodes (`src/mjolnir/pbfgraphparser.cc` lines
+              2361–2365) or taken as an area (`graphbuilder.cc` lines 235–239;
+              `lua/graph.lua` lines 926–933, a way tagged `area=yes` other
+              than a pedestrian area), each re-read on any upgrade of the
+              engine
+Risk:         Built to pass any failure, a feature lost for a reason nobody
+              named, a reader defect or a row dropped on write, is warned of,
+              counted and dropped, the load goes current, and the private road
+              or area it was routes as public road. Built to pass a feature
+              silently, a private road or area the load could not read routes
+              as public road and nothing says which or why. Built to drop what
+              the load can read with it, a relation's member ways, a closed
+              way's line or a marked site's other members, a marking the data
+              carries and the load could hold is lost too, and a private site
+              loses its whole marking because one member lay beyond the
+              extract's edge. An area read whole from which a draw defect
+              yields nothing reads as one with no area drawn, and is passed
+              over; FR-145's bound on the count is what stops a defect that
+              touches many.
 Rationale:    The Owner chose "Skip them, log a warning" on PR #306, against
               the lead's recommendation to fail closed locally, accepting, in
               the option's own words, that "a private area we couldn't read
@@ -2607,20 +2671,202 @@ Rationale:    The Owner chose "Skip them, log a warning" on PR #306, against
               out, a closed way the load cannot draw, a way whose geometry
               cannot be built and a marked site that cannot be read whole; the
               option's description read "Roads keep their own tags where they
-              can be read" (`DECISIONS.md § RD-095`). The record keeps what
-              the decisions keep. Only what cannot be read is lost: a
+              can be read" (`DECISIONS.md § RD-095`). The decisions name what
+              may be passed over, so the record names each reason and passes
+              over nothing else: the lead ruled on PR #308, on the safety
+              sentinel's B1, that only the listed reasons are skipped and
+              anything else fails the load, and that the Owner's "closed shape
+              the loader can't draw" covers an area read whole that has no
+              area drawn from it (`DECISIONS.md § RD-096`). Adding a reason is
+              a change to a safety rule, and the Owner's. The record keeps
+              what the decisions keep. Only what cannot be read is lost: a
               relation's area, a closed way's area, a way, a site's member. A
               relation's member ways keep the markings they carry, a closed
-              way whose area cannot be drawn is still held as a way, and a
-              marked site still marks every member the load can read, and
-              still has an outline where it names a perimeter member the load
-              passes over (`DECISIONS.md § RD-092`). The loss is reported
-              where whoever runs the load sees it, the warning naming the
-              feature and the reason and the count making one load's losses
-              comparable with another's. An extract cut so multipolygons stay
-              whole (#304) keeps the count low. FR-125, FR-128 and FR-142,
-              through which every other record reads a way's, an area's and a
-              site's marking, except what this record loads past. No mechanism
-              is named and no constant is introduced.
+              way whose area cannot be drawn is still held as a way, a marked
+              site's among them, and a marked site still marks every member
+              the load can read, and still has an outline where it names a
+              perimeter member the load passes over
+              (`DECISIONS.md § RD-092`). The loss is reported where whoever
+              runs the load sees it, the warning naming the feature and the
+              reason and the count making one load's losses comparable with
+              another's, which FR-145 compares. An extract cut so
+              multipolygons stay whole (#304) keeps the count low. FR-125,
+              FR-128 and FR-142, through which every other record reads a
+              way's, an area's and a site's marking, except what this record
+              loads past for a reason it names. A way passed over is held as
+              none, so a car edge built from it would read as unmarked; the
+              routing engine builds no such edge at the version
+              `Volatility` cites, and an upgrade re-reads it. No mechanism is
+              named and no constant is introduced.
 Resolved-by:  #301, #303
+```
+
+## FR-145 — Make no access-marking load current whose passed-over count jumps past the current load's by more than the skip margin
+
+```
+Statement:    The system shall make an access-marking load current, while
+              another load is current, only where the skip margin is
+              configured with its origin and the count of features FR-144
+              passes over in the new load exceeds the current load's count by
+              no more than that margin, the new load otherwise failing with
+              the current load left current and the reason logged.
+Category:     Safety exclusions
+Source:       SPECIFICATION.md § Enforceable exclusions;
+              Architecture.md § Loading from the extract the tiles are built from
+Priority:     MUST
+Verification: test — against a current load whose record counts features
+              FR-144 passed over, a load passing over more than that count and
+              the configured margin together fails, leaving the current load
+              current and logging both counts and the margin with its origin,
+              one passing over exactly that many becomes current, and one made
+              with no margin configured fails; and a load made while no load
+              is current becomes current whatever it passes over and whether
+              or not a margin is configured
+Acceptance:   given a current load whose record counts features FR-144 passed
+              over, and the skip margin configured with its origin, when an
+              extract whose load passes over more features than that count
+              and the margin together is loaded, then the load fails, the
+              current load stays current, and one log line names the new
+              count, the current load's count, the margin and its origin
+              given the same, when an extract whose load passes over no more
+              features than that count and the margin together is loaded, then
+              that load becomes current
+              given a current load and no skip margin configured with its
+              origin, when an extract is loaded, then the load fails, the
+              current load stays current, and the log says no margin is
+              configured
+              given no current load, when an extract is loaded, then the load
+              becomes current, whatever it passes over and whether or not a
+              margin is configured, unless it fails for another reason
+Status:       to-build
+Depends-on:   FR-144
+Volatility:   open-question — no document gives the skip margin a value, and
+              none is given here: the Owner ruled on PR #308 that it is a set
+              margin, "recorded with its source like the tolerances"
+              (`DECISIONS.md § RD-096`), so it is an enforcement constant set
+              at deployment with its origin and no default, whose strict
+              direction is downward; its definition, without a value, is owed
+              to `Architecture.md § What is not decided`, beside the barrier
+              tolerance, by #301; that it is a number of features and not a
+              ratio, and that it is the whole count compared and not a count
+              by reason, are the analyst's ladder readings
+              (`DECISIONS.md § RD-096`)
+Risk:         Built without it, a load that passes over thousands of marked
+              features through a defect, a draw that fails across many areas
+              after a PostGIS upgrade, an extract cut without keeping
+              multipolygons whole, a change to the reader, goes current with
+              every warning logged and nothing stopping it, and every private
+              road and area it lost routes as public road. Built to read an
+              unset margin as no bound, the guard never fires on a deployment
+              that never set one. Built to compare against a fixed ceiling
+              rather than the current load, a country whose normal skips sit
+              above the ceiling never loads, and one far below it can lose a
+              great deal before the guard fires.
+Rationale:    FR-144 turns a feature the load cannot read from a failed load
+              into a warning and a count, which the Owner accepted
+              (`DECISIONS.md § RD-094`), and the safety sentinel found on PR
+              #308 that nothing bounded how many such features a load may pass
+              over before it goes current. The Owner chose "Yes, guard against
+              jumps (Recommended)", whose description read: "A new map whose
+              skip count jumps sharply above the current map's (a set margin,
+              recorded with its source like the tolerances) doesn't go live;
+              the old map keeps serving and the reason is logged. Normal data
+              skips still load. The first ever load has nothing to compare
+              with and goes live." (`DECISIONS.md § RD-096`). The record
+              compares with the current load because the Owner's words do, and
+              a country's normal skips are what its current load already
+              carries. A load the guard stops fails, as any other failed load
+              does, so the deployment's act deletes the tiles built beside it
+              and the previous tiles and tables keep serving together, as the
+              Owner's description says. A load made while no margin is
+              configured fails wherever there is a load to compare with,
+              because a check that cannot be evaluated fails and never passes
+              by default
+              (`SPECIFICATION.md § Reconciling this with the absolute ceiling`,
+              stating the posture of
+              `SPECIFICATION.md § Enforceable exclusions`); the first load has
+              nothing to compare with and goes current, as the Owner said. A
+              current load whose record carries no count was made by a loader
+              that failed on every feature it could not read, so it passed
+              over none, and its count is read as zero. An extract that
+              legitimately passes over many more, a country added to it, is
+              loaded by raising the margin with its origin, a deliberate act.
+              The margin is not filed under
+              `CalculationSpecification.md § Enforcement constants that do not yet exist`,
+              because FR-091 refuses every journey while a constant filed
+              there is unset, a refusal the Owner's guard does not ask for: it
+              sits beside the barrier tolerance, an enforcement constant
+              configured with its origin whose unset state refuses only what
+              it guards. No value is quoted, since none exists.
+Resolved-by:  #301
+```
+
+## FR-146 — Hold the area enclosed by the closing rings of a marked area relation the access-marking load passes over
+
+```
+Statement:    The system shall hold, as an area the map data marks with the
+              relation's own access keys, the area enclosed by those rings
+              that close among the member ways the file holds whole of a
+              `type=multipolygon` or `type=boundary` relation carrying any of
+              the twelve access keys that FR-144 loads past, so that FR-128
+              treats the ways within it as marked.
+Category:     Safety exclusions
+Source:       SPECIFICATION.md § Enforceable exclusions
+Priority:     SHOULD
+Verification: test — loading a relation carrying `access=private` that FR-144
+              loads past, some of whose member ways the file holds whole close
+              into a ring, holds the area that ring encloses with the
+              relation's values, still warns of the relation and counts it,
+              and a leg whose quickest connection crosses that area is
+              produced on a connection avoiding it; while a relation none of
+              whose member ways close, and an old-style relation, hold no area
+Acceptance:   given an extract holding a `type=multipolygon` relation
+              carrying `access=private` that FR-144 loads past, among whose
+              member ways the file holds whole some close into one or more
+              rings, when the extract is loaded, then the area those rings
+              enclose is held with the relation's access keys, and the
+              relation is still warned of and counted as FR-144 requires
+              given two points outside that area whose quickest drivable
+              connection runs along a way within it carrying no marking of its
+              own, and between which a connection avoiding it exists, when the
+              leg is produced, then it runs along no way within that area
+              given such a relation among whose member ways none close into a
+              ring, or an old-style relation as `DECISIONS.md § RD-093` reads
+              it, when the extract is loaded, then no area is held on its
+              account
+Status:       to-build
+Depends-on:   FR-128; FR-144
+Volatility:   settled — the lead ruled on PR #308, on the safety sentinel's
+              N4, that holding the rings of such a relation that do close is
+              a follow-up story (`DECISIONS.md § RD-096`); the sentinel found
+              the area they enclose a part of the relation's own, so holding
+              it marks strictly more than holding none; that an old-style
+              relation holds none, its marking being its member way's, rests
+              on `DECISIONS.md § RD-093`
+Risk:         Built to close linework that does not close, joining an open
+              chain's ends, it marks ground the mapper never drew and refuses
+              legs across public road. Built to stop warning of or counting
+              the relation once part of it is held, the report undercounts
+              what the load lost, and FR-145 compares a count that hides it.
+              Not built, a private compound one of whose outer ways lies
+              beyond the extract's edge loses its whole area where most of it
+              could be held.
+Rationale:    FR-144 passes over an area relation the load cannot read whole
+              and holds none of its area, on the Owner's decision
+              (`DECISIONS.md § RD-094`). Where some of its member ways close
+              into rings, the area those rings enclose is a part of what the
+              relation draws, so holding it marked keeps the marking where the
+              data carries it and is the strict direction: it refuses legs
+              through ground the relation marks and opens none. A ring the
+              loader would read as the relation's hole, held without the ring
+              round it, marks ground the relation leaves out, which refuses
+              more legs and never fewer, and the loader reads no member role
+              (`Architecture.md § What the tables hold`). An old-style
+              relation carries no access key of its own, so nothing it
+              encloses is marked on its account. The relation is still not
+              read whole, so FR-144's warning and count stand. The record is
+              `SHOULD`: the Owner accepted losing the whole area, so no
+              document requires the part to be held, and it narrows that loss.
+              No mechanism is named and no constant is introduced.
+Resolved-by:  #310
 ```
