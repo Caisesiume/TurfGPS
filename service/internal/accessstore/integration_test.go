@@ -297,17 +297,23 @@ func setUp(t *testing.T) *fixture {
 	return fx
 }
 
+// sameFile is the skip margin the fixture loads with: it loads the committed
+// extract again over the job's own load of the same file, which skips the
+// same features, so a margin of zero lets it go current (ADR-0009, the
+// mass-skip guard).
+var sameFile = accessload.SkipMargin{Count: 0, Origin: "test: the committed extract loaded again over its own load"}
+
 // load fills the tables from the committed extract, as the loader does, and
 // holds the load to the file the tiles were built from.
 func (fx *fixture) load(t *testing.T) {
 	t.Helper()
 
-	ex, err := accessload.ReadFile(extractPath)
+	ex, err := accessload.ReadFile(extractPath, nil)
 	if err != nil {
 		t.Fatalf("reading the extract: %v", err)
 	}
 
-	rec, err := accessload.Load(context.WithoutCancel(t.Context()), fx.pool, ex)
+	rec, err := accessload.Load(context.WithoutCancel(t.Context()), fx.pool, ex, &sameFile, nil)
 	if err != nil {
 		t.Fatalf("loading the extract: %v", err)
 	}
