@@ -14,8 +14,10 @@ package accessload
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -148,7 +150,7 @@ func TestAnAreaPostGISDrawsNothingFromIsSkippedWithAWarning(t *testing.T) {
 
 	h := &recording{}
 
-	rec, err := Load(t.Context(), pool, ex, slog.New(h))
+	rec, err := Load(t.Context(), pool, ex, nil, slog.New(h))
 	if err != nil {
 		t.Fatalf("the load fails, want it current with way %d skipped as an area PostGIS draws nothing from: %v", flat, err)
 	}
@@ -218,6 +220,10 @@ func TestAnAreaPostGISDrawsNothingFromIsSkippedWithAWarning(t *testing.T) {
 	}
 }
 
+// anyJump is a skip margin no load exceeds, for a test that loads one extract
+// after another into one database and does not test the mass-skip guard.
+var anyJump = SkipMargin{Count: math.MaxInt64, Origin: "test: the guard is not under test"}
+
 // TestEachFeatureTheFileDoesNotHoldWholeLoadsCurrent holds #301's AC14 and
 // AC15 through the writer (`RD-095`, ADR-0009): each extract loads and its
 // record is current, the feature draws no access_area row, it is in
@@ -250,7 +256,7 @@ func TestEachFeatureTheFileDoesNotHoldWholeLoadsCurrent(t *testing.T) {
 			continue
 		}
 
-		rec, err := Load(t.Context(), pool, ex, slog.New(h))
+		rec, err := Load(t.Context(), pool, ex, &anyJump, slog.New(h))
 		if err != nil {
 			t.Errorf("%s: the load fails, want it current with way %d passed over: %v", tc.name, id, err)
 
@@ -295,5 +301,110 @@ SELECT (SELECT current FROM public.osm_extract_load WHERE id = $1),
 			t.Errorf("%s: the load is current=%v; way %d draws an area=%v, is in access_way=%v with access=%v; barrier %d kept=%v, paired=%v; want current, no area, in access_way=%v with access=private where held, the barrier kept and paired",
 				tc.name, current, id, inArea, asWay, access, barrier, barrierKept, paired, tc.asWay)
 		}
+	}
+}
+
+// TestTheMassSkipGuard holds the Owner's decision on PR #306 (ADR-0009,
+// https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7490451704): a
+// load whose skip count, areas and ways together, exceeds the current load's
+// by more than the margin is not made current, nor is any load while a load is
+// current and no margin is set; nothing it read is written, and the current
+// load keeps serving. The first load, with none current, goes current whatever
+// it skipped. Each load records what it skipped, so the next can compare.
+//
+// Case 40's extract skips one way (its way 5 has a single node) and holds
+// case 40's barrier; case 41's skips nothing and holds case 41's barrier, so
+// which load the tables serve is read from the barrier they hold. Case 41's
+// skips are then set to three areas, a count the guard compares and the
+// record holds as it would a read's.
+func TestTheMassSkipGuard(t *testing.T) {
+	pool := migratedScratch(t, "turfgps_accessload_skip_guard")
+
+	first, err := ReadFile(withWay(40, markedRoad, 2).write(t), nil)
+	if err != nil || first.SkippedWays[SkipTooFewNodes] != 1 {
+		t.Fatalf("the premise does not hold: case 40 is not read with one way skipped: %v, %v", err, first)
+	}
+
+	other, err := ReadFile(withWay(41, markedRoad, 1, 2).write(t), nil)
+	if err != nil || total(other.Skipped)+total(other.SkippedWays) != 0 {
+		t.Fatalf("the premise does not hold: case 41 is not read with nothing skipped: %v, %v", err, other)
+	}
+
+	more := *other
+	more.Skipped = map[SkipReason]int64{SkipMissingWay: 3}
+
+	// serving is the current load's id and skip counts, and the barrier the
+	// tables hold.
+	serving := func(t *testing.T) (id, areas, ways, barrier int64) {
+		t.Helper()
+
+		if err := pool.QueryRow(t.Context(), `
+SELECT l.id, l.areas_skipped, l.ways_skipped, (SELECT b.node_id FROM public.access_barrier b)
+  FROM public.osm_extract_load l WHERE l.current`).Scan(&id, &areas, &ways, &barrier); err != nil {
+			t.Fatalf("reading the current load: %v", err)
+		}
+
+		return id, areas, ways, barrier
+	}
+
+	// refused holds that a load was refused as a jump past the current load,
+	// with margin as given, and that the current load still serves.
+	refused := func(t *testing.T, name string, err error, current int64, currentSkipped, skipped int64, margin *SkipMargin) {
+		t.Helper()
+
+		var jump *SkipJumpError
+		if !errors.As(err, &jump) {
+			t.Fatalf("%s: the load gave %v, want it refused by the mass-skip guard", name, err)
+		}
+
+		if jump.Current != current || jump.CurrentSkipped != currentSkipped || jump.Skipped != skipped || jump.Margin != margin {
+			t.Errorf("%s: the refusal names current load %d skipping %d, this load skipping %d, margin %v; want %d, %d, %d, %v",
+				name, jump.Current, jump.CurrentSkipped, jump.Skipped, jump.Margin, current, currentSkipped, skipped, margin)
+		}
+
+		if id, _, _, barrier := serving(t); id != current || barrier != node301(40, 2) {
+			t.Errorf("%s: load %d is current and the tables hold barrier %d, want load %d still serving with case 40's barrier %d",
+				name, id, barrier, current, node301(40, 2))
+		}
+	}
+
+	rec, err := Load(t.Context(), pool, first, nil, nil)
+	if err != nil {
+		t.Fatalf("the first load, with none current and no margin set, is refused, want it current: %v", err)
+	}
+
+	if id, areas, ways, barrier := serving(t); id != rec.ID || areas != 0 || ways != 1 || barrier != node301(40, 2) {
+		t.Fatalf("after the first load, load %d is current recording %d areas and %d ways skipped, holding barrier %d; want load %d recording 0 and 1, holding %d",
+			id, areas, ways, barrier, rec.ID, node301(40, 2))
+	}
+
+	_, err = Load(t.Context(), pool, other, nil, nil)
+	refused(t, "a load skipping fewer, with no margin set", err, rec.ID, 1, 0, nil)
+
+	one := &SkipMargin{Count: 1, Origin: "test"}
+	_, err = Load(t.Context(), pool, &more, one, nil)
+	refused(t, "a load skipping 3 over a current load's 1, margin 1", err, rec.ID, 1, 3, one)
+
+	two := &SkipMargin{Count: 2, Origin: "test"}
+
+	next, err := Load(t.Context(), pool, &more, two, nil)
+	if err != nil {
+		t.Fatalf("a load skipping 3 over a current load's 1, margin 2, is refused, want it current: %v", err)
+	}
+
+	if id, areas, ways, barrier := serving(t); id != next.ID || areas != 3 || ways != 0 || barrier != node301(41, 2) {
+		t.Errorf("a load skipping 3 over 1, margin 2: load %d is current recording %d areas and %d ways skipped, holding barrier %d; want load %d recording 3 and 0, holding %d",
+			id, areas, ways, barrier, next.ID, node301(41, 2))
+	}
+
+	zero := &SkipMargin{Count: 0, Origin: "test"}
+
+	last, err := Load(t.Context(), pool, first, zero, nil)
+	if err != nil {
+		t.Fatalf("a load skipping 1 over a current load's 3, margin 0, is refused, want it current: %v", err)
+	}
+
+	if id, _, _, barrier := serving(t); id != last.ID || barrier != node301(40, 2) {
+		t.Errorf("a load skipping fewer, margin 0: load %d is current holding barrier %d, want load %d holding %d", id, barrier, last.ID, node301(40, 2))
 	}
 }

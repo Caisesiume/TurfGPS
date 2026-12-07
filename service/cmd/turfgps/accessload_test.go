@@ -9,8 +9,8 @@ import (
 )
 
 // TestTheLoaderRefusesWithoutAnExtractOrAStore: the loader subcommand loads
-// nothing without both an extract named and a store to load into, and says
-// which is missing.
+// nothing without both an extract named and a store to load into, or with a
+// skip margin partly configured, and says which is wrong.
 func TestTheLoaderRefusesWithoutAnExtractOrAStore(t *testing.T) {
 	t.Parallel()
 
@@ -23,6 +23,9 @@ func TestTheLoaderRefusesWithoutAnExtractOrAStore(t *testing.T) {
 		{args: []string{"-extract", "x.osm.pbf", "extra"}, env: map[string]string{config.EnvDatabaseURL: "postgres://127.0.0.1:1/x"}, want: "usage"},
 		{args: []string{"-extract", "x.osm.pbf"}, env: nil, want: config.EnvDatabaseURL},
 		{args: []string{"-extract", "no-such-file.osm.pbf"}, env: map[string]string{config.EnvDatabaseURL: "postgres://127.0.0.1:1/x"}, want: "no-such-file"},
+		// A skip margin without its origin is refused before the file is
+		// read, so the refusal names the margin and not the missing file.
+		{args: []string{"-extract", "no-such-file.osm.pbf"}, env: map[string]string{config.EnvDatabaseURL: "postgres://127.0.0.1:1/x", config.EnvAccessSkipMargin: "25"}, want: config.EnvAccessSkipMarginOrigin},
 	} {
 		err := loadAccessMarkings(tc.args, lookupOnly(tc.env))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

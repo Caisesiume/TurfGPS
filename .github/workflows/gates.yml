@@ -210,9 +210,9 @@ jobs:
       # argued: `internal/zonestore`'s, built under the `postgis` tag (#27) —
       # today `FR-023` AC1, the corridor query and the pool it runs under — and
       # `internal/syncstore`'s write path (#38, #39), and the access-marking
-      # writer's skip of an area PostGIS draws nothing from (`internal/
-      # accessload`, ADR-0009), which loads into a database of its own it
-      # creates from `migrations/` and drops. A scratch database in
+      # writer's skip of an area PostGIS draws nothing from and its mass-skip
+      # guard (`internal/accessload`, ADR-0009), which load into databases of
+      # their own they create from `migrations/` and drop. A scratch database in
       # this job's container gets `migrations/` applied by psql, the tests run
       # against it with the race detector, and it is dropped. Both zone
       # packages write `zone` and refuse a copy that already holds rows, so the

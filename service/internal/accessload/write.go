@@ -22,8 +22,45 @@ type Record struct {
 	// AreasSkipped counts, by reason, the areas the load skipped: those the
 	// reader could not take whole and those PostGIS drew nothing from
 	// (SkipNotDrawn). WaysSkipped counts the ways whose geometry could not be
-	// built. Each was logged once as a warning (ADR-0009).
+	// built. Each was logged once as a warning (ADR-0009). The load record
+	// holds the total of each, so the next load's guard can compare.
 	AreasSkipped, WaysSkipped map[SkipReason]int64
+}
+
+// SkipMargin is the mass-skip guard's margin (the Owner's decision on PR #306,
+// https://github.com/Caisesiume/TurfGPS/pull/306#issuecomment-7490451704): the
+// most features a load may skip beyond the current load's count and still go
+// current. It is configured, with its origin, and has no default
+// (config.LoadAccessSkipMargin); a smaller margin is the stricter.
+type SkipMargin struct {
+	Count  int64
+	Origin string
+}
+
+// SkipJumpError is a load the guard kept from going current: it skipped more
+// features than the current load by more than the margin, or there is no
+// margin to compare by. Nothing is written, and the current load stays
+// current.
+type SkipJumpError struct {
+	// Skipped is the features this load skipped, areas and ways together.
+	Skipped int64
+
+	// Current is the current load's id, and CurrentSkipped the features it
+	// skipped.
+	Current, CurrentSkipped int64
+
+	// Margin is the margin compared by, nil where none is set.
+	Margin *SkipMargin
+}
+
+func (e *SkipJumpError) Error() string {
+	if e.Margin == nil {
+		return fmt.Sprintf("the load skipped %d features and current load %d skipped %d, and no skip margin is set to compare them by, so the load is not made current and load %d stays current (ADR-0009)",
+			e.Skipped, e.Current, e.CurrentSkipped, e.Current)
+	}
+
+	return fmt.Sprintf("the load skipped %d features, more than current load %d's %d by over the skip margin of %d (origin: %s), so the load is not made current and load %d stays current (ADR-0009)",
+		e.Skipped, e.Current, e.CurrentSkipped, e.Margin.Count, e.Margin.Origin, e.Current)
 }
 
 // keyColumns are the twelve access keys' columns, in Keys' order.
@@ -147,13 +184,25 @@ SELECT a.osm_type, a.osm_id
  WHERE NOT EXISTS (SELECT 1 FROM public.access_area t WHERE t.osm_type = a.osm_type AND t.osm_id = a.osm_id)
  ORDER BY 1, 2`
 
+	// The staged lines, indexed by the area they draw, so the area insert
+	// finds each area's lines by the index rather than by scanning every line
+	// once per area, which grows with the square of the areas (#309). The
+	// table is the session's own and dropped at commit: this is no DDL on the
+	// schema.
+	indexAreaLines = `CREATE INDEX ON pg_temp.access_load_area_line (osm_type, osm_id)`
+	analyzeStaged  = `ANALYZE pg_temp.access_load_area, pg_temp.access_load_area_line`
+
+	// The current load and the features it skipped, locked until the swap
+	// commits, so the guard compares with the load this one replaces.
+	currentSkips = `SELECT id, areas_skipped + ways_skipped FROM public.osm_extract_load WHERE current FOR UPDATE`
+
 	retireCurrent = `UPDATE public.osm_extract_load SET current = false WHERE current`
 
 	insertRecord = `
 INSERT INTO public.osm_extract_load
        (extract_sha256, extract_timestamp, way_features, way_rows, barrier_features, barrier_rows,
-        barrier_way_rows, way_exit_rows, area_features, area_rows, current)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true)
+        barrier_way_rows, way_exit_rows, area_features, area_rows, areas_skipped, ways_skipped, current)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true)
 RETURNING id`
 )
 
@@ -162,7 +211,14 @@ RETURNING id`
 // PostGIS draws nothing from its linework; a nil log discards them, and
 // Record.AreasSkipped counts them either way. Any failure rolls the whole load
 // back.
-func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, log *slog.Logger) (Record, error) {
+//
+// THE MASS-SKIP GUARD (the Owner's decision on PR #306, ADR-0009). Where a load
+// is current, this one replaces it only if it skipped no more features, areas
+// and ways together, than the current load did plus margin; with margin nil it
+// replaces none. Otherwise it returns a *SkipJumpError, writes nothing, and the
+// current load stays current. The first load, with none current, has nothing
+// to compare with and goes current whatever it skipped.
+func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, margin *SkipMargin, log *slog.Logger) (Record, error) {
 	if ex == nil {
 		return Record{}, errors.New("no extract to load")
 	}
@@ -181,6 +237,12 @@ func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, log *slog.Logger
 
 	if err := stage(ctx, tx, ex); err != nil {
 		return Record{}, err
+	}
+
+	for _, stmt := range []string{indexAreaLines, analyzeStaged} {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			return Record{}, fmt.Errorf("indexing the staged area lines: %w", err)
+		}
 	}
 
 	rec := Record{
@@ -225,7 +287,9 @@ func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, log *slog.Logger
 			return Record{}, err
 		}
 
-		skipUndrawn(log, ex.Areas, undrawn, rec.AreasSkipped)
+		if err := skipUndrawn(log, ex.Areas, undrawn, rec.AreasSkipped); err != nil {
+			return Record{}, err
+		}
 
 		rec.AreaFeatures -= int64(len(undrawn))
 	}
@@ -239,6 +303,12 @@ func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, log *slog.Logger
 			ex.WayFeatures, rec.WayRows, ex.BarrierFeatures, rec.BarrierRows, len(ex.BarrierWays), rec.BarrierWayRows)
 	}
 
+	areasSkipped, waysSkipped := total(rec.AreasSkipped), total(rec.WaysSkipped)
+
+	if err := guardSkips(ctx, tx, areasSkipped+waysSkipped, margin); err != nil {
+		return Record{}, err
+	}
+
 	if _, err := tx.Exec(ctx, retireCurrent); err != nil {
 		return Record{}, fmt.Errorf("retiring the current load: %w", err)
 	}
@@ -249,7 +319,7 @@ func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, log *slog.Logger
 	}
 
 	if err := tx.QueryRow(ctx, insertRecord, ex.SHA256, timestamp, ex.WayFeatures, rec.WayRows, ex.BarrierFeatures,
-		rec.BarrierRows, rec.BarrierWayRows, rec.WayExitRows, rec.AreaFeatures, rec.AreaRows).Scan(&rec.ID); err != nil {
+		rec.BarrierRows, rec.BarrierWayRows, rec.WayExitRows, rec.AreaFeatures, rec.AreaRows, areasSkipped, waysSkipped).Scan(&rec.ID); err != nil {
 		return Record{}, fmt.Errorf("recording the load: %w", err)
 	}
 
@@ -258,6 +328,40 @@ func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, log *slog.Logger
 	}
 
 	return rec, nil
+}
+
+// guardSkips refuses, as a *SkipJumpError, a load that skipped skipped
+// features where a load is current and margin is nil, or where skipped exceeds
+// the current load's count by more than margin.
+func guardSkips(ctx context.Context, tx pgx.Tx, skipped int64, margin *SkipMargin) error {
+	var current, currentSkipped int64
+
+	err := tx.QueryRow(ctx, currentSkips).Scan(&current, &currentSkipped)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("reading what the current load skipped: %w", err)
+	}
+
+	// skipped and currentSkipped are counts, never negative, so the
+	// difference cannot overflow where their sum with the margin could.
+	if margin == nil || skipped-currentSkipped > margin.Count {
+		return &SkipJumpError{Skipped: skipped, Current: current, CurrentSkipped: currentSkipped, Margin: margin}
+	}
+
+	return nil
+}
+
+// total is the sum of counts.
+func total(counts map[SkipReason]int64) int64 {
+	var n int64
+	for _, c := range counts {
+		n += c
+	}
+
+	return n
 }
 
 // undrawnIn is the areas staged that the insert drew no row for.
@@ -292,7 +396,7 @@ func undrawnIn(ctx context.Context, tx pgx.Tx) ([]skipped, error) {
 
 // skipUndrawn logs each area PostGIS drew nothing from once, as a warning
 // naming it, its type and the reason, and counts them into counts.
-func skipUndrawn(log *slog.Logger, areas []Area, undrawn []skipped, counts map[SkipReason]int64) {
+func skipUndrawn(log *slog.Logger, areas []Area, undrawn []skipped, counts map[SkipReason]int64) error {
 	kinds := make(map[skipped]string, len(undrawn))
 	for _, a := range areas {
 		kinds[skipped{a.Type, a.ID}] = a.Kind
@@ -301,12 +405,16 @@ func skipUndrawn(log *slog.Logger, areas []Area, undrawn []skipped, counts map[S
 	s := newSkipper(log, areaSkipped)
 
 	for _, u := range undrawn {
-		s.skip(u.typ, u.id, kinds[u], SkipNotDrawn, 0, "is read whole, and PostGIS draws no area from its linework: it encloses nothing")
+		if err := s.skip(u.typ, u.id, kinds[u], SkipNotDrawn, 0, "is read whole, and PostGIS draws no area from its linework: it encloses nothing"); err != nil {
+			return err
+		}
 	}
 
 	for reason, n := range s.counts {
 		counts[reason] += n
 	}
+
+	return nil
 }
 
 // stage copies ex into the staging tables.

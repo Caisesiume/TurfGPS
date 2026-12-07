@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -25,7 +26,10 @@ import (
 // The file must be the one the routing tiles are built from, in the same act;
 // the planner plans nothing while the two record different files. It writes
 // the feature tables and the load record in one transaction, so a failed load
-// leaves the previous one current, or none. It is a deliberate operator's act,
+// leaves the previous one current, or none. A load that skipped more features
+// than the current one by more than TURFGPS_ACCESS_SKIP_MARGIN, or any load
+// while a load is current and the margin is unset, is not made current and
+// fails (ADR-0009, the mass-skip guard). It is a deliberate operator's act,
 // never run by the service and never on a timer, as `DEPLOYMENT.md` describes
 // the tile build; it applies no migration, and needs
 // `migrations/0003_access_markings.sql` applied first.
@@ -56,6 +60,11 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 		return errors.New(config.EnvDatabaseURL + " is not set, so there is no store to load into")
 	}
 
+	margin, err := skipMargin(lookup)
+	if err != nil {
+		return err
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -70,7 +79,13 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	}
 	defer pool.Close()
 
-	rec, err := accessload.Load(ctx, pool, ex, slog.Default())
+	rec, err := accessload.Load(ctx, pool, ex, margin, slog.Default())
+
+	var jump *accessload.SkipJumpError
+	if errors.As(err, &jump) && jump.Margin == nil {
+		return fmt.Errorf("%w; %s and %s are not set, so no load replaces a current one", err, config.EnvAccessSkipMargin, config.EnvAccessSkipMarginOrigin)
+	}
+
 	if err != nil {
 		return err
 	}
@@ -82,6 +97,16 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 		skippedAttr("areas_skipped", rec.AreasSkipped), skippedAttr("ways_skipped", rec.WaysSkipped))
 
 	return nil
+}
+
+// skipMargin is the mass-skip guard's margin, nil where it is unset.
+func skipMargin(lookup config.LookupFunc) (*accessload.SkipMargin, error) {
+	c, err := config.LoadAccessSkipMargin(lookup)
+	if err != nil || c == nil {
+		return nil, err
+	}
+
+	return &accessload.SkipMargin{Count: c.Count, Origin: c.Origin}, nil
 }
 
 // skippedAttr is the load summary's count of the features of one table
