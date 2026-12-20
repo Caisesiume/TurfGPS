@@ -322,6 +322,37 @@ func TestWhichWaysAreAreas(t *testing.T) {
 	}
 }
 
+// TestClosedHighwayAreaOnlyTags pins examples from the English wiki snapshot
+// in PR #315. A Tag redirect falls back to the original Key, never its target
+// (Owner decision on #302). The loader matches the observed pairs verbatim.
+func TestClosedHighwayAreaOnlyTags(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		key, value string
+		want       bool
+	}{
+		{"building:levels", "2", true},            // missing Tag, explicit Key
+		{"garden:type", "roof_garden", true},      // UK addition, redirect to a German Tag page
+		{"toilets", "yes", true},                  // redirect, explicit Key
+		{"internet_access:ssid", "eduroam", true}, // only the original Key qualifies
+		{"parking:both", "street_side", false},    // only the redirect target qualifies
+		{"fuel:cng", "yes", false},                // the Key itself redirects
+		{"level", "0", false},                     // blank onWay
+		{"tourism", "artwork", false},             // a Tag allowing ways overrides its Key
+		{"building:levels", "unseen-302", false},  // no wildcard from a Key
+		{"amenity", "Parking", false},             // exact case
+	} {
+		w := osmpbf.Way{
+			Nodes: []int64{1, 2, 3, 1},
+			Tags:  map[string]string{"highway": "service", "access": "private", tc.key: tc.value},
+		}
+		if got := isArea(w); got != tc.want {
+			t.Errorf("%s=%s: isArea is %v, want %v", tc.key, tc.value, got, tc.want)
+		}
+	}
+}
+
 // TestAnAreaThatCannotBeTakenWholeIsRefused: a marked area read as smaller
 // than it is reads its missing part as unmarked, so no area the reader cannot
 // take whole is drawn. Each is refused here with its reason, and ReadFile
