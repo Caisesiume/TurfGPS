@@ -24,7 +24,7 @@ At most two reviewers per PR: the critic, and the sentinel on a safety path. Mec
 5. The lead dispatches `safety-sentinel` if a safety path is touched, and the critic with at most two lenses from the table below.
 6. The sentinel posts its verdict, and the critic posts the ruling and the GitHub review, both through `post-review.sh`. Blocking findings each carry a falsifier.
 7. A remand fixes only the blocking findings. A PR still blocked after cycle 3 goes to the Owner, with the open findings and a recommendation.
-8. The lead merges through `merge.sh` (`adr/ADR-0007-lead-merges.md`): approved by TheReviewNinja and green at the head. A PR in the four categories of `§ Escalation and human judgement`, or under `awaiting-human`, the lead labels `owner-merge`, and the Owner merges it. Then `board-sync.sh` runs.
+8. The lead automatically merges eligible PRs, including safety PRs, through `merge.sh` (ADR-0007). Merge one at a time. Run `board-sync.sh` and verify `gates` and `migrations` on the resulting `main` commit before merging the next PR.
 
 | Change | Lenses |
 |---|---|
@@ -55,7 +55,11 @@ Every agent answers in the typed envelope — at most 25 lines of YAML with a `c
 
 ## Escalation and human judgement
 
-What reaches the Owner, and the four categories that always do — safety rules, accessibility classification, requirements verified by `human-judgement`, and an artifact from an untrusted author — is `team-protocol § Escalation and human judgement`. On those, a clean review is a recommendation to the Owner, never an approval. Only the lead asks: one question, its options, a recommendation for each set, and the impact. The question and the answer are recorded on the issue or PR, and a decision of consequence becomes an ADR.
+The Owner decides safety rule changes, accessibility classification, requirements verified by `human-judgement` and artifacts from untrusted authors. See `team-protocol § Escalation and human judgement` for other triggers. Only the lead asks, with options, a recommendation and impact. Record the question, answer and scope on the issue or PR. Capture consequential decisions in an ADR.
+
+At each handoff, including `needs_owner`, check the record against the proposed change. Ask only about new or materially changed questions. Apply `awaiting-human` to the item immediately, even before a PR exists, and to every affected PR, including those opened later. While any applicable question is unanswered, reviewers may recommend but cannot approve. Keep any `owner-merge` hold until the Owner explicitly releases it, independently of answers.
+
+Once all applicable decisions are recorded, clear `awaiting-human`, send the decision references to the developer and reviewers and resume at the next step without a merge prompt. Verify the change implements the decision. A new head needs fresh review, applicable safety pass and CI. An explicit hold still blocks merge.
 
 ## Setting up a machine
 

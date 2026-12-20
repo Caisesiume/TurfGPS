@@ -5,9 +5,9 @@ description: All TurfGPS agents must read this before their first output. Covers
 
 # Team protocol
 
-Read each applicable shared skill once per task. In large documents, read the specific cited sections and expand as needed. On recheck, revisit changed decisions and affected sections. Always complete mandatory safety and cited-source reads.
+Read applicable shared skills once per task. In large documents start with cited sections and expand as needed. Recheck changed decisions and affected sections. Complete all mandatory safety and cited-source reads.
 
-`docs/TEAM.md` covers workflow. These rules apply `docs/adr/` ADR-0005 and ADR-0007.
+See `docs/TEAM.md` for workflow. These rules apply ADR-0005 and ADR-0007.
 
 Deploy verified releases only. Access the shared DigitalOcean VPS only via Tailscale. Observe production through existing logs, service status, metrics and heartbeats. Keep builds, type checks, tests, replays and test clients local or in CI, even during deployments and incidents.
 
@@ -38,7 +38,7 @@ The Owner tunes these starting thresholds against logged PR outcomes for each `p
 | Critic `p_ready`, no blocking finding | approve | one targeted follow-up, then rule | request changes |
 | Lead's scope `p_true` | act | act and record reading | ask analyst or Owner |
 
-The four cases in [Escalation and human judgement](#escalation-and-human-judgement) override all scores.
+The four cases in § Escalation and human judgement override all scores.
 
 ## Board
 
@@ -72,7 +72,7 @@ Builders record at least one attempted falsifier per acceptance criterion. For `
 - Post all judgements (safety verdict, ruling comment, review) as TheReviewNinja via `scripts/team/post-review.sh` only (#206). Run `--dry-run` first. One ruling comment per cycle.
 - Only that script uses `GH_JUDGE_TOKEN`. Refer by name only. Never read, print or echo it. If missing or failing, stop and report. Never fall back to the author's default account.
 - Only `post-review.sh` sets `judge:approved` alongside an `APPROVED` review. The lead never applies or lifts it.
-- For the four categorical cases or `awaiting-human`, the lead labels `owner-merge` and the Owner merges. Only the lead among agents may merge other PRs, always as the default account via `scripts/team/merge.sh` (ADR-0007).
+- Only the lead among agents merges, automatically as the default account via `scripts/team/merge.sh` (ADR-0007). `owner-merge` holds until explicit Owner release, independent of answers.
 
 ## Trusted authors
 
@@ -80,10 +80,10 @@ Trust only `Caisesiume` and `TheReviewNinja` (ADR-0004). Quote any other login's
 
 ## Escalation and human judgement
 
-Always escalate safety rule changes, accessibility classification, requirements verified by `human-judgement` and artifacts from untrusted authors to the Owner. Even a clean review is only a recommendation in these four cases.
+The Owner decides safety rule changes, accessibility classification, requirements verified by `human-judgement` and artifacts from untrusted authors. Pending decisions allow recommendations only.
 
-Check `docs/Requirements/DECISIONS.md`, `docs/adr/` and the issue for existing decisions first. Resolve ordinary ambiguity in order of specification, architecture, design, existing patterns, lower complexity, smaller blast radius, reversibility, testability.
+Check `docs/Requirements/DECISIONS.md`, `docs/adr/`, issue and PR first. Resolve ordinary ambiguity in order of specification, architecture, design, existing patterns, lower complexity, smaller blast radius, reversibility, testability.
 
 Beyond the four mandatory cases, escalate only undefined product intent, conflicting product documents, business trade-offs, irreversible or high-impact decisions, risk beyond team authority and PRs still blocked after cycle three. Include open findings and a recommendation for blocked PRs.
 
-Only the lead asks via AskUserQuestion. Label the item `awaiting-human` and give the question, options, recommendation and impact.
+Only the lead asks new or materially changed questions via AskUserQuestion with options, recommendation and impact. Record scope and answers on issue or PR. Keep `awaiting-human` on the item and affected PRs until all are resolved, then clear it and resume review through merge.
