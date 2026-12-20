@@ -119,6 +119,35 @@ func migratedScratch(t *testing.T, name string) *pgxpool.Pool {
 	return pool
 }
 
+func TestConflictingWayTagsPreserveCurrentLoad(t *testing.T) {
+	pool := migratedScratch(t, "turfgps_accessload_duplicate")
+	ctx := t.Context()
+	load := func(path string) (Record, error) {
+		ex, err := ReadFile(path, nil)
+		if err != nil {
+			return Record{}, err
+		}
+		return Load(ctx, pool, ex, &SkipMargin{Count: 0, Origin: "test: no skips"}, nil)
+	}
+	prev, err := load(duplicateAmenity(t, "parking", "parking"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, values := range [][2]string{{"parking", "bench"}, {"bench", "parking"}} {
+		if _, err := load(duplicateAmenity(t, values[0], values[1])); err == nil || !strings.Contains(err.Error(), "conflicting") {
+			t.Errorf("amenity %v: got %v, want conflict before publication", values, err)
+		}
+		var intact bool
+		if err := pool.QueryRow(ctx, `
+SELECT (SELECT count(*) FROM public.osm_extract_load) = 1
+   AND EXISTS (SELECT 1 FROM public.osm_extract_load WHERE id=$1 AND current AND extract_sha256=$2)
+   AND EXISTS (SELECT 1 FROM public.access_area WHERE osm_type='w' AND osm_id=$3 AND marked)`,
+			prev.ID, prev.SHA256, way301(52, 5)).Scan(&intact); err != nil || !intact {
+			t.Fatalf("amenity %v: prior load or marked area changed (%v)", values, err)
+		}
+	}
+}
+
 // #302 AC2 and AC3. Load three closed service ways with no other tags
 // beyond those under test. Read the generated markings back from PostGIS.
 func TestClosedHighwayRows(t *testing.T) {

@@ -1,7 +1,11 @@
 package accessload
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
@@ -319,6 +323,38 @@ func TestWhichWaysAreAreas(t *testing.T) {
 		if got := isArea(osmpbf.Way{ID: 1, Nodes: tc.nodes, Tags: tc.tags}); got != tc.want {
 			t.Errorf("%s: isArea is %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// duplicateAmenity writes a closed customers-only service ring. Replace an
+// equal-length placeholder in the PBF string table so two distinct indices
+// decode to the same key. The test encoder writes keys in lexical order.
+func duplicateAmenity(t *testing.T, first, second string) string {
+	t.Helper()
+	path := withWay(52, map[string]string{"highway": "service", "access": "customers", "amenity": first, "amenitz": second}, 1, 2, 3, 4, 1).write(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(data, []byte("amenitz")) != 1 {
+		t.Fatal("missing unique placeholder for second amenity")
+	}
+	data = bytes.Replace(data, []byte("amenitz"), []byte("amenity"), 1)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestConflictingWayTagsRefuseExtract(t *testing.T) {
+	for _, values := range [][2]string{{"parking", "bench"}, {"bench", "parking"}} {
+		ex, err := ReadFile(duplicateAmenity(t, values[0], values[1]), nil)
+		if ex != nil || err == nil || !strings.Contains(err.Error(), "conflicting") || !strings.Contains(err.Error(), fmt.Sprintf("way %d", way301(52, 5))) {
+			t.Errorf("amenity %v: got extract=%t, err=%v, want conflicting way tags to refuse the extract", values, ex != nil, err)
+		}
+	}
+	if ex, err := ReadFile(duplicateAmenity(t, "parking", "parking"), nil); err != nil || len(ex.Areas) != 1 {
+		t.Fatalf("identical repeated amenity: want the parking area, got %v", err)
 	}
 }
 

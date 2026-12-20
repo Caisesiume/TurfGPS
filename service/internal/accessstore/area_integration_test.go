@@ -38,6 +38,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/Caisesiume/TurfGPS/service/internal/accessload"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
@@ -600,6 +601,67 @@ func TestClosedHighwayParkingAisleIsRefused(t *testing.T) {
 	route, err := fx.routing.Route(t.Context(), ac.from(), ac.to(), nil)
 	if err != nil || !slices.Contains(wayIDs(route.Edges), ac.inside()) {
 		t.Fatalf("the premise does not hold: route %v (%v), want aisle %d", wayIDs(route.Edges), err, ac.inside())
+	}
+	fx.refusedForTheArea(t, ac)
+}
+
+// A pre-RD-088 writer can publish the exact PBF used by the running tiles,
+// including after a newer writer has run. It omits the revision and the area.
+func TestSameExtractNeedsCurrentClassification(t *testing.T) {
+	fx := setUp(t)
+	t.Cleanup(func() { fx.load(t) })
+	ctx := t.Context()
+	ac := areaCase{c: 24, name: "customers-only service ring", tags: map[string]string{
+		"highway": "service", "amenity": "parking", "access": "customers",
+	}}
+	fx.refusedForTheArea(t, ac)
+	_, ring := ac.feature()
+
+	// Reproduce the old writer's publication without naming any new columns.
+	var legacy int64
+	if err := fx.pool.QueryRow(ctx, `
+WITH removed AS (
+    DELETE FROM public.access_area WHERE osm_type = 'w' AND osm_id = $1 RETURNING osm_id
+), previous AS (
+    UPDATE public.osm_extract_load SET current = false WHERE current AND extract_sha256 = $2
+    RETURNING *
+)
+INSERT INTO public.osm_extract_load
+       (extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
+        barrier_way_rows, way_exit_rows, area_features, area_rows, areas_skipped, ways_skipped, current)
+SELECT extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
+       barrier_way_rows, way_exit_rows, area_features-1, area_rows-1, areas_skipped, ways_skipped, true
+  FROM previous CROSS JOIN removed
+RETURNING id`, ring, fx.tiles).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	p, _ := fx.avoiding(t)
+	refused := func() {
+		t.Helper()
+		journey, err := p.Plan(ctx, planner.Request{Origin: ac.from(), Destination: ac.to()})
+		if !errors.Is(err, planner.ErrAccessUnchecked) || journey.Legs != nil {
+			t.Errorf("same PBF with legacy classification produced %d legs (%v), want no legs and ErrAccessUnchecked", len(journey.Legs), err)
+		}
+	}
+	refused()
+
+	ex, err := accessload.ReadFile(extractPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = accessload.Load(ctx, fx.pool, ex, nil, nil)
+	var jump *accessload.SkipJumpError
+	if !errors.As(err, &jump) || jump.Predecessor != legacy || !jump.PredecessorCurrent {
+		t.Fatalf("reload without a margin: %v, want guard refusal against current legacy load %d", err, legacy)
+	}
+	if held, _ := fx.heldAs(t, ac); held {
+		t.Fatal("failed reload published the new area")
+	}
+	refused()
+	fx.load(t)
+	if sha, err := fx.store.ExtractSHA256(ctx); err != nil || sha != fx.tiles {
+		t.Fatalf("after guarded reload got %q (%v), want original SHA %q", sha, err, fx.tiles)
 	}
 	fx.refusedForTheArea(t, ac)
 }
