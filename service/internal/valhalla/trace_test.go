@@ -104,7 +104,7 @@ func TestALegIsItsTracedEdges(t *testing.T) {
 
 	matched := []planner.Point{traceA, traceB, traceC, traceD}
 
-	c := startFake(t, &fakeEngine{respond: routeOf([]planner.Point{traceA, traceD}), trace: func(map[string]any) (int, string) {
+	c := startFake(t, &fakeEngine{respond: routeOf(matched), trace: func(map[string]any) (int, string) {
 		return http.StatusOK, traceAnswer(encodeShape(matched),
 			traceEdge{WayID: 11, BeginShapeIndex: 0, EndShapeIndex: 2},
 			traceEdge{WayID: 22, BeginShapeIndex: 2, EndShapeIndex: 2},
@@ -184,7 +184,7 @@ func TestALegWhoseWaysAreNotNamedIsRefused(t *testing.T) {
 			return http.StatusOK, traceAnswer(matched, traceEdge{WayID: 1, BeginShapeIndex: 0, EndShapeIndex: 4})
 		},
 	} {
-		c := startFake(t, &fakeEngine{respond: routeOf([]planner.Point{traceA, traceD}), trace: respond})
+		c := startFake(t, &fakeEngine{respond: routeOf([]planner.Point{traceA, traceB, traceC, traceD}), trace: respond})
 
 		got, err := c.Route(t.Context(), traceA, traceD, nil)
 		if !errors.Is(err, ErrWaysUnnamed) || got.Edges != nil {

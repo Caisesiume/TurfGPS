@@ -1190,3 +1190,30 @@ func TestPlanRequiresRecordedCounts(t *testing.T) {
 		})
 	}
 }
+
+// #68. Test the geometric half of identity independently of the
+// planner's removal of point-only edges and grouping by way.
+func TestSameDirectedPath(t *testing.T) {
+	fx := setUp(t)
+	a := planner.Point{Latitude: 57, Longitude: 11}
+	b := planner.Point{Latitude: 57, Longitude: 11.1}
+	x := planner.Point{Latitude: 57, Longitude: 11.03}
+	y := planner.Point{Latitude: 57, Longitude: 11.07}
+	bend := planner.Point{Latitude: 57.01, Longitude: 11.05}
+	for _, tc := range []struct {
+		name string
+		path []planner.Point
+		want bool
+	}{
+		{"different split", []planner.Point{a, y, b}, true},
+		{"unsplit", []planner.Point{a, b}, true},
+		{"bend", []planner.Point{a, bend, b}, false},
+		{"reverse", []planner.Point{b, x, a}, false},
+		{"backtrack", []planner.Point{a, y, x, b}, false},
+	} {
+		got, err := fx.store.SamePath(t.Context(), []planner.Point{a, x, b}, tc.path)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %v, want %v, err %v", tc.name, got, tc.want, err)
+		}
+	}
+}

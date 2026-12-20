@@ -470,7 +470,14 @@ func TestGeneralRoutesOnTheExtract(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// At the old destination, 3.9.1 walks a different final stretch.
+	// Keep that mismatch as a refusal and end the positive case on
+	// the common approach, before the paths diverge.
 	req := planner.Request{Origin: westEnd, Destination: planner.Point{Latitude: 57.709, Longitude: 11.974}}
+	if got, err := p.GeneralRoutes(t.Context(), req); !errors.Is(err, ErrWaysUnnamed) || len(got) != 0 {
+		t.Fatalf("mismatched final stretch gave %d routes, want none and ErrWaysUnnamed, err %v", len(got), err)
+	}
+	req.Destination = planner.Point{Latitude: 57.708586, Longitude: 11.974352}
 	routes, err := p.GeneralRoutes(t.Context(), req)
 	if err != nil || len(routes) < 2 {
 		t.Fatalf("got %d routes from Kungsgatan, want more than one, err %v", len(routes), err)
@@ -507,5 +514,39 @@ func TestGeneralRoutesOnTheExtract(t *testing.T) {
 	}
 	if got, err := p.GeneralRoutes(t.Context(), single); err != nil || len(got) != 1 {
 		t.Fatalf("isolated road: got %d routes, want one, err %v", len(got), err)
+	}
+}
+
+// The first edge of the #271 snap fixture's block A is only 4 m long.
+// The ordinary exclusion reaches the junction and closes both roads.
+// The discovery exclusion can leave the public way open.
+func TestDiscoveryIsolatesShortBranch(t *testing.T) {
+	c, err := New(engineUnderTest(t), 30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	point := []planner.Point{{Latitude: 57.048982, Longitude: 11.721}}
+	from := planner.Point{Latitude: 57.049, Longitude: 11.719}
+	to := planner.Point{Latitude: 57.047, Longitude: 11.719}
+	const public, branch = 9000000000000027162, 9000000000000027163
+	probe := c.Discovery()
+	ex, ok := probe.(planner.Exclusions)
+	if !ok {
+		t.Fatal("discovery cannot report exclusions")
+	}
+	ids, err := ex.Excluded(t.Context(), point)
+	if err != nil || len(ids) != 1 || !slices.Contains(ids[0], branch) || slices.Contains(ids[0], public) {
+		t.Fatalf("discovery excluded %v, want the short branch alone, err %v", ids, err)
+	}
+	r, err := probe.Route(t.Context(), from, to, point)
+	if err != nil || !slices.ContainsFunc(r.Edges, func(e planner.Edge) bool { return e.WayID == public }) || slices.ContainsFunc(r.Edges, func(e planner.Edge) bool { return e.WayID == branch }) {
+		t.Fatalf("discovery did not recover the public road: %v, %v", r.Edges, err)
+	}
+	ids, err = c.Excluded(t.Context(), point)
+	if err != nil || len(ids) != 1 || !slices.Contains(ids[0], public) || !slices.Contains(ids[0], branch) {
+		t.Fatalf("ordinary exclusion changed: %v, %v", ids, err)
+	}
+	if _, err := c.Route(t.Context(), from, to, point); !errors.Is(err, planner.ErrNoRoute) {
+		t.Fatalf("ordinary avoidance: %v, want no path", err)
 	}
 }

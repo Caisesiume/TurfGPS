@@ -251,3 +251,37 @@ func (s *Store) Crossings(ctx context.Context, edges []planner.Edge) ([]planner.
 
 	return out, nil
 }
+
+// Simplification at zero removes only redundant collinear vertices.
+// Ordering equality keeps the direction, bends and repeated travel that
+// topological equality alone would lose. Inputs are checked WGS84 paths.
+const samePathQuery = `
+WITH paths AS (
+    SELECT side, ST_Simplify(ST_MakeLine(ST_SetSRID(ST_MakePoint(lon,lat),4326) ORDER BY seq), 0) AS path
+      FROM unnest($1::integer[], $2::double precision[], $3::double precision[])
+           WITH ORDINALITY AS p(side, lon, lat, seq)
+     GROUP BY side
+)
+SELECT ST_OrderingEquals(a.path, b.path)
+  FROM paths a CROSS JOIN paths b
+ WHERE a.side = 0 AND b.side = 1`
+
+var _ planner.PathComparison = (*Store)(nil)
+
+// SamePath compares two directed traversals of a single OSM way (#68).
+func (s *Store) SamePath(ctx context.Context, a, b []planner.Point) (bool, error) {
+	var sides []int32
+	var lons, lats []float64
+	for side, path := range [][]planner.Point{a, b} {
+		for _, pt := range path {
+			sides = append(sides, int32(side))
+			lons = append(lons, pt.Longitude)
+			lats = append(lats, pt.Latitude)
+		}
+	}
+	var same bool
+	if err := s.pool.QueryRow(ctx, samePathQuery, sides, lons, lats).Scan(&same); err != nil {
+		return false, fmt.Errorf("comparing directed way traversals: %w", err)
+	}
+	return same, nil
+}

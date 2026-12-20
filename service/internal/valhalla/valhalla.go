@@ -39,16 +39,10 @@
 //     shape; or whose edges do not join end to start and cover the matched
 //     shape from its first point to its last.
 //
-// NO INPUT POINT IS CHECKED, because an `edge_walk` answer reports none.
-// `matched_points`, the per-point results whose `type` may be `unmatched`, are
-// documented only "when using the `map_snap` shape match algorithm"
-// (map-matching reference, § Outputs of `trace_attributes`). At 3.9.1 the
-// `edge_walk` case hands the serializer no match results
-// (`src/thor/trace_attributes_action.cc`, line 49), and the serializer writes
-// `matched_points` only when there are some (`src/tyr/trace_serializer.cc`,
-// append_trace_info, line 612). So the walk and tracedEdges' coverage check
-// are all that keep the leg whole. No point check backs them, and loosening
-// the coverage check loosens the guarantee (#264).
+// An edge_walk does not report matched_points (3.9.1,
+// src/thor/trace_attributes_action.cc, line 49). It does return the
+// encoded shape it walked. Require that shape to agree exactly with
+// the route before using its time and car maneuvers with these edges.
 //
 // THE ENGINE DOES NOT KEEP A CAR OFF PRIVATE AND ACCESS-RESTRICTED WAYS, and
 // is not trusted to. At 3.9.1, as the safety review of #246 read
@@ -172,6 +166,7 @@ const maxResponseBytes = 16 << 20
 
 // Client routes car legs through one Valhalla instance.
 type Client struct {
+	discovery bool
 	routeURL  string
 	traceURL  string
 	statusURL string
@@ -181,9 +176,10 @@ type Client struct {
 }
 
 var (
-	_ planner.RoutingProvider = (*Client)(nil)
-	_ planner.RouteOptions    = (*Client)(nil)
-	_ planner.Exclusions      = (*Client)(nil)
+	_ planner.RoutingProvider   = (*Client)(nil)
+	_ planner.RouteOptions      = (*Client)(nil)
+	_ planner.DiscoveryProvider = (*Client)(nil)
+	_ planner.Exclusions        = (*Client)(nil)
 )
 
 // New returns a Client for the Valhalla instance at baseURL, whose route API
@@ -254,8 +250,9 @@ const noPathCode = 442
 var ErrWaysUnnamed = errors.New("the routing engine did not name the ways the leg runs along")
 
 type location struct {
-	Lat float64 `json:"lat"`
-	Lon float64 `json:"lon"`
+	NodeSnapTolerance *int    `json:"node_snap_tolerance,omitempty"`
+	Lat               float64 `json:"lat"`
+	Lon               float64 `json:"lon"`
 }
 
 type routeRequest struct {
@@ -340,6 +337,28 @@ func (c *Client) Route(ctx context.Context, from, to planner.Point, avoid []plan
 	return routes[0], nil
 }
 
+// Discovery disables intersection snapping for the probe point alone.
+// In 3.9.1 exclude_locations accepts the location's node_snap_tolerance
+// (route reference lines 45, 366). Zero still snaps an exact node match
+// (src/loki/search.cc:914-919). Use identical inputs for locate and route,
+// leaving the ordinary client and any additional access exclusions intact.
+func (c *Client) Discovery() planner.RoutingProvider {
+	probe := *c
+	probe.discovery = true
+	return &probe
+}
+
+func (c *Client) excludedLocations(avoid []planner.Point) []location {
+	locations := make([]location, len(avoid))
+	for i, p := range avoid {
+		locations[i] = location{Lat: p.Latitude, Lon: p.Longitude}
+	}
+	if c.discovery && len(locations) > 0 {
+		locations[0].NodeSnapTolerance = new(int)
+	}
+	return locations
+}
+
 // Routes asks for the least extra route that could meet FR-058. Valhalla
 // 3.9.1 accepts alternates only for two locations and can return fewer
 // (route API reference, line 319). Each alternate wraps its own trip
@@ -349,14 +368,9 @@ func (c *Client) Routes(ctx context.Context, from, to planner.Point) ([]planner.
 }
 
 func (c *Client) routes(ctx context.Context, from, to planner.Point, avoid []planner.Point, alternates int) ([]planner.Route, error) {
-	var excluded []location
-	for _, p := range avoid {
-		excluded = append(excluded, location{Lat: p.Latitude, Lon: p.Longitude})
-	}
-
 	raw, err := c.post(ctx, c.routeURL, routeRequest{
 		Locations:        []location{{Lat: from.Latitude, Lon: from.Longitude}, {Lat: to.Latitude, Lon: to.Longitude}},
-		ExcludeLocations: excluded,
+		ExcludeLocations: c.excludedLocations(avoid),
 		Costing:          costingCar,
 		DirectionsType:   directionsManeuvers,
 		Alternates:       alternates,
@@ -407,7 +421,7 @@ func (c *Client) traceTrip(ctx context.Context, trip routeResponse) (planner.Rou
 		return planner.Route{}, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
 	}
 
-	edges, err := tracedEdges(raw)
+	edges, err := tracedEdges(raw, shape)
 	if err != nil {
 		return planner.Route{}, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
 	}
@@ -442,12 +456,7 @@ func (c *Client) Excluded(ctx context.Context, avoid []planner.Point) ([][]int64
 		return nil, nil
 	}
 
-	locations := make([]location, len(avoid))
-	for i, p := range avoid {
-		locations[i] = location{Lat: p.Latitude, Lon: p.Longitude}
-	}
-
-	raw, err := c.post(ctx, c.locateURL, locateRequest{Locations: locations, Costing: costingCar})
+	raw, err := c.post(ctx, c.locateURL, locateRequest{Locations: c.excludedLocations(avoid), Costing: costingCar})
 	if err != nil {
 		return nil, err
 	}
@@ -615,16 +624,9 @@ func seconds(s float64) (time.Duration, error) {
 
 // tracedEdges cuts the matched shape of a trace answer into its edges.
 //
-// IT TRUSTS THE WALK AND CHECKS THE ANSWER. An `edge_walk` answer is the
-// route's own path: at 3.9.1 the walk starts on an edge the shape's first
-// point lies on, follows the shape point by point, and succeeds only on
-// reaching an edge its last point lies on (`src/thor/route_matcher.cc`,
-// RouteMatcher::FormPath), so a shape it cannot walk whole is an error, which
-// Route refuses. What is checked here is that the answer says so whole: at
-// least one edge, every edge naming a way, and the edges' stretches joining
-// end to start and spanning the matched shape from its first point to its
-// last.
-func tracedEdges(raw []byte) ([]planner.Edge, error) {
+// Even a complete walk can leave the route, including on the last
+// approach. Coverage of the trace alone cannot establish agreement.
+func tracedEdges(raw []byte, routeShape string) ([]planner.Edge, error) {
 	var r traceResponse
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, fmt.Errorf("the trace answer is not one: %w", err)
@@ -632,6 +634,10 @@ func tracedEdges(raw []byte) ([]planner.Edge, error) {
 
 	if r.Shape == nil {
 		return nil, errors.New("the trace answer carries no shape")
+	}
+
+	if *r.Shape != routeShape {
+		return nil, errors.New("the trace shape differs from the car route")
 	}
 
 	shape, err := decodeShape(*r.Shape)

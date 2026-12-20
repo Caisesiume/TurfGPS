@@ -52,3 +52,32 @@ func TestRoutesCheckEveryTrip(t *testing.T) {
 		}
 	}
 }
+
+// #335 S3. Equal ends and complete trace coverage are insufficient when
+// the engine walked a different road between the ends.
+func TestRoutesRejectAnotherTripsTrace(t *testing.T) {
+	t.Parallel()
+	direct := leg{Shape: encodeShape([]planner.Point{traceA, traceD}), Summary: aMinuteAndAHalf, Maneuvers: []maneuver{byCar}}
+	viaB := leg{Shape: encodeShape([]planner.Point{traceA, traceB, traceD}), Summary: &legSummary{Time: 12}, Maneuvers: []maneuver{byCar}}
+	viaC := encodeShape([]planner.Point{traceA, traceC, traceD})
+	client := startFake(t, &fakeEngine{
+		respond: func(req map[string]any) (int, string) {
+			if req["alternates"] == nil {
+				return http.StatusOK, answer(viaB)
+			}
+			return http.StatusOK, strings.TrimSuffix(answer(direct), "}") + `,"alternates":[` + answer(viaB) + `]}`
+		},
+		trace: func(req map[string]any) (int, string) {
+			if req["encoded_polyline"] == viaB.Shape {
+				return http.StatusOK, traceAnswer(viaC, traceEdge{WayID: 3, EndShapeIndex: 2})
+			}
+			return echoTrace(req)
+		},
+	})
+	if got, err := client.Routes(t.Context(), traceA, traceD); !errors.Is(err, ErrWaysUnnamed) || len(got) > 0 {
+		t.Errorf("alternate via B traced via C returned %d routes, want none and ErrWaysUnnamed, err %v", len(got), err)
+	}
+	if got, err := client.Route(t.Context(), traceA, traceD, []planner.Point{traceC}); !errors.Is(err, ErrWaysUnnamed) || len(got.Edges) > 0 {
+		t.Errorf("probe via B traced via C returned %d edges, want none and ErrWaysUnnamed, err %v", len(got.Edges), err)
+	}
+}

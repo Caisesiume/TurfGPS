@@ -136,6 +136,23 @@ func TestGeneralRoutesFailClosed(t *testing.T) {
 	}
 }
 
+// For the identity fixtures the only shared straight path runs east
+// along home's latitude. The PostGIS test checks the actual geometry,
+// including turns, different splits and reversing along a way.
+func (*tableFake) SamePath(_ context.Context, a, b []Point) (bool, error) {
+	if a[0] != b[0] || a[len(a)-1] != b[len(b)-1] {
+		return false, nil
+	}
+	for _, path := range [][]Point{a, b} {
+		for i, pt := range path {
+			if pt.Latitude != home.Latitude || (i > 0 && pt.Longitude < path[i-1].Longitude) {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
 func TestGeneralRoutesIgnoreEdgeSplits(t *testing.T) {
 	t.Parallel()
 	batch := routeBatch{&network{}, func(from, to Point) []Route {
@@ -213,5 +230,188 @@ func TestGeneralRoutesLeaveRunsAlone(t *testing.T) {
 	}
 	if len(n.asked) != 2 || len(n.asked[1]) != 1 || n.at[n.asked[1][0]] != 1 {
 		t.Fatalf("probes %v, want only the intervening unmarked road", n.asked)
+	}
+}
+
+// Both exits use private way 7 and pass gate 50 beyond it. Only the
+// exit onto road 1 passes gate 70 on the admitted run (#335 S1).
+type twoExits struct{ *tableFake }
+
+func (t twoExits) Crossings(ctx context.Context, edges []Edge) ([]Crossing, error) {
+	out, err := t.tableFake.Crossings(ctx, edges)
+	if edges[1].WayID == 1 {
+		out = append(out, Crossing{Edge: 0, Kind: "barrier", OSMType: "n", OSMID: 70, At: barrierAt(70)})
+	}
+	return out, err
+}
+
+type knownExits struct{ *network }
+
+func (n knownExits) Routes(_ context.Context, from, to Point) ([]Route, error) {
+	var out []Route
+	for _, ways := range n.connections {
+		out = append(out, Route{Edges: lineOf(from, to, ways)})
+	}
+	return out, nil
+}
+
+func TestGeneralRoutesCompareAllWarnedMarkings(t *testing.T) {
+	t.Parallel()
+	for _, probe := range []bool{false, true} {
+		for _, exits := range [][]int64{{1, 2}, {2, 1}} {
+			table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: barrierOn(9)}
+			n := &network{table: table, connections: [][]int64{{7, exits[0], 9, 3}, {7, exits[1], 9, 3}}}
+			var routing RoutingProvider = knownExits{n}
+			if probe {
+				routing = n
+			}
+			p, err := New(routing, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := p.GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+			if err != nil || len(got) != 1 || !got[0].Legs[0].Warned || !slices.Equal(named(got[0].Legs[0]), []string{"way 7 0-1", "barrier 50 2-3"}) {
+				t.Errorf("probe=%v order=%v: got %d routes, want only the warning without avoidable gate 70, err %v", probe, exits, len(got), err)
+			}
+		}
+	}
+}
+
+// A probe of the public edge can also exclude a private way at either
+// end. The second road would pass the endpoint check despite skipping it.
+func TestGeneralRoutesCheckProbeExclusionsBeforeRouting(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		ways     []int64
+		unproven bool
+	}{
+		{"departure", []int64{7, 1}, false},
+		{"arrival", []int64{1, 7}, false},
+		{"unknown", []int64{7, 1}, true},
+		{"empty", []int64{7, 1}, true},
+		{"failure", []int64{7, 1}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := &network{connections: [][]int64{tc.ways, {2}}, spill: map[int64][]int64{1: {7}}}
+			var routing RoutingProvider = n
+			if tc.name == "unknown" {
+				routing = opaque{n}
+			} else if tc.unproven {
+				routing = &saying{network: n, excluded: func(context.Context, int, [][]int64) ([][]int64, error) {
+					if tc.name == "failure" {
+						return nil, errors.New("locate failed")
+					}
+					return [][]int64{nil}, nil
+				}}
+			}
+			table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7)}
+			p := plannerOn(t, routing, table)
+			got, err := p.GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+			if err != nil || len(got) != 1 || len(n.asked) != 1 {
+				t.Fatalf("got %d routes after %d requests, want the original alone and no unproven probe, err %v", len(got), len(n.asked), err)
+			}
+		})
+	}
+}
+
+func TestProbeRetainsDiscoveryDuringAvoidance(t *testing.T) {
+	t.Parallel()
+	m := &tableFake{barriers: map[int64][]int64{7: {45}}}
+	n := &network{table: m, connections: [][]int64{{1, 9, 2}, {1, 7, 2}, {1, 8, 2}}}
+	got, err := plannerOn(t, n, m, AvoidUpTo(3)).GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+	if err != nil || len(got) != 2 || !slices.Equal(wayIDs(got[1].Legs[0].Edges), []int64{1, 8, 2}) || got[1].Legs[0].Warned {
+		t.Fatalf("got %d routes, want both clean paths via 9 and 8, err %v, exclusions %v", len(got), err, n.asked)
+	}
+}
+
+// The ordinary provider maps 9 to both branches. A provider with an
+// edge-specific discovery mode can isolate 9 at that same point.
+type junctionNetwork struct{ *network }
+
+func (n junctionNetwork) Discovery() RoutingProvider {
+	return &network{connections: n.connections, at: n.at}
+}
+
+func TestProbeAtJunction(t *testing.T) {
+	t.Parallel()
+	n := &network{connections: [][]int64{{1, 9, 2}, {1, 8, 2}}, spill: map[int64][]int64{9: {8}}}
+	q := Request{Origin: home, Destination: shops}
+	p := plannerOn(t, n, &tableFake{})
+	got, err := p.GeneralRoutes(t.Context(), q)
+	t.Logf("without a narrower probe: %d routes, %v, probes %v", len(got), err, n.asked)
+	p = plannerOn(t, junctionNetwork{n}, &tableFake{})
+	got, err = p.GeneralRoutes(t.Context(), q)
+	if err != nil || len(got) != 2 || got[1].Legs[0].Edges[1].WayID != 8 {
+		t.Fatalf("junction gave %d routes, want both branches via 9 and 8, err %v", len(got), err)
+	}
+}
+
+func TestGeneralRoutesDrivenSegments(t *testing.T) {
+	t.Parallel()
+	arc := func(y float64) []Edge { return []Edge{{7, []Point{home, {y, 11.05}, shops}}} }
+	a := lineOf(home, shops, []int64{1, 2})
+	x := a[0].Shape[1]
+	split := func(mid Point) []Edge {
+		return []Edge{{7, []Point{home, mid}}, {7, []Point{mid, shops}}}
+	}
+	for _, tc := range []struct {
+		name          string
+		first, second []Edge
+		want          int
+	}{
+		{"opposite arcs", arc(57.01), arc(56.99), 2},
+		{"split bend", split(Point{57.01, 11.05}), lineOf(home, shops, []int64{7}), 2},
+		{"different straight splits", split(Point{57, 11.03}), split(Point{57, 11.07}), 1},
+		{"point only", a, []Edge{a[0], {7, []Point{x, x}}, a[1]}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			batch := routeBatch{&network{}, func(Point, Point) []Route { return []Route{{Edges: tc.first}, {Edges: tc.second}} }}
+			got, err := plannerOn(t, batch, &tableFake{}).GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+			if err != nil || len(got) != tc.want {
+				t.Fatalf("%s gave %d routes, want %d, err %v", tc.name, len(got), tc.want, err)
+			}
+		})
+	}
+}
+
+// Cancel after the final identity check, once assembly has started.
+type assemblyContext struct {
+	context.Context
+	clearAccess
+	loads, checks int
+	cancel        context.CancelFunc
+}
+
+func (a *assemblyContext) CurrentLoad(ctx context.Context) (AccessLoad, error) {
+	a.loads++
+	return a.clearAccess.CurrentLoad(ctx)
+}
+
+func (a *assemblyContext) Err() error {
+	if a.loads == 2 {
+		a.checks++
+		if a.checks == 8 { // final load, five base legs, then two alternatives
+			a.cancel()
+		}
+	}
+	return a.Context.Err()
+}
+
+func TestCancelGeneralRouteAssembly(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a := &assemblyContext{Context: ctx, cancel: cancel}
+	batch := routeBatch{&network{}, func(from, to Point) []Route {
+		return []Route{{Edges: lineOf(from, to, []int64{1})}, {Edges: lineOf(from, to, []int64{2})}}
+	}}
+	p, err := New(batch, copyHeld, a, clearAccess{}, endsAnywhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.GeneralRoutes(a, Request{Origin: home, Intermediates: []Point{shops, home, shops, home}, Destination: shops})
+	if !errors.Is(err, context.Canceled) || len(got) > 0 {
+		t.Fatalf("assembly returned %d routes, want none and cancellation, err %v", len(got), err)
 	}
 }

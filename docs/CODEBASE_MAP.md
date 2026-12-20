@@ -89,9 +89,11 @@ Four constraints across that set are not visible from the package names.
 uses the optional `RouteOptions` port for each consecutive pair of entered
 locations. `internal/valhalla` requests an alternate and traces each trip.
 When only one checked path survives, `general.go` tries an exclusion per
-eligible edge until it finds a different drive. It compares ordered OSM
-ways after access checks and varies one leg at a time. `Plan` and
-`POST /journeys` keep their single-route contract.
+eligible edge until it finds a different drive. Discovery keeps its own
+exclusions separate from warning proofs. The planner compares directed
+stretches of OSM ways after access checks. For different samplings of a
+way, the `PathComparison` port uses PostGIS in `internal/accessstore`.
+`Plan` and `POST /journeys` keep their single-route contract.
 
 **`internal/config` deliberately has no default for the refresh schedule or the
 all-zones endpoint** — the monthly instant's time of day and time zone (#233),
