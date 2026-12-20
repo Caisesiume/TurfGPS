@@ -41,8 +41,8 @@
 //
 // An edge_walk does not report matched_points (3.9.1,
 // src/thor/trace_attributes_action.cc, line 49). It does return the
-// encoded shape it walked. Require that shape to agree exactly with
-// the route before using its time and car maneuvers with these edges.
+// encoded shape it walked. Require the exact same sequence of driven
+// segments before using the route's time and car maneuvers with these edges.
 //
 // THE ENGINE DOES NOT KEEP A CAR OFF PRIVATE AND ACCESS-RESTRICTED WAYS, and
 // is not trusted to. At 3.9.1, as the safety review of #246 read
@@ -411,6 +411,14 @@ func (c *Client) traceTrip(ctx context.Context, trip routeResponse) (planner.Rou
 		return planner.Route{}, err
 	}
 
+	points, err := decodeShape(shape)
+	if err != nil {
+		return planner.Route{}, fmt.Errorf("the routing engine's leg shape: %w", err)
+	}
+	if len(points) == 0 {
+		return planner.Route{}, errors.New("the routing engine's leg shape has no vertices")
+	}
+
 	raw, err := c.post(ctx, c.traceURL, traceRequest{
 		EncodedPolyline: shape,
 		Costing:         costingCar,
@@ -421,7 +429,7 @@ func (c *Client) traceTrip(ctx context.Context, trip routeResponse) (planner.Rou
 		return planner.Route{}, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
 	}
 
-	edges, err := tracedEdges(raw, shape)
+	edges, err := tracedEdges(raw, points)
 	if err != nil {
 		return planner.Route{}, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
 	}
@@ -558,7 +566,7 @@ func engineError(status int, raw []byte) error {
 
 // driven returns the encoded shape of the one leg a two-location route answer
 // holds, and its estimated time, once every maneuver of it is reported as
-// driven by car, the shape decodes, and the time is one a duration holds.
+// driven by car and the time is one a duration holds.
 func driven(r routeResponse) (string, time.Duration, error) {
 	if r.Trip == nil {
 		return "", 0, errors.New("the routing engine's answer holds no trip")
@@ -584,15 +592,6 @@ func driven(r routeResponse) (string, time.Duration, error) {
 
 	if leg.Shape == nil {
 		return "", 0, errors.New("the routing engine's leg carries no shape")
-	}
-
-	shape, err := decodeShape(*leg.Shape)
-	if err != nil {
-		return "", 0, fmt.Errorf("the routing engine's leg shape: %w", err)
-	}
-
-	if len(shape) == 0 {
-		return "", 0, errors.New("the routing engine's leg shape has no vertices")
 	}
 
 	if leg.Summary == nil || leg.Summary.Time == nil {
@@ -622,11 +621,31 @@ func seconds(s float64) (time.Duration, error) {
 	return time.Duration(s * float64(time.Second)), nil
 }
 
+// sameWalk compares every vertex in order, ignoring only consecutive
+// copies of the very same point. On Frönäs sjöväg, Valhalla 3.9.1
+// repeats the first point in the route and the last in the trace.
+// Leave the trace untouched: its edge indices include those copies.
+func sameWalk(route, trace []planner.Point) bool {
+	for len(route) > 0 && len(trace) > 0 {
+		point := route[0]
+		if trace[0] != point {
+			return false
+		}
+		for len(route) > 0 && route[0] == point {
+			route = route[1:]
+		}
+		for len(trace) > 0 && trace[0] == point {
+			trace = trace[1:]
+		}
+	}
+	return len(route) == 0 && len(trace) == 0
+}
+
 // tracedEdges cuts the matched shape of a trace answer into its edges.
 //
 // Even a complete walk can leave the route, including on the last
 // approach. Coverage of the trace alone cannot establish agreement.
-func tracedEdges(raw []byte, routeShape string) ([]planner.Edge, error) {
+func tracedEdges(raw []byte, routeShape []planner.Point) ([]planner.Edge, error) {
 	var r traceResponse
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, fmt.Errorf("the trace answer is not one: %w", err)
@@ -636,10 +655,6 @@ func tracedEdges(raw []byte, routeShape string) ([]planner.Edge, error) {
 		return nil, errors.New("the trace answer carries no shape")
 	}
 
-	if *r.Shape != routeShape {
-		return nil, errors.New("the trace shape differs from the car route")
-	}
-
 	shape, err := decodeShape(*r.Shape)
 	if err != nil {
 		return nil, fmt.Errorf("the trace answer's shape: %w", err)
@@ -647,6 +662,10 @@ func tracedEdges(raw []byte, routeShape string) ([]planner.Edge, error) {
 
 	if len(shape) < 2 {
 		return nil, fmt.Errorf("the trace answer's shape has %d points", len(shape))
+	}
+
+	if len(routeShape) < 2 || !sameWalk(routeShape, shape) {
+		return nil, errors.New("the trace shape differs from the car route")
 	}
 
 	if len(r.Edges) == 0 {

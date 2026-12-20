@@ -140,7 +140,7 @@ func TestGeneralRoutesFailClosed(t *testing.T) {
 // along home's latitude. The PostGIS test checks the actual geometry,
 // including turns, different splits and reversing along a way.
 func (*tableFake) SamePath(_ context.Context, a, b []Point) (bool, error) {
-	if a[0] != b[0] || a[len(a)-1] != b[len(b)-1] {
+	if a[0].Longitude >= b[len(b)-1].Longitude || b[0].Longitude >= a[len(a)-1].Longitude {
 		return false, nil
 	}
 	for _, path := range [][]Point{a, b} {
@@ -151,6 +151,34 @@ func (*tableFake) SamePath(_ context.Context, a, b []Point) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// The same road may start or end at a different snap along the same
+// straight segment. A duplicate must leave discovery free to find 8.
+func TestGeneralRoutesLookPastSnapOnlyChanges(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []string{"start", "end", "both"} {
+		t.Run(tc, func(t *testing.T) {
+			n := &network{connections: [][]int64{{1, 9, 3}, {1, 8, 3}}}
+			a, _ := n.Route(t.Context(), home, shops, nil)
+			b, _ := n.Route(t.Context(), home, shops, nil)
+			n.asked = nil
+			if tc != "end" {
+				b.Edges[0].Shape[0].Longitude = 11.000001
+			}
+			if tc != "start" {
+				b.Edges[2].Shape[1].Longitude = 11.099999
+			}
+			batch := routeBatch{n, func(Point, Point) []Route { return []Route{a, b} }}
+			got, err := plannerOn(t, batch, &tableFake{}, EndsWithin(1)).GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+			if err != nil || len(got) != 2 {
+				t.Fatalf("got %d routes, want two: %v", len(got), err)
+			}
+			if len(n.asked) == 0 || got[0].Legs[0].Edges[1].WayID != 9 || got[1].Legs[0].Edges[1].WayID != 8 {
+				t.Fatalf("%d probes, got %v and %v, want distinct drives via 9 and 8", len(n.asked), wayIDs(got[0].Legs[0].Edges), wayIDs(got[1].Legs[0].Edges))
+			}
+		})
+	}
 }
 
 func TestGeneralRoutesIgnoreEdgeSplits(t *testing.T) {
@@ -364,6 +392,7 @@ func TestGeneralRoutesDrivenSegments(t *testing.T) {
 		{"split bend", split(Point{57.01, 11.05}), lineOf(home, shops, []int64{7}), 2},
 		{"different straight splits", split(Point{57, 11.03}), split(Point{57, 11.07}), 1},
 		{"point only", a, []Edge{a[0], {7, []Point{x, x}}, a[1]}, 1},
+		{"moved junction", a, []Edge{{1, []Point{home, {57, 11.03}}}, {2, []Point{{57, 11.03}, shops}}}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			batch := routeBatch{&network{}, func(Point, Point) []Route { return []Route{{Edges: tc.first}, {Edges: tc.second}} }}
@@ -413,5 +442,97 @@ func TestCancelGeneralRouteAssembly(t *testing.T) {
 	got, err := p.GeneralRoutes(a, Request{Origin: home, Intermediates: []Point{shops, home, shops, home}, Destination: shops})
 	if !errors.Is(err, context.Canceled) || len(got) > 0 {
 		t.Fatalf("assembly returned %d routes, want none and cancellation, err %v", len(got), err)
+	}
+}
+
+// The first lookup of exit 1 fails. The later A-B search discovers
+// exit 2 without gate 70. Both visits must use that evidence (#335 S1).
+func TestGeneralRoutesShareEvidenceAcrossRepeatedPairs(t *testing.T) {
+	t.Parallel()
+	table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: barrierOn(9)}
+	n := &network{table: table, connections: [][]int64{{7, 1, 9, 3}, {7, 2, 9, 3}}}
+	failed := false
+	routing := &saying{network: n, excluded: func(_ context.Context, _ int, ways [][]int64) ([][]int64, error) {
+		if !failed && slices.Equal(ways[0], []int64{1}) {
+			failed = true
+			return nil, errors.New("first exit lookup failed")
+		}
+		return ways, nil
+	}}
+	p, err := New(routing, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := Request{Origin: home, Intermediates: []Point{shops, home}, Destination: shops}
+	got, err := p.GeneralRoutes(t.Context(), q)
+	if err != nil || !failed || len(got) != 1 || len(got[0].Legs) != 3 {
+		t.Fatalf("first lookup failed=%v, got %d routes, want one with three legs: %v", failed, len(got), err)
+	}
+	visits := []Point{home, shops, home, shops}
+	for i, leg := range got[0].Legs {
+		if leg.Shape[0] != visits[i] || leg.Shape[len(leg.Shape)-1] != visits[i+1] {
+			t.Errorf("leg %d lost its direction", i)
+		}
+		if i != 1 && (!leg.Warned || !slices.Equal(named(leg), []string{"way 7 0-1", "barrier 50 2-3"})) {
+			t.Errorf("visit %d carries %v, want only way 7 and gate 50", i, named(leg))
+		}
+	}
+}
+
+// A discovery answer reaches the gate on 8. Ordinary avoidance of
+// the gate would also exclude driveway 7, returning an unreachable
+// departure on 2. Guard that request before routing (#335 S2).
+func TestGeneralRoutesGuardOrdinaryRetry(t *testing.T) {
+	t.Parallel()
+	table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: map[int64][]int64{8: {45}}}
+	n := &network{table: table, connections: [][]int64{{7, 9, 3}, {7, 8, 3}, {2}}, spill: map[int64][]int64{8: {7}}}
+	got, err := plannerOn(t, n, table, AvoidUpTo(3)).GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+	for _, asked := range n.asked {
+		if slices.Contains(asked, barrierAt(45)) {
+			t.Errorf("ordinary retry excluded driveway 7 at gate 45: %v", asked)
+		}
+	}
+	if err != nil || len(got) != 1 || !slices.Equal(wayIDs(got[0].Legs[0].Edges), []int64{7, 9, 3}) {
+		t.Fatalf("got %d routes, want only the original via 7 and 9: %v", len(got), err)
+	}
+}
+
+// A probe at the opposite end can move the snap even without a
+// reported spill. Check the ways at both ends of the returned leg.
+func TestGeneralRoutesKeepEnteredWaysOnProbeAnswers(t *testing.T) {
+	t.Parallel()
+	for _, ways := range [][]int64{{7, 1}, {1, 7}} {
+		table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7)}
+		n := &network{table: table, connections: [][]int64{ways, {2}}}
+		got, err := plannerOn(t, n, table).GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+		if err != nil || len(n.asked) != 2 || len(got) != 1 || !slices.Equal(wayIDs(got[0].Legs[0].Edges), ways) {
+			t.Errorf("probe of %v gave %d routes after %d requests, want the original alone: %v", ways, len(got), len(n.asked), err)
+		}
+	}
+}
+
+// The joint avoidance is proven, but the provider cannot establish
+// that the separate request for gate 50 leaves driveway 7 open.
+func TestGeneralRoutesGuardWarningSearch(t *testing.T) {
+	t.Parallel()
+	table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: barrierOn(8, 9)}
+	for _, test := range []string{"spill", "unknown"} {
+		t.Run(test, func(t *testing.T) {
+			n := &network{table: table, connections: [][]int64{{7, 8, 9, 3}, {2, 9, 3}}}
+			routing := &saying{network: n, excluded: func(_ context.Context, _ int, ways [][]int64) ([][]int64, error) {
+				if len(ways) == 1 && slices.Contains(ways[0], int64(8)) {
+					if test == "unknown" {
+						return nil, errors.New("cannot establish exclusions")
+					}
+					ways[0] = append(ways[0], 7)
+				}
+				return ways, nil
+			}}
+			got, err := plannerOn(t, routing, table, AvoidUpTo(3)).GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+			var refusal *CrossingError
+			if len(got) != 0 || !errors.As(err, &refusal) || len(n.asked) != 2 {
+				t.Fatalf("got %d routes after %d requests, want refusal before narrowing after two requests: %v", len(got), len(n.asked), err)
+			}
+		})
 	}
 }

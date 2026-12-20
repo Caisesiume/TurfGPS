@@ -1207,6 +1207,13 @@ func TestSameDirectedPath(t *testing.T) {
 	}{
 		{"different split", []planner.Point{a, y, b}, true},
 		{"unsplit", []planner.Point{a, b}, true},
+		{"start snap", []planner.Point{{Latitude: 57, Longitude: 11.000001}, b}, true},
+		{"end snap", []planner.Point{a, {Latitude: 57, Longitude: 11.099999}}, true},
+		{"both snaps", []planner.Point{x, y}, true},
+		{"reversed snaps", []planner.Point{y, x}, false},
+		{"off line", []planner.Point{{Latitude: 57.000001, Longitude: 11}, b}, false},
+		{"point contact", []planner.Point{b, {Latitude: 57, Longitude: 11.2}}, false},
+		{"disjoint", []planner.Point{{Latitude: 57, Longitude: 11.2}, {Latitude: 57, Longitude: 11.3}}, false},
 		{"bend", []planner.Point{a, bend, b}, false},
 		{"reverse", []planner.Point{b, x, a}, false},
 		{"backtrack", []planner.Point{a, y, x, b}, false},
@@ -1214,6 +1221,15 @@ func TestSameDirectedPath(t *testing.T) {
 		got, err := fx.store.SamePath(t.Context(), []planner.Point{a, x, b}, tc.path)
 		if err != nil || got != tc.want {
 			t.Errorf("%s: got %v, want %v, err %v", tc.name, got, tc.want, err)
+		}
+	}
+
+	d := planner.Point{Latitude: 57.1, Longitude: 11.1}
+	g := planner.Point{Latitude: 57.05, Longitude: 11.1}
+	for _, turn := range []planner.Point{b, {Latitude: 57.000001, Longitude: 11.1}} {
+		got, err := fx.store.SamePath(t.Context(), []planner.Point{a, b, d}, []planner.Point{x, turn, g})
+		if err != nil || got != (turn == b) {
+			t.Errorf("snapped ends with turn at %v: got %v, err %v", turn, got, err)
 		}
 	}
 }

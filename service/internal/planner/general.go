@@ -34,19 +34,28 @@ func assembleRoutes(ctx context.Context, locations []Point, choices [][]Leg, sta
 	return routes, nil
 }
 
-// Evidence is local to one pair of entered locations. Remember the
-// markings on every checked connection, including avoidance answers.
+// Within one request, every occurrence of the same directed pair
+// shares checked choices and evidence, including avoidance answers.
 type legEvidence struct {
-	runWays    map[int64]bool
-	exclusions Exclusions
-	probe      func([]Point) (answer, error)
-	markings   []map[feature]bool
+	runWays  map[int64]bool
+	entered  [2]map[int64]bool
+	choices  []Leg
+	markings []map[feature]bool
 }
 
 func (e *legEvidence) observe(a answer) {
 	for _, c := range a.crossings {
 		if c.Kind == "way" && !slices.Contains(a.refused, c) {
-			e.runWays[a.edges[c.Edge].WayID] = true
+			way := a.edges[c.Edge].WayID
+			e.runWays[way] = true
+			for side, end := range [2]int{0, len(a.edges) - 1} {
+				if c.Edge == end {
+					if e.entered[side] == nil {
+						e.entered[side] = make(map[int64]bool)
+					}
+					e.entered[side][way] = true
+				}
+			}
 		}
 	}
 	if !warnable(a) || len(a.refused) == 0 {
@@ -85,20 +94,23 @@ func (e *legEvidence) avoidable(leg Leg) bool {
 	})
 }
 
-// A probe of a public edge can snap to a junction and exclude an
-// entered location's private run too. Check the actual exclusions
-// before asking for a route. An unproven probe yields no candidate.
-func (e *legEvidence) canProbe(ctx context.Context, points []Point) bool {
-	if len(e.runWays) == 0 {
-		return true
+// Even when the exclusions miss the run, the provider can move an
+// end onto another road. An exclusion answer must still use an
+// established entrance at each end with a known admitted run.
+func (e *legEvidence) preservesEntrances(a answer) bool {
+	for side, end := range [2]int{0, len(a.edges) - 1} {
+		if ways := e.entered[side]; len(ways) != 0 && !ways[a.edges[end].WayID] {
+			return false
+		}
 	}
-	if e.exclusions == nil {
-		return false
-	}
-	ways, err := e.exclusions.Excluded(ctx, points)
-	if err != nil || len(ways) != len(points) {
-		return false
-	}
+	return true
+}
+
+// Any exclusion can snap to an entered location's private run.
+// Check with the provider that will actually route this request.
+// Ordinary retries and warning searches use different snapping
+// from discovery, even when excluding the same point.
+func (e *legEvidence) keepsRuns(ways [][]int64) bool {
 	for _, ids := range ways {
 		if len(ids) == 0 || slices.ContainsFunc(ids, func(id int64) bool { return id <= 0 || e.runWays[id] }) {
 			return false
@@ -110,7 +122,7 @@ func (e *legEvidence) canProbe(ctx context.Context, points []Point) bool {
 // Compare paths only after avoidance. Two answers can converge on the same
 // road, and a checked clean connection rules out a warning between these ends.
 func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via provider, known *legEvidence, first []answer) ([]Leg, error) {
-	var legs []Leg
+	legs := known.choices
 	var refusal *CrossingError
 	consider := func(a answer) error {
 		if err := ctx.Err(); err != nil {
@@ -168,13 +180,10 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 			// access search can establish that a warning is justified.
 			avoid := avoidance{points: []Point{onEdge(edge)}}
 			for attempt := 0; attempt <= p.avoidUpTo; attempt++ {
-				if !known.canProbe(ctx, avoid.points) {
-					if err := ctx.Err(); err != nil {
-						return nil, err
-					}
+				a, err := via.probe(avoid.points)
+				if errors.Is(err, errUnproven) {
 					break
 				}
-				a, err := known.probe(avoid.points)
 				var failure *routeFailure
 				if errors.As(err, &failure) && errors.Is(err, ErrNoRoute) {
 					break
@@ -204,8 +213,9 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 }
 
 // PathComparison is the geometric part of road identity. SamePath
-// compares two traversals of one way in order, ignoring only redundant
-// vertices on straight segments. The access store supplies this port.
+// compares directed traversals of one way, allowing different snaps
+// on the same straight end segments. The planner holds all junctions
+// between ways fixed. The access store supplies this port.
 type PathComparison interface {
 	SamePath(ctx context.Context, a, b []Point) (bool, error)
 }
@@ -236,6 +246,11 @@ func (p *Planner) sameRoads(ctx context.Context, a, b []Edge) (bool, error) {
 		return false, nil
 	}
 	for i, way := range x {
+		// Only the leg's outer endpoints are snaps. A transition
+		// between ways must still take place at the same vertex.
+		if i > 0 && way.Shape[0] != y[i].Shape[0] {
+			return false, nil
+		}
 		if slices.Equal(way.Shape, y[i].Shape) {
 			continue
 		}

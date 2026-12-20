@@ -87,12 +87,17 @@ Four constraints across that set are not visible from the package names.
 
 **General road routes (#68, FR-058).** `internal/planner.GeneralRoutes`
 uses the optional `RouteOptions` port for each consecutive pair of entered
-locations. `internal/valhalla` requests an alternate and traces each trip.
+locations. Repeated directed pairs share checked choices and warning
+evidence within a request. `internal/valhalla` requests an alternate
+and verifies the directed segments of each trace against its trip.
 When only one checked path survives, `general.go` tries an exclusion per
 eligible edge until it finds a different drive. Discovery keeps its own
-exclusions separate from warning proofs. The planner compares directed
-stretches of OSM ways after access checks. For different samplings of a
-way, the `PathComparison` port uses PostGIS in `internal/accessstore`.
+exclusions separate from warning proofs. With an admitted run, general
+routing checks exclusions before retries and checks that the returned
+entrances still match. The planner compares directed stretches of OSM
+ways after access checks. The `PathComparison` port uses PostGIS in
+`internal/accessstore` to distinguish bends from different samplings
+or snaps along the same straight end segments.
 `Plan` and `POST /journeys` keep their single-route contract.
 
 **`internal/config` deliberately has no default for the refresh schedule or the

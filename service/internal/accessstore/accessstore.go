@@ -253,8 +253,10 @@ func (s *Store) Crossings(ctx context.Context, edges []planner.Edge) ([]planner.
 }
 
 // Simplification at zero removes only redundant collinear vertices.
-// Ordering equality keeps the direction, bends and repeated travel that
-// topological equality alone would lose. Inputs are checked WGS84 paths.
+// Compare the remaining segments in order. All bends must match;
+// the outer points may slide only along their own directed segment.
+// ST_SharedPaths returns travel in the same direction in its first
+// component. A point contact, reversal or disjoint segment cannot match.
 const samePathQuery = `
 WITH paths AS (
     SELECT side, ST_Simplify(ST_MakeLine(ST_SetSRID(ST_MakePoint(lon,lat),4326) ORDER BY seq), 0) AS path
@@ -262,7 +264,14 @@ WITH paths AS (
            WITH ORDINALITY AS p(side, lon, lat, seq)
      GROUP BY side
 )
-SELECT ST_OrderingEquals(a.path, b.path)
+SELECT ST_NPoints(a.path) = ST_NPoints(b.path)
+   AND NOT EXISTS (
+       SELECT 1
+         FROM ST_DumpSegments(a.path) x
+         JOIN ST_DumpSegments(b.path) y ON y.path = x.path
+        WHERE (x.path[1] > 1 AND NOT ST_OrderingEquals(ST_StartPoint(x.geom), ST_StartPoint(y.geom)))
+           OR ST_IsEmpty(ST_GeometryN(ST_SharedPaths(x.geom, y.geom), 1)) IS DISTINCT FROM false
+   )
   FROM paths a CROSS JOIN paths b
  WHERE a.side = 0 AND b.side = 1`
 

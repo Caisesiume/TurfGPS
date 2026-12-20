@@ -163,23 +163,15 @@ func barrierWays(edges []Edge, crossings []Crossing, node int64) []int64 {
 // and each is one the place was found on. An error wrapping errUnproven means
 // it may not be; any other error, that the plan ended. checkedLeg alone calls
 // it, as shown, with the provider the leg is routed through.
-func noRouteShown(ctx context.Context, routing RoutingProvider, av avoidance) error {
-	ex, ok := routing.(Exclusions)
-	if !ok {
-		return fmt.Errorf("%w: the routing provider cannot say what it keeps a route off", errUnproven)
-	}
-
-	got, err := ex.Excluded(ctx, av.points)
-	if err != nil {
-		if ctx.Err() != nil {
+func noRouteShown(ctx context.Context, routing RoutingProvider, av avoidance, got [][]int64) error {
+	// Use a preflight lookup only for the ordinary request that
+	// produced this failure. Discovery failures never reach shown.
+	if got == nil {
+		var err error
+		got, err = excludedWays(ctx, routing, av.points)
+		if err != nil {
 			return err
 		}
-
-		return fmt.Errorf("%w: the provider could not say what it keeps a route off: %w", errUnproven, err)
-	}
-
-	if len(got) != len(av.points) {
-		return fmt.Errorf("%w: the provider named the roads at %d places, and was sent %d", errUnproven, len(got), len(av.points))
 	}
 
 	for k, ways := range got {
@@ -197,6 +189,26 @@ func noRouteShown(ctx context.Context, routing RoutingProvider, av avoidance) er
 	}
 
 	return nil
+}
+
+func excludedWays(ctx context.Context, routing RoutingProvider, points []Point) ([][]int64, error) {
+	ex, ok := routing.(Exclusions)
+	if !ok {
+		return nil, fmt.Errorf("%w: the routing provider cannot say what it keeps a route off", errUnproven)
+	}
+
+	got, err := ex.Excluded(ctx, points)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+
+		return nil, fmt.Errorf("%w: the provider could not say what it keeps a route off: %w", errUnproven, err)
+	}
+	if len(got) != len(points) {
+		return nil, fmt.Errorf("%w: the provider named the roads at %d places, and was sent %d", errUnproven, len(got), len(points))
+	}
+	return got, nil
 }
 
 // warnable reports whether a refused answer may be a warned leg: every
@@ -275,7 +287,7 @@ func (p *Planner) keepingOff(ctx context.Context, via provider, avoid avoidance,
 			}
 
 			if errors.Is(failed.err, ErrNoRoute) {
-				if err := via.shown(avoid); err != nil {
+				if err := via.shown(avoid, failed); err != nil {
 					return nil, err
 				}
 
