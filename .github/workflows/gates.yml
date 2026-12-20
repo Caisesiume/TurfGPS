@@ -96,11 +96,20 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: go
         with:
           go-version-file: service/go.mod
-          cache-dependency-path: |
-            service/go.mod
-            service/go.sum
+          cache: false
+
+      # Each job builds a different variant. Reuse only Go's default Linux
+      # build and module directories, with an exact key per job and toolchain.
+      - name: Cache Go builds and modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('service/go.mod', 'service/go.sum') }}
 
       # Installs the linter the lint gate calls; it runs nothing itself.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
@@ -235,12 +244,20 @@ jobs:
       # the step above concluded: the scratch database is one the rollbacks
       # above never touch.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: go
         if: ${{ !cancelled() }}
         with:
           go-version-file: service/go.mod
-          cache-dependency-path: |
-            service/go.mod
-            service/go.sum
+          cache: false
+
+      - name: Cache Go builds and modules
+        if: ${{ !cancelled() && steps.go.outcome == 'success' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('service/go.mod', 'service/go.sum') }}
 
       # go test's exit status is the step's (the job's shell runs with
       # pipefail). syncstore's test skips wherever TURFGPS_TEST_DATABASE_URL is
@@ -424,12 +441,20 @@ jobs:
           exit 1
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        id: go
         if: steps.scope.outputs.routing == 'true'
         with:
           go-version-file: service/go.mod
-          cache-dependency-path: |
-            service/go.mod
-            service/go.sum
+          cache: false
+
+      - name: Cache Go builds and modules
+        if: steps.scope.outputs.routing == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('service/go.mod', 'service/go.sum') }}
 
       # Steps 3 and 4: the access-marking tables, from the act's file —
       # migrations/ applied to a scratch database, then the act's file loaded

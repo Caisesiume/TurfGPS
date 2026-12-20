@@ -102,7 +102,24 @@ else
   r_vet="$(gate vet sh -c 'cd service && go vet ./...')"
   if command -v golangci-lint >/dev/null 2>&1; then r_lint="$(gate lint sh -c 'cd service && golangci-lint run')"
   else r_lint='unrun (no golangci-lint)'; unrun=1; fi
-  r_test="$(gate test sh -c 'cd service && go test -race -count=1 ./...')"; r_norace=''; norace=''
+  race_tests() (
+    cd service || exit 1
+    if [ "$CI_MODE" -eq 0 ]; then
+      go test -race -count=1 ./...
+      exit $?
+    fi
+    # One run. Keep package results and top-level command timings, plus
+    # diagnostics for failures, including builds and interrupted tests.
+    # pipefail preserves a red go test even when the formatter succeeds.
+    go test -race -count=1 -json ./... | jq -js '
+      group_by(.Package, .Test)[] | last as $r |
+      (if $r.Action != "pass" and $r.Action != "skip" then .[].Output // empty else empty end),
+      ($r | select(.Action == "pass" or .Action == "fail" or .Action == "skip")
+          | select(.Test == null or (.Package == "github.com/Caisesiume/TurfGPS/service/cmd/turfgps" and (.Test | contains("/") | not)))
+          | "\(.Action)\t\(.Package) \(.Test // "")\t\(.Elapsed // 0)s\n")
+    '
+  )
+  r_test="$(gate test race_tests)"; r_norace=''; norace=''
   if [ "$r_test" = fail ] && grep -q -- '-race requires cgo' "$LOG/test.log"; then
     r_test='unrun (race detector needs a C compiler)'; unrun=1
     r_norace="$(gate test-norace sh -c 'cd service && go test -count=1 ./...')"
