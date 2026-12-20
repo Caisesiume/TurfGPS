@@ -456,3 +456,56 @@ func TestALegWhoseEndDriftsBeyondTheToleranceIsRefused(t *testing.T) {
 		t.Logf("Plan(%+v) refused: %v", req, err)
 	}
 }
+
+// #68. Two drives from Kungsgatan in the committed extract take different
+// roads after their shared first way. Case 15 of #248 is an isolated road
+// with no branch, so even probing each edge must yield just one path.
+func TestGeneralRoutesOnTheExtract(t *testing.T) {
+	client, err := New(engineUnderTest(t), 30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := planner.New(client, heldCopy{}, clearAccess{}, clearAccess{}, planner.EndsWithin(testEndTolerance))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := planner.Request{Origin: westEnd, Destination: planner.Point{Latitude: 57.709, Longitude: 11.974}}
+	routes, err := p.GeneralRoutes(t.Context(), req)
+	if err != nil || len(routes) < 2 {
+		t.Fatalf("got %d routes from Kungsgatan, want more than one, err %v", len(routes), err)
+	}
+	branches := map[int64]bool{}
+	for _, r := range routes {
+		leg := r.Legs[0]
+		if len(leg.Edges) < 2 || leg.Duration <= 0 {
+			t.Fatalf("missing trace or duration: %+v", leg)
+		}
+		branches[leg.Edges[1].WayID] = true
+		t.Logf("via way %d in %v", leg.Edges[1].WayID, leg.Duration)
+	}
+	if len(branches) != len(routes) || !branches[4273081] || !branches[4273088] {
+		t.Fatalf("got %d routes via %v, want distinct drives via 4273081 and 4273088", len(routes), branches)
+	}
+
+	// Valhalla 3.9.1 gives just the primary here even with alternates
+	// requested. The planner must find a second drive around Kungsgatan.
+	around, err := p.GeneralRoutes(t.Context(), planner.Request{Origin: westEnd, Destination: eastEnd})
+	if err != nil || len(around) < 2 {
+		t.Fatalf("around Kungsgatan: got %d routes, want more than one, err %v", len(around), err)
+	}
+	uses := func(r planner.Journey, way int64) bool {
+		return slices.ContainsFunc(r.Legs[0].Edges, func(e planner.Edge) bool { return e.WayID == way })
+	}
+	if uses(around[0], 4275940) == uses(around[1], 4275940) {
+		t.Fatal("expected exactly one drive via Kungshöjdsgatan (4275940)")
+	}
+
+	single := planner.Request{
+		Origin:      planner.Point{Latitude: 57.14, Longitude: 11.701},
+		Destination: planner.Point{Latitude: 57.14, Longitude: 11.708},
+	}
+	if got, err := p.GeneralRoutes(t.Context(), single); err != nil || len(got) != 1 {
+		t.Fatalf("isolated road: got %d routes, want one, err %v", len(got), err)
+	}
+}

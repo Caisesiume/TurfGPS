@@ -373,7 +373,7 @@ func TestNoRunIsAdmittedThatIsNotBounded(t *testing.T) {
 
 			routing := &scripted{answers: [][]int64{tc.ways}}
 
-			_, err := plannerOn(t, routing, tc.table, AvoidUpTo(3)).checkedLeg(t.Context(), 0, home, shops, tc.ends)
+			_, err := plannerOn(t, routing, tc.table, AvoidUpTo(3)).checkedLeg(t.Context(), 0, home, shops, tc.ends, false)
 
 			var refusal *CrossingError
 			if !errors.As(err, &refusal) {
@@ -397,11 +397,12 @@ func TestAnEndTheUserDidNotEnterHasNoRun(t *testing.T) {
 	routing := &scripted{answers: [][]int64{{8, 1}, {3, 1}}}
 	table := &tableFake{marked: map[int64]bool{8: true}, run: admitted(1, 8)}
 
-	leg, err := plannerOn(t, routing, table, AvoidUpTo(1)).checkedLeg(t.Context(), 0, home, shops, legEnds{fromEntered: false, toEntered: true})
+	legs, err := plannerOn(t, routing, table, AvoidUpTo(1)).checkedLeg(t.Context(), 0, home, shops, legEnds{fromEntered: false, toEntered: true}, false)
 	if err != nil {
 		t.Fatalf("checkedLeg: %v", err)
 	}
 
+	leg := legs[0]
 	if !slices.Equal(wayIDs(leg.Edges), []int64{3, 1}) || len(table.runs) != 0 {
 		t.Errorf("the leg runs along %v with %d runs measured, want the answer avoiding way 8 and none", wayIDs(leg.Edges), len(table.runs))
 	}

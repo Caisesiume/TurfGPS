@@ -811,3 +811,34 @@ func TestANoRouteAnswerToAnExclusionReachingAJunctionWarnsNoLeg(t *testing.T) {
 		t.Errorf("the premise does not hold: no request for B1 or B2 kept a route off the public road, so the gate case measured no snap to the junction")
 	}
 }
+
+// #68. In #271's eitherCase each of the two connections crosses its
+// own gate. Both must survive with the warning for the road actually used.
+func TestGeneralRoutesThroughDifferentGates(t *testing.T) {
+	fx := setUp(t)
+	p, err := planner.New(fx.routing, heldCopy{}, fx.store, fx.routing.TileIdentity(input(t, "TURFGPS_TEST_TILE_RECORD")),
+		planner.AvoidUpTo(testAvoidance), planner.EndsWithin(endsAnywhere))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := planner.Request{
+		Origin:      planner.Point{Latitude: wLat(eitherCase), Longitude: 11.701},
+		Destination: planner.Point{Latitude: wLat(eitherCase), Longitude: 11.708},
+	}
+	routes, err := p.GeneralRoutes(t.Context(), req)
+	if err != nil || len(routes) != 2 {
+		t.Fatalf("two gated roads gave %d routes, err %v", len(routes), err)
+	}
+	gates := map[int64]bool{}
+	for _, r := range routes {
+		leg := r.Legs[0]
+		fx.namesEveryMarking(t, leg)
+		if len(leg.Marked) != 1 {
+			t.Fatalf("wanted one gate, got %+v", leg.Marked)
+		}
+		gates[leg.Marked[0].OSMID] = true
+	}
+	if !gates[wNode(eitherCase, 3)] || !gates[wNode(eitherCase, 7)] {
+		t.Fatalf("expected a route through each gate, got %v", gates)
+	}
+}

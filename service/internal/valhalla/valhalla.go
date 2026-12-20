@@ -182,6 +182,7 @@ type Client struct {
 
 var (
 	_ planner.RoutingProvider = (*Client)(nil)
+	_ planner.RouteOptions    = (*Client)(nil)
 	_ planner.Exclusions      = (*Client)(nil)
 )
 
@@ -258,6 +259,7 @@ type location struct {
 }
 
 type routeRequest struct {
+	Alternates       int        `json:"alternates,omitempty"`
 	Locations        []location `json:"locations"`
 	ExcludeLocations []location `json:"exclude_locations,omitempty"`
 	Costing          string     `json:"costing"`
@@ -265,7 +267,8 @@ type routeRequest struct {
 }
 
 type routeResponse struct {
-	Trip *struct {
+	Alternates []routeResponse `json:"alternates"`
+	Trip       *struct {
 		Legs []struct {
 			Shape   *string `json:"shape"`
 			Summary *struct {
@@ -330,6 +333,22 @@ type errorResponse struct {
 // route the engine found and cannot then name the ways of is no statement
 // about the roads.
 func (c *Client) Route(ctx context.Context, from, to planner.Point, avoid []planner.Point) (planner.Route, error) {
+	routes, err := c.routes(ctx, from, to, avoid, 0)
+	if err != nil {
+		return planner.Route{}, err
+	}
+	return routes[0], nil
+}
+
+// Routes asks for the least extra route that could meet FR-058. Valhalla
+// 3.9.1 accepts alternates only for two locations and can return fewer
+// (route API reference, line 319). Each alternate wraps its own trip
+// (src/tyr/route_serializer_valhalla.cc, lines 684–719).
+func (c *Client) Routes(ctx context.Context, from, to planner.Point) ([]planner.Route, error) {
+	return c.routes(ctx, from, to, nil, 1)
+}
+
+func (c *Client) routes(ctx context.Context, from, to planner.Point, avoid []planner.Point, alternates int) ([]planner.Route, error) {
 	var excluded []location
 	for _, p := range avoid {
 		excluded = append(excluded, location{Lat: p.Latitude, Lon: p.Longitude})
@@ -340,23 +359,45 @@ func (c *Client) Route(ctx context.Context, from, to planner.Point, avoid []plan
 		ExcludeLocations: excluded,
 		Costing:          costingCar,
 		DirectionsType:   directionsManeuvers,
+		Alternates:       alternates,
 	})
 
 	var engine *engineFailure
 
 	switch {
 	case errors.As(err, &engine) && engine.code == noPathCode:
-		return planner.Route{}, fmt.Errorf("%w: %w", planner.ErrNoRoute, err)
+		return nil, fmt.Errorf("%w: %w", planner.ErrNoRoute, err)
 	case err != nil:
-		return planner.Route{}, err
+		return nil, err
 	}
 
-	shape, duration, err := driven(raw)
+	var response routeResponse
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return nil, fmt.Errorf("the routing engine's answer is not a route: %w", err)
+	}
+
+	trips := []routeResponse{response}
+	if alternates > 0 {
+		trips = append(trips, response.Alternates...)
+	}
+	routes := make([]planner.Route, 0, len(trips))
+	for _, trip := range trips {
+		route, err := c.traceTrip(ctx, trip)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, route)
+	}
+	return routes, nil
+}
+
+func (c *Client) traceTrip(ctx context.Context, trip routeResponse) (planner.Route, error) {
+	shape, duration, err := driven(trip)
 	if err != nil {
 		return planner.Route{}, err
 	}
 
-	raw, err = c.post(ctx, c.traceURL, traceRequest{
+	raw, err := c.post(ctx, c.traceURL, traceRequest{
 		EncodedPolyline: shape,
 		Costing:         costingCar,
 		ShapeMatch:      shapeMatchEdgeWalk,
@@ -509,12 +550,7 @@ func engineError(status int, raw []byte) error {
 // driven returns the encoded shape of the one leg a two-location route answer
 // holds, and its estimated time, once every maneuver of it is reported as
 // driven by car, the shape decodes, and the time is one a duration holds.
-func driven(raw []byte) (string, time.Duration, error) {
-	var r routeResponse
-	if err := json.Unmarshal(raw, &r); err != nil {
-		return "", 0, fmt.Errorf("the routing engine's answer is not a route: %w", err)
-	}
-
+func driven(r routeResponse) (string, time.Duration, error) {
 	if r.Trip == nil {
 		return "", 0, errors.New("the routing engine's answer holds no trip")
 	}
