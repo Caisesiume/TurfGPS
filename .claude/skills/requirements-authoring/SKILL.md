@@ -1,15 +1,15 @@
 ---
 name: requirements-authoring
-description: The one definition of a TurfGPS requirement record — statement style, the MoSCoW priority field, the 29148 checklist, verification methods including human-judgement, IDs and citations, acceptance-criteria form, and the layout of docs/Requirements/. Read before authoring, reviewing or filing any FR or NFR.
+description: Read before authoring, reviewing or filing any TurfGPS FR or NFR.
 ---
 
 # Requirements authoring
 
-The shape of a record and of the corpus. The `analyst` owns this file and the corpus; anyone reviewing a record checks it against this file.
+The `analyst` owns this skill and the corpus. Review every record against these rules.
 
 ## The record
 
-A `##` heading, then the fields inside a fence, exactly as it lands in a category file:
+Use a `##` heading followed by fenced fields in the category file.
 
 ````markdown
 ## FR-000 — Cap candidates promoted to full evaluation
@@ -35,91 +35,91 @@ Resolved-by:  #14, #15
 ```
 ````
 
-`FR-000` and `NFR-000` are reserved for illustration and are never issued; allocation runs from `001`.
-
 | Field | Rule |
 |---|---|
-| `FR-###` / `NFR-###` + title | three digits; the title a short imperative phrase |
-| `Statement` | one sentence, `shall` / `should` / `may`, no RFC-2119 capitals |
-| `Category` | one name from the category register, verbatim — it decides the file |
-| `Source` | `Document.md § Section`, several separated by `;` |
-| `Priority` | `MUST` · `SHOULD` · `COULD` · `WON'T-now` |
-| `Verification` | one method keyword, then what it proves |
-| `Acceptance` | given/when/then, or the method's own form below |
-| `Status` | one value of the chain below |
-| `Depends-on` | requirement codes it presupposes, or `none`; `;`-separated |
-| `Volatility` | `proposed-constant` · `unverified-fact` · `open-question` · `settled`, then — for the first three — what it rests on, cited. Mandatory on records authored from 7 August 2026 |
-| `Risk` | what goes wrong if it is built wrong; required on `MUST` and safety-path records |
-| `Rationale` | optional; required where the statement would otherwise read as arbitrary, so nobody "simplifies" it away |
-| `Resolved-by` | story numbers `#14, #15`, or `—` for none yet; a view of `TRACEABILITY.md`, never hand-edited |
+| `FR-###` / `NFR-###` + title | Three digits and a short imperative title |
+| `Statement` | One sentence using `shall`, `should` or `may` |
+| `Category` | Exact registered name determining the file |
+| `Source` | `Document.md § Section` that imposes the obligation. A constant's source alone is insufficient. Separate sources with `;` |
+| `Priority` | One MoSCoW value below |
+| `Verification` | One method keyword and what it proves |
+| `Acceptance` | Use given/when/then or the method's form below |
+| `Status` | One status below |
+| `Depends-on` | Prerequisite requirement codes separated by `;` or `none` |
+| `Volatility` | Mandatory for records authored from 7 August 2026. Use `settled` or cite the basis after `proposed-constant`, `unverified-fact` or `open-question` |
+| `Risk` | Consequence of incorrect implementation. Required for `MUST` and safety paths |
+| `Rationale` | Required for apparently arbitrary statements and human judgement, otherwise optional |
+| `Resolved-by` | Derived from `TRACEABILITY.md`, never hand-edited. Story numbers `#14, #15` or `—` |
 
-`Risk` and `Rationale` are as long as their argument and no longer; a long one because the statement does two things means two records.
+Keep `Risk` and `Rationale` as short as the argument allows. Split records arguing two outcomes.
 
-**Layout.** Values start at column 15; continuation lines indent 14 spaces; wrap at 78 columns with greedy fill on new writes. An `Acceptance` criterion and each `;`-separated entry start a new line. A citation is one atomic token: never break a line inside it, keep its trailing punctuation with it, and let it overhang column 78 rather than split. Re-wrapping existing fields is a separate change, never bundled into a content edit.
+**Layout.** Start values at column 15, indent continuations 14 spaces and greedily wrap new text at 78. Start each `Acceptance` criterion and each `;`-separated entry on a new line. Keep each citation intact with trailing punctuation even past 78. Rewrap existing fields separately from content edits.
 
-**Statuses:** `draft` → `to-build` → `implemented-unverified` → `implemented-verified`, plus `retired`. The analyst records `draft` → `to-build` once every question in the batch is decided and logged (no Owner sign-off, `ADR-0001 § D6`); a record with an open Owner question stays `draft` alone. The two `implemented-` values are classified from the tree. `approved` is a legacy value no transition writes. A status says how far the requirement has got; it never instructs, and build progress lives on the board.
+**Statuses.** `draft` → `to-build` → `implemented-unverified` → `implemented-verified`, plus `retired`. The analyst advances drafts once all batch questions are decided and logged, without Owner sign-off (`ADR-0001 § D6`). Only the affected draft waits on an open Owner question. Derive both `implemented-` states from the tree. Never write legacy `approved`. Status describes progress only. Track builds on the board.
 
 ## Registers
 
-`Category` and any noun naming a registered physical object take their values from the registers in `docs/Requirements/README.md`, which only the analyst extends. A record with an unregistered category or noun is flagged, never translated to a near-match. Upstream documents are not bound by the term register, and reported speech quotes its source's noun.
+Only the analyst extends the category and physical-object term registers in `docs/Requirements/README.md`. Flag unregistered categories or nouns without substituting near matches. Upstream documents are exempt from the term register. Preserve source nouns in reported speech.
 
 ## Obligation and priority are separate
 
-The verb says whether the built system is obliged — `shall` (obliged), `should` (expected, justified deviation allowed), `may` (permitted). `Priority` says build order: `MUST` `P0`, `SHOULD` `P1`, `COULD` `P2`; `WON'T-now` is never filed as a story and stays as the record of a decided exclusion. A `COULD` record written with `shall` is correct.
+`shall` obliges, `should` expects compliance unless deviation is justified, `may` permits. Build order is `MUST` `P0`, `SHOULD` `P1`, `COULD` `P2`. A `COULD` may use `shall`. Keep `WON'T-now` as a decided exclusion and never file a story.
 
 ## The 29148 checklist
 
-Any reject is a rewrite, not a note.
+Rewrite on any rejection.
 
 | Check | Reject when |
 |---|---|
-| Necessary | deleting it leaves nothing the documents ask for unachievable |
-| Appropriate | it names an implementation choice the need does not carry, unless a decision in `Architecture.md § Technology decisions` fixed it and is cited |
-| Unambiguous | *appropriate, reasonable, efficient, user-friendly, as needed, etc.*, or a pronoun you re-read |
-| Complete | a reader must open another record to know when it applies (a cited constant or a `Depends-on` is fine) |
-| Singular | an `and`/`or` joins two separately testable outcomes |
-| Feasible | it needs data the sources in `Architecture.md § Data sources and constraints` do not expose |
-| Verifiable | no method yields a pass/fail, or `human-judgement` is named where a threshold exists |
-| Correct | the cited section does not actually say it — then it is a question |
-| Conforming | RFC-2119 capitals, a citation without its document, a restated constant, an unregistered category, or a mandatory field missing |
+| Necessary | Removing it still allows every documented need to be met |
+| Appropriate | An implementation choice goes beyond the need without a binding decision cited from `Architecture.md § Technology decisions` |
+| Unambiguous | Vague words (*appropriate, reasonable, efficient, user-friendly, as needed, etc.*) or unclear pronouns |
+| Complete | Applicability requires another record (cited constants and `Depends-on` are fine) |
+| Singular | `and` or `or` joins independently testable outcomes |
+| Feasible | `Architecture.md § Data sources and constraints` sources lack required data |
+| Verifiable | No pass/fail method or `human-judgement` despite a threshold |
+| Correct | The cited section fails to support it. Raise a question |
+| Conforming | RFC-2119 capitals, missing citation document, repeated constant, unregistered category or missing required field |
 
 ## Verification methods
 
 | Method | Evidence |
 |---|---|
-| `test` | the automated test |
-| `analysis` | the recorded calculation |
-| `inspection` | the file and section examined |
-| `demonstration` | the scenario walked |
-| `human-judgement` | a named judge's recorded verdict against a named standard |
+| `test` | Automated test |
+| `analysis` | Recorded calculation |
+| `inspection` | File and section examined |
+| `demonstration` | Scenario walked |
+| `human-judgement` | Named judge's recorded verdict against a named standard |
 
-`human-judgement` names who judges and against what, and is allowed only where `CalculationSpecification.md` holds no threshold and none can be derived from one there — look first, then choose the method, and record in `Rationale` what was looked for. Its stories carry `human-verified` and always reach the Owner (`team-protocol § Escalation and human judgement`). An invented number is worse than an honest judgement.
+First check `CalculationSpecification.md`. Allow `human-judgement` only if you can neither find nor derive a threshold there. Never invent one. Name the judge and standard in the record. Record what you checked in `Rationale`, label stories `human-verified` and always escalate to the Owner (`team-protocol § Escalation and human judgement`).
 
 ## IDs and citations
 
-- IDs are immutable: never reused, renumbered or recycled. Allocation is highest-ever-issued plus one, from the `Next free:` line in `docs/Requirements/README.md`.
-- A citation is the token `Document.md § Section`, or `Document.md § D3` where the heading leads with a stable identifier — never a bare section name, never a trimmed heading. Inside prose fields it sits in a code span; `Source` and `Depends-on` take it bare.
-- `Source` names the section that creates the obligation, not the one supplying a constant.
-- Renaming or re-splitting a heading obliges repairing every citation to it in the same change (`docs/README.md § Conventions`).
+- Reserve `FR-000` and `NFR-000` for examples. Start at `001`. Allocate highest ever issued plus one from `Next free:` in `docs/Requirements/README.md`. Never change or reuse IDs.
+- Cite `Document.md § Section` with the full heading, or `Document.md § D3` for a leading stable ID. Use code spans in prose and bare citations in `Source` and `Depends-on`.
+- Repair all citations when renaming or splitting headings, in the same change (`docs/README.md § Conventions`).
 
 ## Three overrides
 
-1. **Cite constants, never restate them** — no number from `CalculationSpecification.md` in a statement or criterion. A record may express the relation its section defines (a cost is a difference against a baseline); the test is: *if the section changed its values, would this record still be true?*
-2. **A proposed constant never hardens into a `MUST`** (`safety-path-checklist § The proposal boundary`): the obligation is to read the configured value and carry its origin.
-3. **Never infer a Turf mechanic** (`safety-path-checklist § Domain facts are verified, not inferred`): an untraceable domain claim is a question for the Owner, not a record.
+1. Cite constants. Never copy numbers from `CalculationSpecification.md` into statements or criteria. State relations only if they survive value changes.
+2. Never make a proposed constant a `MUST`. Require reading configuration and carrying provenance (`safety-path-checklist § The proposal boundary`).
+3. Never infer Turf mechanics. Take untraceable claims to the Owner as questions and omit them from records (`safety-path-checklist § Domain facts are verified, not inferred`).
 
 ## Acceptance criteria
 
-The verification method decides the form. **Functional:** given/when/then, one per branch including the unhappy one; more than about three means the record is not singular. **Non-functional:** metric / threshold / condition, the threshold cited, never quoted. **Inspection:** artefact / property / location. **Human-judgement:** what the judge examines and the standard applied.
+- **Functional** — given/when/then per branch including failure. More than about three indicates multiple requirements.
+- **Non-functional** — metric / cited threshold / condition. Never quote the threshold.
+- **Inspection** — artefact / property / location.
+- **Human-judgement** — what the judge examines and the standard applied.
 
 ## The corpus — `docs/Requirements/`
 
-| Path | Holds |
+| Path | Contents |
 |---|---|
-| `README.md` | the category and term registers, the ID allocation ledger, the folder's invariants |
-| `INDEX.md` | one table per category, a row for every ID ever issued |
-| `<category>.md` | one file per category, kebab-cased from its name; records in ascending ID order, forever |
-| `TRACEABILITY.md` | requirement → story and story → requirement |
-| `DECISIONS.md` | every ambiguity decided on the ladder, with its rung |
+| `README.md` | Registers, ID ledger, folder invariants |
+| `INDEX.md` | Table per category covering every ID ever issued |
+| `<category>.md` | One kebab-case file per category, always ascending by ID |
+| `TRACEABILITY.md` | Requirement ↔ story |
+| `DECISIONS.md` | Every resolved ambiguity and its ladder rung |
 
-The record is authoritative and every index is derived: where a row disagrees with the record, the row is stale. A retired record stays in place as `Status: retired` with its index row, and its `Resolved-by` freezes. Stories exist only as GitHub issues and Epics only as Milestones: the corpus holds their numbers and Milestone names, never their content or status. `TRACEABILITY.md`'s story → requirement table is transcribed from each issue's `Resolves:` line; a disagreement between the two directions is a finding, never a silent fix.
+Records govern all derived indexes. Conflicting rows are stale. Retain retired records in place with `Status: retired`, their index rows and frozen `Resolved-by`. Stories live only in GitHub issues, Epics only in Milestones. Store only numbers and Milestone names here, never content or status. Transcribe story → requirement from issue `Resolves:` lines. Report directional mismatches as findings, never silently fix them.

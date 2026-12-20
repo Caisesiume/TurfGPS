@@ -6,14 +6,14 @@
 # (total) row is the Owner's hard limit on #210: agents + skills ≤ 100 KB.
 
  102400  (total)                                           #210 cap: agents + skills <= 100 KB, the Owner's hard limit (#210)
-   5038  .claude/agents/analyst.md                         #210 new
-   4919  .claude/agents/backend-dev.md                     #210 new
-   4853  .claude/agents/critic.md                          #210 new
-   5032  .claude/agents/engineering-lead.md                #210 rewritten for the lean team (was 40634)
-   4760  .claude/agents/frontend-dev.md                    #210 new
-   5042  .claude/agents/safety-sentinel.md                 #210 rewritten for the lean team (was 13181)
-   3970  .claude/skills/codebase-map/SKILL.md              #207 baseline, unchanged by #210
-   3373  .claude/skills/postgis-migration-protocol/SKILL.md  #207 baseline, unchanged by #210
-   9331  .claude/skills/requirements-authoring/SKILL.md    #210 trimmed to the record's mechanics (was 41330)
-   6341  .claude/skills/safety-path-checklist/SKILL.md     #210 cites team-protocol for the always-human rule, not the deleted DELIVERY.md (+21)
-   5997  .claude/skills/team-protocol/SKILL.md             #210 new: the rules every agent follows
+   3250  .claude/agents/analyst.md                         #205 shortened requirements and story guidance (was 5038)
+   3139  .claude/agents/backend-dev.md                     #205 condensed backend steps and shared rules (was 4919)
+   3342  .claude/agents/critic.md                          #205 shortened review lenses and ruling steps (was 4853)
+   3406  .claude/agents/engineering-lead.md                #312 distinguish new assignments from remands and enforce one writer (was 3292)
+   2939  .claude/agents/frontend-dev.md                    #205 condensed frontend steps and shared rules (was 4760)
+   2949  .claude/agents/safety-sentinel.md                 #205 shortened safety checks and verdict guidance (was 5042)
+   2249  .claude/skills/codebase-map/SKILL.md              #205 trimmed codebase navigation guidance (was 3970)
+   2026  .claude/skills/postgis-migration-protocol/SKILL.md  #205 condensed migration guidance (was 3373)
+   7534  .claude/skills/requirements-authoring/SKILL.md    #205 shortened record and corpus instructions (was 9331)
+   4041  .claude/skills/safety-path-checklist/SKILL.md     #205 condensed safety checks (was 6341)
+   5666  .claude/skills/team-protocol/SKILL.md             #312 list all four mandatory cases under Escalation (was 5565)
