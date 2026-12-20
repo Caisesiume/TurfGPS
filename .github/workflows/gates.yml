@@ -108,10 +108,20 @@ jobs:
           version: v2.14.0
           install-only: true
 
+      # Cache only npm's package data. Logs stay outside the archive and
+      # npm ci still installs and audits the locked dependencies on a hit.
+      - name: Cache npm downloads
+        if: hashFiles('web/package-lock.json') != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/turfgps-npm/_cacache
+          key: web-npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/package-lock.json') }}
+
       # The script's exit status is the step's, and so the job's: 0 pass,
       # 1 a gate failed, 3 incomplete, 2 cannot run. Its output is the summary.
       - name: gates.sh --ci
         env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/turfgps-npm
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           rc=0
