@@ -305,6 +305,8 @@ func TestWhichWaysAreAreas(t *testing.T) {
 		{"AC2 service car park", ring, map[string]string{"highway": "service", "amenity": "parking", "access": "customers"}, true},
 		{"AC2 service car park with area=no", ring, map[string]string{"highway": "service", "amenity": "parking", "access": "customers", "area": "no"}, true},
 		{"AC3 private service road", ring, map[string]string{"highway": "service", "access": "private"}, false},
+		{"same key, unknown value", ring, map[string]string{"highway": "service", "amenity": "parking_unlisted_302"}, false},
+		{"same value, different key", ring, map[string]string{"highway": "service", "name": "parking"}, false},
 		{"open service car park", open, map[string]string{"highway": "service", "amenity": "parking", "access": "customers"}, false},
 		{"a closed highway=rest_area way without area=yes", ring, map[string]string{"highway": "rest_area", "access": "private"}, true},
 		{"a closed highway=services way without area=yes", ring, map[string]string{"highway": "services"}, true},

@@ -41,8 +41,8 @@
 //
 // THE AREA FEATURES (`access_area`, #253, `FR-128`) are the set `Architecture.md
 // § What the tables hold` names: every closed way without a `highway` key, every
-// closed way tagged `area=yes`, every closed way whose `highway` value is one
-// OpenStreetMap documents on areas and never on ways (areaOnlyHighway), and
+// closed way tagged `area=yes`, every closed way carrying an area-only
+// highway value or another area-only tag (RD-088), and
 // every relation of a type OpenStreetMap draws as an area (areaRelationTypes),
 // carrying any of the twelve keys. The reader takes each one's linework — the
 // closed way, or every way the relation names as a member, whatever its role —
@@ -711,18 +711,33 @@ type areaWay struct {
 // tables hold`).
 var areaOnlyHighway = map[string]bool{"rest_area": true, "services": true, "trailhead": true, "turntable": true}
 
-// isArea reports whether a way is one of the area features access_area takes
-// (`Architecture.md § What the tables hold`): closed, and either without a
-// `highway` key, tagged `area=yes`, or carrying a `highway` value that is
-// only ever an area.
+// areaOnlyTags holds exact non-highway pairs documented on areas and never
+// on ways (RD-088). Use the Tag page, falling back to Key only if there is
+// no Tag page. Even a Key reading covers only values in the population.
+// #302: only the parking evidence from RD-088 is integrated so far.
+var areaOnlyTags = map[[2]string]bool{
+	{"amenity", "parking"}: true,
+}
+
+// isArea only adds to the ways retained by waysPass. An explicit area=no
+// does not override any of the positive evidence.
 func isArea(w osmpbf.Way) bool {
 	if len(w.Nodes) < 2 || w.Nodes[0] != w.Nodes[len(w.Nodes)-1] {
 		return false
 	}
 
 	highway, ok := w.Tags["highway"]
+	if !ok || w.Tags["area"] == "yes" || areaOnlyHighway[highway] {
+		return true
+	}
 
-	return !ok || w.Tags["area"] == "yes" || areaOnlyHighway[highway]
+	for key, value := range w.Tags {
+		if key != "highway" && areaOnlyTags[[2]string{key, value}] {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (p *waysPass) Header(osmpbf.Header) error { return nil }
