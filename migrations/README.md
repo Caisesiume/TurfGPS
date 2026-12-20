@@ -61,6 +61,30 @@ stamp. Apply 0006 before running the new planner or feed worker. Roll the
 service back first if reverting. The down script loses the success stamp
 irreversibly and preserves the cursor, refusals and zones.
 
+## Changing the access-marking rule
+
+A migration that changes `access_marked` or `access_feature_marked` **must
+require a full reload before planning resumes** (#267, FR-125). Every stored
+`marked` in `access_way`, `access_barrier` and `access_area` must agree with
+the new rule. PostgreSQL 17, the version CI runs, computes a
+[stored generated column on write](https://www.postgresql.org/docs/17/ddl-generated-columns.html)
+and [stores the result on disk](https://www.postgresql.org/docs/17/sql-createtable.html).
+[Replacing a function definition](https://www.postgresql.org/docs/17/sql-createfunction.html)
+doesn't rewrite those rows. A newly restricted way can still read as unmarked.
+
+Drain planning and stop loaders before changing the rule. Follow the guarded
+reload in [the tile build](../docs/DEPLOYMENT.md#the-tile-build) with the
+same extract as the tiles, even if its hash is unchanged. This also rebuilds
+`access_way_exit`, which depends on the markings. Keep planning disabled
+until the reload and verification succeed. The same applies on rollback.
+
+In the migration's verify file, include `\i migrations/access_marked.verify.sql`
+on its own line. Run from the repository root with `ON_ERROR_STOP=1` on a
+loaded copy. Part G of `0003_access_markings.verify.sql` exercises this check.
+The include compares each row with `access_feature_marked` on that row's
+twelve keys and names the first table with a mismatch. Empty tables pass,
+so the check alone cannot establish that the reload succeeded.
+
 ## Applying one
 
 **No agent applies a migration.** Application is a deliberate act by an

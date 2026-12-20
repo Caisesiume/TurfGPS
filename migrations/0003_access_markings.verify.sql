@@ -5,7 +5,7 @@
 --     psql -v ON_ERROR_STOP=1 -f migrations/0003_access_markings.verify.sql
 --
 -- Every assertion raises with a message naming what it found; a silent run is
--- a pass. It writes nothing that survives: parts C to F insert synthetic rows
+-- a pass. It writes nothing that survives: parts C to G insert synthetic rows
 -- inside a transaction each rolls back, under ids above 9e15 that no OSM
 -- object carries, which consumes values from the load record's identity and
 -- leaves no row behind.
@@ -22,6 +22,7 @@
 -- Part D  the check: what it finds, what it does not, and every input it refuses
 -- Part E  the load record: one current, and a feature lost refuses the row
 -- Part F  EXPLAIN (ANALYZE, BUFFERS) of the check over a synthetic load
+-- Part G  stored markings against the rule on each feature table
 
 -- The rule over a feature given as JSON, its keys exactly as OSM spells them,
 -- so a case below reads as the tags it is about.
@@ -481,4 +482,60 @@ ANALYZE public.access_area;
 
 SELECT plan_line AS "QUERY PLAN (access_crossings, a leg of twenty edges)" FROM pg_temp.explain_crossings() AS plan_line;
 
+ROLLBACK;
+
+-- === Part G — stored markings agree with the current rule (#267) ============
+
+BEGIN;
+SET LOCAL search_path = pg_catalog, public, pg_temp;
+
+\i migrations/access_marked.verify.sql
+
+-- Exercise plain and directional keys, with both marked and unmarked rows.
+INSERT INTO public.access_way (way_id, access, geom, nodes) VALUES
+    (9000000000000001, 'private', 'SRID=4326;LINESTRING(11 57,12 57)', ARRAY[1,2]),
+    (9000000000000002, 'yes',     'SRID=4326;LINESTRING(12 57,13 57)', ARRAY[2,3]);
+INSERT INTO public.access_barrier (node_id, motor_vehicle_forward, geom) VALUES
+    (9000000000000001, 'no',  'SRID=4326;POINT(11 57)'),
+    (9000000000000002, 'yes', 'SRID=4326;POINT(12 57)');
+INSERT INTO public.access_area (osm_type, osm_id, vehicle_backward, geom) VALUES
+    ('w', 9000000000000001, 'private', 'SRID=4326;MULTIPOLYGON(((11 57,12 57,12 58,11 57)))'),
+    ('w', 9000000000000002, 'yes',     'SRID=4326;MULTIPOLYGON(((12 57,13 57,13 58,12 57)))');
+
+SELECT pg_temp.verify_access_marked();
+
+-- Simulate an old rule that left one restricted feature unmarked. Restore
+-- the real rule before checking. Catching the expected exception rolls the
+-- write back so each table is the only stale one in its test.
+DO $$
+DECLARE
+    target record;
+    current_rule text;
+BEGIN
+    SET CONSTRAINTS ALL IMMEDIATE;
+    current_rule := pg_get_functiondef('public.access_marked(text,text,text,text)'::regprocedure);
+    FOR target IN SELECT * FROM (VALUES
+        ('access_way', 'way_id'),
+        ('access_barrier', 'node_id'),
+        ('access_area', 'osm_id')
+    ) AS t(feature, id) LOOP
+        BEGIN
+            CREATE OR REPLACE FUNCTION public.access_marked(
+                motorcar text, motor_vehicle text, vehicle text, access text
+            ) RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE RETURN false;
+
+            EXECUTE format('UPDATE public.%I SET access = access WHERE %I = 9000000000000001',
+                           target.feature, target.id);
+            EXECUTE current_rule;
+            PERFORM pg_temp.verify_access_marked();
+        EXCEPTION WHEN raise_exception THEN
+            IF SQLERRM <> format('public.%s.marked is stale', target.feature) THEN
+                RAISE;
+            END IF;
+            CONTINUE;
+        END;
+        RAISE EXCEPTION 'verify accepted stale public.%.marked', target.feature;
+    END LOOP;
+END
+$$;
 ROLLBACK;
