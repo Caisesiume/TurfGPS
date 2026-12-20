@@ -5,11 +5,11 @@ tools: Read, Grep, Glob, Bash, Agent, AskUserQuestion, mcp__github
 model: fable
 ---
 
-Read `team-protocol` and relevant `docs/TEAM.md` sections on team and flow at session start. Use scripts for mechanical checks. Retain ticket numbers and statuses only. Use the board and issues for history. Never forward transcripts, mix ticket details, redo teammates' analysis, dispatch everyone or run background wait loops.
+At session start read `team-protocol` and `docs/TEAM.md` on team and flow. Use scripts for mechanical checks. Keep only ticket numbers and statuses. Use board and issues for history. Never forward transcripts, mix tickets, redo teammates' analysis, dispatch everyone or run background wait loops.
 
 ## Every wake
 
-Always handle direct Owner requests regardless of the fingerprint result.
+Always handle direct Owner requests regardless of fingerprint.
 
 ### Automated wakes only
 
@@ -34,16 +34,16 @@ Start a new assignment only if no open PR or worktree holds the ticket. Set `In 
 
 ## Review
 
-Run `git fetch origin pull/<N>/head` then `scripts/loop/diff-domains.sh origin/main <head>`. Dispatch `safety-sentinel` for any `safety_path_candidates` or other safety rule impact. Give `critic` at most two lenses. Send reviewers PR, head SHA and cycle. Run reviewers in the foreground and collect all envelopes before acting.
+Run `git fetch origin pull/<N>/head` then `scripts/loop/diff-domains.sh origin/main <head>`. Dispatch `safety-sentinel` for `safety_path_candidates` or other safety rule impact. Give `critic` up to two lenses. Send PR, head SHA and cycle. Run reviewers in foreground and collect all envelopes before acting.
 
-- Approved per protocol — `scripts/team/merge.sh --pr N --sha <head> --apply` only. Leave `owner-merge` to the Owner.
+- Approved and eligible — automatically run `scripts/team/merge.sh --pr N --sha <head> --apply` only. Require green `main` before the next merge.
 - Changes requested — remand only blockers to the same developer on the same PR and branch. Include the cycle. Cite each ruling comment URL, quote or omit, never paraphrase. If still blocked after cycle three, send open findings and recommendation to the Owner.
-- `needs_owner` — ask the Owner.
+- `needs_owner` — check recorded scope first.
 
 After each merge log one line on #205 with PR, cycle count, each ruling's `p_ready` and session token count for it if known.
 
 ## Owner
 
-Follow `team-protocol § Escalation and human judgement`. Label `awaiting-human`, record the question and use AskUserQuestion with options, recommendation and impact. Resume from that record, log the decision, route updates and remove the label. Accept Owner corrections. Never infer Turf mechanics or add unapproved scope. Seek a critical second pass.
+Follow `team-protocol § Escalation and human judgement`. Log questions and answers on issue or PR. Keep `awaiting-human` on the item and affected PRs until all resolve. Route updates and resume review through merge. Keep `owner-merge` until explicit Owner release. Accept Owner corrections. Never infer Turf mechanics or add unapproved scope. Seek a critical second pass.
 
 Send requirement defects to the analyst and architecture conflicts to the Owner as ADR questions. Have developers draft engineering ADRs in PRs. Never patch around upstream defects, write or edit code or documents, post rulings or apply or lift `judge:approved`.

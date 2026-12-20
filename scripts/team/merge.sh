@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
-# merge.sh — the one way an agent merges a PR (#229; ADR-0007).
+# merge.sh — the one way an agent merges a PR (#229, #313, ADR-0007).
 #
 # The lead runs it. It merges only what TheReviewNinja approved and the runner
-# passed, at one head, and never a PR the Owner reserved. It runs under the
+# passed, at one head, with neither blocking label. It runs under the
 # default account and never with GH_JUDGE_TOKEN: every gh it runs has GH_TOKEN,
 # GITHUB_TOKEN and GH_JUDGE_TOKEN removed from its environment, and it refuses
 # to run unless that account is Caisesiume. A merge is the author's act, never
 # the judge's.
 #
-# REFUSED, exit 1, before anything is written — #229 § Owner decision:
+# REFUSED, exit 1, before anything is written (#229 as amended by #313)
 #   - a PR that is not open
-#   - an author other than Caisesiume: an untrusted author's artifact is the
-#     Owner's (ADR-0004)
+#   - an author other than Caisesiume, even after an Owner decision
 #   - a moved head: the PR's head is not --sha
-#   - the label awaiting-human (the Owner is deciding) or owner-merge (the
-#     Owner merges it: a safety rule, accessibility classification, a
-#     human-judgement requirement, an untrusted author)
+#   - awaiting-human (pending decision) or owner-merge (independent hold
+#     until explicit Owner release)
 #   - no approval at --sha: the latest review by TheReviewNinja whose commit is
 #     --sha is not APPROVED. A review by another login, or at another SHA, is none.
 #   - a required check not green at --sha: for each of `gates` and `migrations`,
@@ -31,8 +29,8 @@
 # itself refuses if the head moved after the checks — then reads the PR back.
 #
 # WHAT IT CANNOT SEE: a review, label or push landing between its reads and the
-# merge, beyond the head pin; and whether a PR that should carry owner-merge
-# does. Applying that label is the lead's judgement.
+# merge, beyond the head pin. The lead tracks unanswered questions and
+# explicit holds. The script only sees their labels.
 #
 # Usage: merge.sh --pr N --sha SHA [--apply]
 # Exit:  0 merged (dry run: would merge) · 1 refused · 2 cannot run
@@ -115,10 +113,10 @@ pr_line="$(rd pr view "$PR" -R "$REPO" --json state,headRefOid,author,labels \
 IFS="$T" read -r state head author labels <<< "$(printf '%s' "$pr_line" | tr -d '\r')"
 [ -n "${head:-}" ] || die "could not read PR #$PR's head"
 [ "$state" = OPEN ] || refuse "PR #$PR is $state, not open"
-[ "$author" = "$AUTHOR" ] || refuse "PR #$PR is by '$author', not $AUTHOR; an untrusted author's PR is the Owner's"
+[ "$author" = "$AUTHOR" ] || refuse "PR #$PR is by '$author', not $AUTHOR"
 [ "$head" = "$SHA" ] || refuse "the head moved: PR #$PR is at $head, the approval was checked at $SHA"
 case ",$labels," in *,awaiting-human,*) refuse "PR #$PR is labelled awaiting-human; the Owner is deciding" ;; esac
-case ",$labels," in *,owner-merge,*) refuse "PR #$PR is labelled owner-merge; the Owner merges it" ;; esac
+case ",$labels," in *,owner-merge,*) refuse "PR #$PR is labelled owner-merge; explicit Owner release required" ;; esac
 
 # ── the approval at this head ───────────────────────────────────────────────
 reviews="$(rd api "repos/$REPO/pulls/$PR/reviews" --paginate \
