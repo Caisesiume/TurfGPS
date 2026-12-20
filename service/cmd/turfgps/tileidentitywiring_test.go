@@ -27,7 +27,9 @@ import (
 // extract it names.
 type loadedFrom string
 
-func (l loadedFrom) ExtractSHA256(context.Context) (string, error) { return string(l), nil }
+func (l loadedFrom) CurrentLoad(context.Context) (planner.AccessLoad, error) {
+	return planner.AccessLoad{ID: 1, SHA256: string(l)}, nil
+}
 
 func (loadedFrom) Crossings(context.Context, []planner.Edge) ([]planner.Crossing, error) {
 	return nil, nil

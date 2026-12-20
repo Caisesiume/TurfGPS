@@ -31,22 +31,22 @@ func (m *markingsOn) Run(context.Context, []Edge) (RunMeasure, error) {
 	return RunMeasure{}, ErrNoLeastRun
 }
 
-func (m *markingsOn) ExtractSHA256(context.Context) (string, error) {
+func (m *markingsOn) CurrentLoad(context.Context) (AccessLoad, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if m.idErr != nil {
-		return "", m.idErr
+		return AccessLoad{}, m.idErr
 	}
 
 	if len(m.ids) == 0 {
-		return testExtract, nil
+		return AccessLoad{ID: 1, SHA256: testExtract}, nil
 	}
 
 	id := m.ids[min(m.reads, len(m.ids)-1)]
 	m.reads++
 
-	return id, nil
+	return AccessLoad{ID: 1, SHA256: id}, nil
 }
 
 func (m *markingsOn) Crossings(_ context.Context, edges []Edge) ([]Crossing, error) {
@@ -251,6 +251,67 @@ func TestNoJourneyWithoutOneExtract(t *testing.T) {
 
 			if routed := len(routing.asked) > 0; routed != tc.wantRouted {
 				t.Errorf("legs routed: %v, want %v", routing.asked, tc.wantRouted)
+			}
+		})
+	}
+}
+
+// reloadAtCheck publishes the listed extracts while checking one clear leg.
+// Every publication gets a fresh ID, including a reload of the same PBF.
+type reloadAtCheck struct {
+	clearAccess
+	current AccessLoad
+	publish []string
+}
+
+func (m *reloadAtCheck) CurrentLoad(context.Context) (AccessLoad, error) { return m.current, nil }
+
+func (m *reloadAtCheck) Crossings(context.Context, []Edge) ([]Crossing, error) {
+	for _, sha := range m.publish {
+		m.current.ID++
+		m.current.SHA256 = sha
+	}
+	return nil, nil
+}
+
+// #266 AC3 applies to both ways of returning a checked leg (#302).
+func TestReloadDuringAccessCheck(t *testing.T) {
+	t.Parallel()
+	other := strings.Repeat("e", 64)
+	for _, tc := range []struct {
+		name    string
+		publish []string
+	}{
+		{"stable", nil},
+		{"same file", []string{testExtract}},
+		{"another file", []string{other}},
+		{"another file then original", []string{other, testExtract}},
+		{"legacy then revised from same file", []string{testExtract, testExtract}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, entry := range []string{"Plan", "PlanLeg"} {
+				m := &reloadAtCheck{current: AccessLoad{ID: 1, SHA256: testExtract}, publish: tc.publish}
+				p, err := New(straightLegs(), copyHeld, m, routingData{id: testExtract}, endsAnywhere)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var returned bool
+				if entry == "Plan" {
+					var j Journey
+					j, err = p.Plan(t.Context(), Request{Origin: gateOrigin, Destination: gateDestination})
+					returned = j.Legs != nil
+				} else {
+					var leg Leg
+					leg, err = p.PlanLeg(t.Context(), LegEnd{At: gateOrigin, EnteredByUser: true}, LegEnd{At: gateDestination, EnteredByUser: true})
+					returned = leg.Edges != nil || leg.Shape != nil
+				}
+				if len(tc.publish) == 0 {
+					if err != nil || !returned {
+						t.Errorf("%s refused a stable load: %v", entry, err)
+					}
+				} else if !errors.Is(err, ErrExtractMismatch) || returned {
+					t.Errorf("%s returned leg=%v, err=%v after %d reloads, want no leg and ErrExtractMismatch", entry, returned, err, len(tc.publish))
+				}
 			}
 		})
 	}

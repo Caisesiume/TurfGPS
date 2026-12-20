@@ -23,7 +23,7 @@
 //     not decided`; `config.LoadAccessMarkings`).
 //   - A row of kind `unchecked` — an input the statement could not check whole
 //     — is an error, never a pass.
-//   - ExtractSHA256 is an error where no load is current, and where the
+//   - CurrentLoad is an error where no load is current, and where the
 //     tables hold no feature at all: a table emptied after its load would
 //     otherwise read every way as unmarked, the vacuous pass `FR-125`'s
 //     `Risk` describes.
@@ -46,11 +46,15 @@ import (
 // configured: no leg is checked, so none is served.
 var ErrNoTolerance = errors.New("no barrier tolerance is configured, so no car leg is checked (TURFGPS_ACCESS_BARRIER_TOLERANCE_METRES)")
 
-// ErrNoCurrentLoad is what ExtractSHA256 returns where no load of the tables
+// ErrNoCurrentLoad is what CurrentLoad returns where no load of the tables
 // is current.
 var ErrNoCurrentLoad = errors.New("no load of the access-marking tables is current")
 
-// ErrEmpty is what ExtractSHA256 returns where a load is current and the
+// ErrClassification means the current load needs a guarded reload, even
+// when the tiles and tables came from the same extract (#302).
+var ErrClassification = errors.New("access markings require a reload with the current classification")
+
+// ErrEmpty is what CurrentLoad returns where a load is current and the
 // tables hold no way and no barrier.
 var ErrEmpty = errors.New("the access-marking tables hold no feature")
 
@@ -84,35 +88,40 @@ func New(pool *pgxpool.Pool, barrierToleranceMetres *float64) (*Store, error) {
 	return &Store{pool: pool, tolerance: tolerance}, nil
 }
 
-// extractQuery reads the current load's extract, and whether the tables hold
-// any feature.
+// Read the publication ID, classification and PBF digest in the same snapshot.
+// Older writers omit the revision. Only a matching revision can vouch for
+// these tables at either of the planner's identity checks (#302).
 const extractQuery = `
-SELECT l.extract_sha256,
+SELECT l.id, l.extract_sha256, COALESCE(l.classification_revision = 'RD-088', false),
        EXISTS (SELECT 1 FROM public.access_way) OR EXISTS (SELECT 1 FROM public.access_barrier)
   FROM public.osm_extract_load l
  WHERE l.current`
 
-// ExtractSHA256 returns the SHA-256 of the extract the current load read.
-func (s *Store) ExtractSHA256(ctx context.Context) (string, error) {
+// CurrentLoad returns the publication ID and digest of a usable load.
+func (s *Store) CurrentLoad(ctx context.Context) (planner.AccessLoad, error) {
 	var (
-		sha  string
-		held bool
+		load             planner.AccessLoad
+		classified, held bool
 	)
 
-	err := s.pool.QueryRow(ctx, extractQuery).Scan(&sha, &held)
+	err := s.pool.QueryRow(ctx, extractQuery).Scan(&load.ID, &load.SHA256, &classified, &held)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNoCurrentLoad
+		return planner.AccessLoad{}, ErrNoCurrentLoad
 	}
 
 	if err != nil {
-		return "", fmt.Errorf("reading the current load of the access-marking tables: %w", err)
+		return planner.AccessLoad{}, fmt.Errorf("reading the current load of the access-marking tables: %w", err)
+	}
+
+	if !classified {
+		return planner.AccessLoad{}, ErrClassification
 	}
 
 	if !held {
-		return "", ErrEmpty
+		return planner.AccessLoad{}, ErrEmpty
 	}
 
-	return sha, nil
+	return load, nil
 }
 
 // crossingsQuery is step 3 of `§ The route check`, as the migration defines

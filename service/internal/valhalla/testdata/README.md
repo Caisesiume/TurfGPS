@@ -6,7 +6,7 @@ builds Valhalla's tiles from, so that the Valhalla adapter's integration tests
 the access-marking tables beside them, so that the access-marking check's
 (`../../accessstore/integration_test.go`, #255), the exclusion's
 (`../../accessstore/exclusion_integration_test.go`, #248), the area
-exclusion's (`../../accessstore/area_integration_test.go`, #253) and the warned
+exclusion's (`../../accessstore/area_integration_test.go`, #253 and #302) and the warned
 leg's (`../../accessstore/warned_integration_test.go`, #271) run against
 both. It is committed
 by the Owner's decision on #6 (`#issuecomment-6334699894`, 22 October 2026). The
@@ -23,8 +23,8 @@ This file is a derivative database of OpenStreetMap. It is licensed under the
 ODbL, and **not** under this repository's `LICENSE`, which covers the code. Anything
 derived from it is subject to the ODbL's share-alike terms.
 
-**Not everything in it is from OpenStreetMap.** 444 ways, 607 nodes and two
-relations are synthetic, written for #255's, #248's, #253's and #271's tests:
+**Not everything in it is from OpenStreetMap.** 450 ways, 618 nodes and two
+relations are synthetic, written for #255's, #248's, #253's, #271's and #302's tests:
 every object with an id of 9,000,000,000,000,000,000 or above. *The synthetic
 cases*, below, says which and why.
 
@@ -34,7 +34,7 @@ cases*, below, says which and why.
 |---|---|
 | Area | 57.6980–57.7120 N, 11.9500–11.9850 E — Inom Vallgraven and the streets around it, about 1.6 km by 2.1 km (3.2 km²); seven small islands elsewhere, below; and the synthetic cases, in the Kattegat, 56.80–57.25 N |
 | Content | every way tagged `highway`, every `type=restriction` relation, and the nodes and member ways they reference, which reach slightly past the box; the box's area features carrying an access key (#253), with the member ways and nodes they reference; the access-marking cases below, with the nodes of their ways; and the synthetic cases |
-| Size | 209,882 bytes; SHA-256 `6deb1da6cf43655a54728c45a4f878db2b600b68314f7e28e7731e88ee0b3fb6` — 14,796 nodes, 4,397 ways, 64 relations |
+| Size | 209,976 bytes; SHA-256 `f1054a864ce5bd4662ec7dfee50924267bdf23b9201e9f181de9d18297ffe138` — 14,807 nodes, 4,403 ways, 64 relations |
 | Data as of | the box: `osm_base` 2026-10-22T07:05:28Z; the cases: `osm_base` 2026-11-14T22:32:02Z; the box's areas: `osm_base` 2026-11-15T22:56:51Z; each as the Overpass API reported it. The synthetic cases are no OpenStreetMap data and have no such date |
 | Retrieved | the box on 22 October 2026, the cases on 14 November 2026, the box's areas on 15 November 2026, from `https://overpass-api.de/api/interpreter` |
 | Query | the box: `goteborg-inom-vallgraven.overpassql`; the cases: `access-marking-cases.overpassql`; the box's areas: `access-area-cases.overpassql`; all beside this file. The synthetic cases are `access-marking-synthetic.osm` and `access-area-synthetic.osm`, beside it too |
@@ -63,7 +63,7 @@ object. With all of #253's cases and before #271's, the file was 209,480
 bytes, SHA-256
 `fbb19417dcc0c40dc72e93172f406aff1f3dd76b0d5c22382ed3a4a78e78269f`; adding
 #271's, layouts j=0 to j=3, changed none of its 19,172 objects and added 85,
-compared object by object (PR #297). They were first merged into the file
+compared object by object (PR #297). Case 24 was merged into that result with the same byte-for-byte check. They were first merged into the file
 holding #248's cases and not #253's, 199,930 bytes, SHA-256
 `6696a7087571a26f4e7611d8fbae20864bf86baeda14452dd74da70e33448113`: layouts
 j=0 to j=2 added 39 objects, giving 200,117 bytes, SHA-256
@@ -250,6 +250,19 @@ what a regeneration keeps:
 | 20 | `access=private` `motor_vehicle:conditional=yes @ (Mo-Fr 08:00-18:00)` | yes | AC9 |
 | 21 | `access=no`, on a `type=boundary` relation, `boundary=protected_area` `leisure=nature_reserve` | yes | AC2; S1 on PR #296 |
 | 22, 23 | `access=private`, on a closed `highway=rest_area`; on a closed `highway=services`; neither with `area=yes` | yes | AC2; S2 on PR #296 |
+
+### #302's closed service road
+
+The preceding extract's only closed highways carrying an access key were
+cases 22 and 23. Case 24 extends the same layout and ID sequence in
+`access-area-synthetic.osm` at 56.944 N. Its six ways carry
+`note=synthetic, not from OpenStreetMap: TurfGPS #302 test case`.
+The middle way (k = 3) is an unmarked `highway=service`,
+`service=parking_aisle` on the only connection between the ends.
+
+| Case | The car park's tags | Round it | Criterion |
+|---|---|---|---|
+| 24 | `highway=service` `amenity=parking` `access=customers`, no `area` key | no | #302 AC1 |
 
 ### #271's cases
 

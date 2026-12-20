@@ -225,11 +225,12 @@ SELECT id, areas_skipped + ways_skipped, current
 
 	retireCurrent = `UPDATE public.osm_extract_load SET current = false WHERE current`
 
+	// Publish the classification only in the guarded swap transaction (#302).
 	insertRecord = `
 INSERT INTO public.osm_extract_load
        (extract_sha256, extract_timestamp, way_features, way_rows, barrier_features, barrier_rows,
-        barrier_way_rows, way_exit_rows, area_features, area_rows, areas_skipped, ways_skipped, current)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true)
+        barrier_way_rows, way_exit_rows, area_features, area_rows, areas_skipped, ways_skipped, current, classification_revision)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, 'RD-088')
 RETURNING id`
 )
 

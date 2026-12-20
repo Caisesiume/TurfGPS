@@ -26,7 +26,9 @@ type tableFake struct {
 	runs     [][]Edge
 }
 
-func (f *tableFake) ExtractSHA256(context.Context) (string, error) { return testExtract, nil }
+func (f *tableFake) CurrentLoad(context.Context) (AccessLoad, error) {
+	return AccessLoad{ID: 1, SHA256: testExtract}, nil
+}
 
 func (f *tableFake) Crossings(_ context.Context, edges []Edge) ([]Crossing, error) {
 	var out []Crossing

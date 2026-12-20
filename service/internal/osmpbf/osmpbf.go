@@ -410,7 +410,7 @@ func (b *block) degrees(offset, v int64) float64 {
 }
 
 // tags pairs a message's keys and values.
-func (b *block) tags(keys, vals []uint64) (map[string]string, error) {
+func (b *block) tags(keys, vals []uint64, rejectConflicts bool) (map[string]string, error) {
 	if len(keys) != len(vals) {
 		return nil, fmt.Errorf("%d keys and %d values", len(keys), len(vals))
 	}
@@ -432,6 +432,13 @@ func (b *block) tags(keys, vals []uint64) (map[string]string, error) {
 			return nil, err
 		}
 
+		// A later way tag must never erase an area or access marking (#302).
+		// Compare decoded strings because distinct indices may name the same key.
+		if rejectConflicts {
+			if prev, exists := out[k]; exists && prev != v {
+				return nil, errors.New("conflicting values for a duplicate way tag")
+			}
+		}
 		out[k] = v
 	}
 
@@ -515,7 +522,7 @@ func (b *block) node(data []byte, h Handler) error {
 		return fmt.Errorf("node %d carries no coordinate", n.ID)
 	}
 
-	tags, err := b.tags(keys, vals)
+	tags, err := b.tags(keys, vals, false)
 	if err != nil {
 		return fmt.Errorf("node %d: %w", n.ID, err)
 	}
@@ -654,7 +661,7 @@ func (b *block) way(data []byte, h Handler) error {
 		}
 	}
 
-	tags, err := b.tags(keys, vals)
+	tags, err := b.tags(keys, vals, true)
 	if err != nil {
 		return fmt.Errorf("way %d: %w", w.ID, err)
 	}
@@ -723,7 +730,7 @@ func (b *block) relation(data []byte, h Handler) error {
 		return fmt.Errorf("relation %d: %d member roles, %d member ids and %d member types", r.ID, len(roles), len(refs), len(types))
 	}
 
-	tags, err := b.tags(keys, vals)
+	tags, err := b.tags(keys, vals, false)
 	if err != nil {
 		return fmt.Errorf("relation %d: %w", r.ID, err)
 	}

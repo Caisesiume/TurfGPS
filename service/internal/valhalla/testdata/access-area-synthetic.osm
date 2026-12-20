@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- NOT FROM OPENSTREETMAP. Synthetic area cases for #253, written for its tests
+<!-- NOT FROM OPENSTREETMAP. Synthetic area cases for #253 and #302, written for its tests
      because the extract holds no instance of their road layouts (README.md beside
      this file, "#253's cases"). Every id is 9000000000000000000 or above, a range
      OpenStreetMap's ids cannot reach; every way and relation carries a note saying
@@ -1740,5 +1740,60 @@
     <tag k="highway" v="services"/>
     <tag k="access" v="private"/>
     <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #253 test case"/>
+  </way>
+  <!-- case 24, #302 AC1: a service ring around an unmarked parking aisle -->
+  <node id="9000000000000022401" lat="56.9440000" lon="11.7000000"/>
+  <node id="9000000000000022402" lat="56.9440000" lon="11.7020000"/>
+  <node id="9000000000000022403" lat="56.9440000" lon="11.7030000"/>
+  <node id="9000000000000022404" lat="56.9440000" lon="11.7045000"/>
+  <node id="9000000000000022405" lat="56.9440000" lon="11.7060000"/>
+  <node id="9000000000000022406" lat="56.9440000" lon="11.7070000"/>
+  <node id="9000000000000022407" lat="56.9440000" lon="11.7090000"/>
+  <node id="9000000000000022411" lat="56.9434000" lon="11.7025000"/>
+  <node id="9000000000000022412" lat="56.9434000" lon="11.7065000"/>
+  <node id="9000000000000022413" lat="56.9446000" lon="11.7065000"/>
+  <node id="9000000000000022414" lat="56.9446000" lon="11.7025000"/>
+  <way id="9000000000000003481">
+    <nd ref="9000000000000022401"/>
+    <nd ref="9000000000000022402"/>
+    <tag k="highway" v="residential"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #302 test case"/>
+  </way>
+  <way id="9000000000000003482">
+    <nd ref="9000000000000022402"/>
+    <nd ref="9000000000000022403"/>
+    <tag k="highway" v="residential"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #302 test case"/>
+  </way>
+  <way id="9000000000000003483">
+    <nd ref="9000000000000022403"/>
+    <nd ref="9000000000000022404"/>
+    <nd ref="9000000000000022405"/>
+    <tag k="highway" v="service"/>
+    <tag k="service" v="parking_aisle"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #302 test case"/>
+  </way>
+  <way id="9000000000000003484">
+    <nd ref="9000000000000022405"/>
+    <nd ref="9000000000000022406"/>
+    <tag k="highway" v="residential"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #302 test case"/>
+  </way>
+  <way id="9000000000000003485">
+    <nd ref="9000000000000022406"/>
+    <nd ref="9000000000000022407"/>
+    <tag k="highway" v="residential"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #302 test case"/>
+  </way>
+  <way id="9000000000000003490">
+    <nd ref="9000000000000022411"/>
+    <nd ref="9000000000000022412"/>
+    <nd ref="9000000000000022413"/>
+    <nd ref="9000000000000022414"/>
+    <nd ref="9000000000000022411"/>
+    <tag k="highway" v="service"/>
+    <tag k="amenity" v="parking"/>
+    <tag k="access" v="customers"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #302 test case"/>
   </way>
 </osm>

@@ -55,8 +55,8 @@ const (
 
 	insertLoad = `
 		INSERT INTO osm_extract_load (extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
-		                              barrier_way_rows, way_exit_rows, current)
-		VALUES ($1, 1, 1, 0, 0, 0, 0, true)`
+		                              barrier_way_rows, way_exit_rows, current, classification_revision)
+		VALUES ($1, 1, 1, 0, 0, 0, 0, true, 'RD-088')`
 
 	// insertWay writes a way marked private along the line $2 gives.
 	insertWay = `

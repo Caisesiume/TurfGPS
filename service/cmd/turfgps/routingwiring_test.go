@@ -61,6 +61,11 @@ type clearAccess struct{}
 
 func (clearAccess) ExtractSHA256(context.Context) (string, error) { return clearSHA256, nil }
 
+func (a clearAccess) CurrentLoad(ctx context.Context) (planner.AccessLoad, error) {
+	sha, err := a.ExtractSHA256(ctx)
+	return planner.AccessLoad{ID: 1, SHA256: sha}, err
+}
+
 func (clearAccess) Crossings(context.Context, []planner.Edge) ([]planner.Crossing, error) {
 	return nil, nil
 }

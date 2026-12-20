@@ -101,6 +101,36 @@ The invariant is therefore checked against the host's listening sockets, which i
 
 **The tile set and the access-marking tables are two derivations of one `.osm.pbf` file, made in one act.** `Architecture.md § Loading from the extract the tiles are built from` requires it and hands the act here: the tiles are built by `valhalla_build_tiles`, the tables are loaded by `turfgps load-access-markings -extract FILE`, both from that file, and the tile build records the file's SHA-256 beside the tiles. This section fixes the order of the steps, what the host holds when one fails, where the SHA-256 is recorded and how the service reads it. Every Valhalla property it relies on is cited to Valhalla's source or documentation at 3.9.1, the version CI pins (`.github/workflows/gates.yml`, `VALHALLA_IMAGE`); a deployment of another version re-reads each citation first.
 
+**Access classification upgrade (#302, RD-088).** The file SHA-256 identifies
+the OSM input. The separate `osm_extract_load.classification_revision` identifies
+the rules used to build the tables. The planner requires `RD-088` at both
+identity checks. A missing column, a null revision or a different revision
+blocks planning even when the file is unchanged.
+
+1. Rehearse migration `0007_access_classification.sql`, its verify script and
+   rollback on a disposable migrated copy. Drain planning and stop old loaders,
+   including scheduled builds. Older services cannot enforce this check.
+2. After approval and explicit Owner authorisation, the operator applies
+   `migrations/0007_access_classification.sql` after 0006 using
+   `psql -v ON_ERROR_STOP=1 -f`. Existing rows keep their IDs, current flag,
+   hashes and skip counts. Never fill in a revision by hand.
+3. Use the verified new loader for the tile build below, including the guarded
+   reload even for the same PBF. Conflicting values for one way key fail the
+   read. A failed read or publication leaves the preceding load in place.
+   Keep planning drained during the upgrade if the reload fails.
+4. Before swapping, require exactly one row from
+   `SELECT extract_sha256, classification_revision FROM public.osm_extract_load WHERE current`,
+   with the act's SHA-256 and `RD-088`. Complete the swap and restart below
+   before enabling the updated planner. An old writer publishing again leaves
+   a null revision and requires another guarded reload.
+
+**Rollback.** Drain planning and stop writers first. Prefer retaining 0007 and
+the load history. If an authorised schema rollback is necessary,
+`migrations/0007_access_classification.down.sql` **irreversibly discards all
+revision evidence** while retaining the hashes and skip history. Keep planning
+disabled on older binaries or schema. Reapply 0007 and complete a guarded
+reload with compatible binaries before resuming planning.
+
 **The act, in order.** Each step starts only once the one before it has succeeded.
 
 1. **Fix the file.** The `.osm.pbf` file is copied once, into a directory of the act's own. The SHA-256 is computed from the copy, not from its source, the copy is renamed to that SHA-256 as 64 lower-case hexadecimal digits followed by `.osm.pbf`, and its write permission is removed. That path is the **act's file**, and it is the only file the act reads from here on: the act derives it here and passes it to steps 2 and 3, and no later step is given a path by hand. From the SHA-256 comes the **tile stamp**: the SHA-256's first 16 hexadecimal digits, read as an unsigned 64-bit integer. A file whose stamp is zero cannot be served, because the engine omits a zero stamp from what it reports ([`serializers.cc:120`](https://github.com/valhalla/valhalla/blob/3.9.1/src/tyr/serializers.cc#L120)).

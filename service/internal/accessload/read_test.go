@@ -1,7 +1,11 @@
 package accessload
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
@@ -240,6 +244,7 @@ func TestTheReaderTakesTheAreaFeatures(t *testing.T) {
 		{'w', 1088367799, map[string]string{"access": "customers"}, []int64{1088367799}},
 		// A multi-storey car park in the box, a multipolygon of four ways.
 		{'r', 10476740, map[string]string{"access": "yes"}, []int64{16239958, 758459162, 758459164, 758459161}},
+		{'w', synArea(24), map[string]string{"access": "customers"}, []int64{synArea(24)}},
 		{'w', synArea(0), map[string]string{"access": "customers"}, []int64{synArea(0)}},
 		{'r', synRelation(12), map[string]string{"access": "private"}, []int64{synArea(12), synArea(12) + 1, synArea(12) + 2}},
 		// S1 on PR #296: a type=boundary relation, as Vårdsätra naturpark is.
@@ -283,8 +288,8 @@ func TestTheReaderTakesTheAreaFeatures(t *testing.T) {
 // TestWhichWaysAreAreas holds the reader to the area features `Architecture.md
 // § What the tables hold` names: a closed way without a `highway` key, a closed
 // way tagged `area=yes`, and a closed way whose `highway` value is only ever an
-// area (S2 on PR #296); another closed `highway` way without `area=yes` is a
-// way, and an open way is never an area.
+// area (S2 on PR #296) or carries another area-only tag (#302). An open way
+// is never an area.
 func TestWhichWaysAreAreas(t *testing.T) {
 	t.Parallel()
 
@@ -301,6 +306,12 @@ func TestWhichWaysAreAreas(t *testing.T) {
 		{"a closed highway way tagged area=yes", ring, map[string]string{"highway": "pedestrian", "area": "yes"}, true},
 		{"a closed highway way, a loop road", ring, map[string]string{"highway": "service"}, false},
 		{"a closed highway way tagged area=no", ring, map[string]string{"highway": "service", "area": "no"}, false},
+		{"AC2 service car park", ring, map[string]string{"highway": "service", "amenity": "parking", "access": "customers"}, true},
+		{"AC2 service car park with area=no", ring, map[string]string{"highway": "service", "amenity": "parking", "access": "customers", "area": "no"}, true},
+		{"AC3 private service road", ring, map[string]string{"highway": "service", "access": "private"}, false},
+		{"same key, unknown value", ring, map[string]string{"highway": "service", "amenity": "parking_unlisted_302"}, false},
+		{"same value, different key", ring, map[string]string{"highway": "service", "name": "parking"}, false},
+		{"open service car park", open, map[string]string{"highway": "service", "amenity": "parking", "access": "customers"}, false},
 		{"a closed highway=rest_area way without area=yes", ring, map[string]string{"highway": "rest_area", "access": "private"}, true},
 		{"a closed highway=services way without area=yes", ring, map[string]string{"highway": "services"}, true},
 		{"a closed highway=trailhead way without area=yes", ring, map[string]string{"highway": "trailhead"}, true},
@@ -311,6 +322,69 @@ func TestWhichWaysAreAreas(t *testing.T) {
 	} {
 		if got := isArea(osmpbf.Way{ID: 1, Nodes: tc.nodes, Tags: tc.tags}); got != tc.want {
 			t.Errorf("%s: isArea is %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// duplicateAmenity writes a closed customers-only service ring. Replace an
+// equal-length placeholder in the PBF string table so two distinct indices
+// decode to the same key. The test encoder writes keys in lexical order.
+func duplicateAmenity(t *testing.T, first, second string) string {
+	t.Helper()
+	path := withWay(52, map[string]string{"highway": "service", "access": "customers", "amenity": first, "amenitz": second}, 1, 2, 3, 4, 1).write(t)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(data, []byte("amenitz")) != 1 {
+		t.Fatal("missing unique placeholder for second amenity")
+	}
+	data = bytes.Replace(data, []byte("amenitz"), []byte("amenity"), 1)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestConflictingWayTagsRefuseExtract(t *testing.T) {
+	for _, values := range [][2]string{{"parking", "bench"}, {"bench", "parking"}} {
+		ex, err := ReadFile(duplicateAmenity(t, values[0], values[1]), nil)
+		if ex != nil || err == nil || !strings.Contains(err.Error(), "conflicting") || !strings.Contains(err.Error(), fmt.Sprintf("way %d", way301(52, 5))) {
+			t.Errorf("amenity %v: got extract=%t, err=%v, want conflicting way tags to refuse the extract", values, ex != nil, err)
+		}
+	}
+	if ex, err := ReadFile(duplicateAmenity(t, "parking", "parking"), nil); err != nil || len(ex.Areas) != 1 {
+		t.Fatalf("identical repeated amenity: want the parking area, got %v", err)
+	}
+}
+
+// TestClosedHighwayAreaOnlyTags pins examples from the English wiki snapshot
+// in PR #315. A Tag redirect falls back to the original Key, never its target
+// (Owner decision on #302). The loader matches the observed pairs verbatim.
+func TestClosedHighwayAreaOnlyTags(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		key, value string
+		want       bool
+	}{
+		{"building:levels", "2", true},            // missing Tag, explicit Key
+		{"garden:type", "roof_garden", true},      // UK addition, redirect to a German Tag page
+		{"toilets", "yes", true},                  // redirect, explicit Key
+		{"internet_access:ssid", "eduroam", true}, // only the original Key qualifies
+		{"parking:both", "street_side", false},    // only the redirect target qualifies
+		{"fuel:cng", "yes", false},                // the Key itself redirects
+		{"level", "0", false},                     // blank onWay
+		{"tourism", "artwork", false},             // a Tag allowing ways overrides its Key
+		{"building:levels", "unseen-302", false},  // no wildcard from a Key
+		{"amenity", "Parking", false},             // exact case
+	} {
+		w := osmpbf.Way{
+			Nodes: []int64{1, 2, 3, 1},
+			Tags:  map[string]string{"highway": "service", "access": "private", tc.key: tc.value},
+		}
+		if got := isArea(w); got != tc.want {
+			t.Errorf("%s=%s: isArea is %v, want %v", tc.key, tc.value, got, tc.want)
 		}
 	}
 }

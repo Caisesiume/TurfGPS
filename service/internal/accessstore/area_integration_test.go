@@ -32,12 +32,15 @@ package accessstore_test
 // joined to nothing.
 
 import (
+	"context"
 	"errors"
 	"math"
 	"slices"
 	"strconv"
 	"testing"
 
+	"github.com/Caisesiume/TurfGPS/service/internal/accessload"
+	"github.com/Caisesiume/TurfGPS/service/internal/accessstore"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
@@ -140,9 +143,9 @@ type areaKey struct {
 // oplAreas is the area features the extract holds carrying any of the twelve
 // keys, read from the OPL as `Architecture.md § What the tables hold` names
 // them, and each one's linework: every closed way without a `highway` key,
-// tagged `area=yes`, or whose `highway` value the OpenStreetMap wiki documents
-// on areas and never on ways, and every `type=multipolygon` and
-// `type=boundary` relation, whatever its members' roles.
+// tagged `area=yes`, or carrying an area-only tag, plus multipolygon and
+// boundary relations. The only other area-only tag on a closed highway
+// carrying an access key in this fixture is amenity=parking (#302).
 func oplAreas(opl *oplExtract) map[areaKey]feature {
 	out := map[areaKey]feature{}
 
@@ -152,7 +155,8 @@ func oplAreas(opl *oplExtract) map[areaKey]feature {
 		highway, ok := ft.tags["highway"]
 		closed := len(ft.nodes) >= 2 && ft.nodes[0] == ft.nodes[len(ft.nodes)-1]
 
-		if closed && carries(ft.tags) && (!ok || ft.tags["area"] == "yes" || areaOnly[highway]) {
+		area := !ok || ft.tags["area"] == "yes" || areaOnly[highway] || ft.tags["amenity"] == "parking"
+		if closed && carries(ft.tags) && area {
 			out[areaKey{"w", id}] = ft
 		}
 	}
@@ -185,7 +189,7 @@ func linework(k areaKey, ft feature) []int64 {
 
 // --- premises ---------------------------------------------------------------
 
-// synthetic253 fails the test unless the feature is one of #253's synthetic
+// synthetic253 fails the test unless the feature is one of the synthetic area
 // cases with every tag named and no access key beyond them.
 func synthetic253(t *testing.T, set map[int64]feature, kind string, id int64, tags map[string]string) feature {
 	t.Helper()
@@ -199,8 +203,12 @@ func synthetic253(t *testing.T, set map[int64]feature, kind string, id int64, ta
 
 	onlyKeys(t, kind, id, ft, keys...)
 
-	if id < syntheticBase || ft.tags["note"] != syntheticNote253 {
-		t.Fatalf("the premise does not hold: %s %d (note %q) is not one of #253's synthetic cases", kind, id, ft.tags["note"])
+	note := syntheticNote253
+	if id >= areaWay(24, 1) && id <= areaWay(24, 10) {
+		note = "synthetic, not from OpenStreetMap: TurfGPS #302 test case"
+	}
+	if id < syntheticBase || ft.tags["note"] != note {
+		t.Fatalf("the premise does not hold: %s %d (note %q) is not a synthetic area case", kind, id, ft.tags["note"])
 	}
 
 	return ft
@@ -583,6 +591,155 @@ SELECT p.osm_type || p.osm_id || ' at ' || p.lat || ' ' || p.lon
 func TestAC1AWayInsideAMarkedAreaIsNotDrivenInTransit(t *testing.T) {
 	fx := setUp(t)
 	fx.refusedForTheArea(t, ac1Area)
+}
+
+// #302 AC1. Establish the engine's unfiltered answer before asking the planner.
+func TestClosedHighwayParkingAisleIsRefused(t *testing.T) {
+	fx := setUp(t)
+	ac := areaCase{c: 24, name: "customers-only service ring", tags: map[string]string{
+		"highway": "service", "amenity": "parking", "access": "customers",
+	}}
+	premise(t, fx.opl.ways, "way", ac.inside(), map[string]string{"highway": "service", "service": "parking_aisle"})
+	route, err := fx.routing.Route(t.Context(), ac.from(), ac.to(), nil)
+	if err != nil || !slices.Contains(wayIDs(route.Edges), ac.inside()) {
+		t.Fatalf("the premise does not hold: route %v (%v), want aisle %d", wayIDs(route.Edges), err, ac.inside())
+	}
+	fx.refusedForTheArea(t, ac)
+}
+
+func (fx *fixture) publishLegacy(t *testing.T, ac areaCase) int64 {
+	t.Helper()
+	ctx := t.Context()
+	_, ring := ac.feature()
+
+	// Reproduce the old writer's publication without naming any new columns.
+	var legacy int64
+	if err := fx.pool.QueryRow(ctx, `
+WITH removed AS (
+    DELETE FROM public.access_area WHERE osm_type = 'w' AND osm_id = $1 RETURNING osm_id
+), previous AS (
+    UPDATE public.osm_extract_load SET current = false WHERE current AND extract_sha256 = $2
+    RETURNING *
+)
+INSERT INTO public.osm_extract_load
+       (extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
+        barrier_way_rows, way_exit_rows, area_features, area_rows, areas_skipped, ways_skipped, current)
+SELECT extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
+       barrier_way_rows, way_exit_rows, area_features-1, area_rows-1, areas_skipped, ways_skipped, true
+  FROM previous CROSS JOIN removed
+RETURNING id`, ring, fx.tiles).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	return legacy
+}
+
+// Force the two publications inside the real access check, without timers.
+// Both planner identity reads see the original SHA and a valid revision.
+type swapAtCrossing struct {
+	planner.AccessMarkings
+	t       *testing.T
+	fx      *fixture
+	ac      areaCase
+	swapped bool
+}
+
+func (s *swapAtCrossing) Crossings(ctx context.Context, edges []planner.Edge) ([]planner.Crossing, error) {
+	s.t.Helper()
+	if s.swapped || !slices.Contains(wayIDs(edges), s.ac.inside()) {
+		s.t.Fatalf("want one check of the enclosed aisle, got %v (already swapped=%v)", wayIDs(edges), s.swapped)
+	}
+	s.fx.publishLegacy(s.t, s.ac)
+	crossings, err := s.AccessMarkings.Crossings(ctx, edges)
+	s.fx.load(s.t)
+	if err != nil || len(crossings) != 0 {
+		s.t.Fatalf("legacy check gave %v, %v, want no crossings", crossings, err)
+	}
+	s.swapped = true
+	return crossings, nil
+}
+
+func TestDoubleSwapDuringAisleCheck(t *testing.T) {
+	fx := setUp(t)
+	t.Cleanup(func() { fx.load(t) })
+	ac := areaCase{c: 24, name: "customers-only service ring", tags: map[string]string{
+		"highway": "service", "amenity": "parking", "access": "customers",
+	}}
+	fx.areaPremise(t, ac, true)
+	for _, entry := range []string{"Plan", "PlanLeg"} {
+		t.Run(entry, func(t *testing.T) {
+			swap := &swapAtCrossing{AccessMarkings: fx.store, t: t, fx: fx, ac: ac}
+			for _, stable := range []bool{false, true} {
+				var markings planner.AccessMarkings = swap
+				want := planner.ErrExtractMismatch
+				if stable {
+					markings = fx.store
+					want = planner.ErrCrossesMarking
+				}
+				p := fx.planner(t, fx.routing, markings, fx.tiles)
+				if entry == "Plan" {
+					journey, err := p.Plan(t.Context(), planner.Request{Origin: ac.from(), Destination: ac.to()})
+					if !errors.Is(err, want) || journey.Legs != nil {
+						t.Errorf("Plan stable=%v returned %d legs (%v), want no journey and %v", stable, len(journey.Legs), err, want)
+					}
+				} else {
+					leg, err := p.PlanLeg(t.Context(), planner.LegEnd{At: ac.from(), EnteredByUser: true}, planner.LegEnd{At: ac.to(), EnteredByUser: true})
+					if !errors.Is(err, want) || leg.Edges != nil || leg.Shape != nil {
+						t.Errorf("PlanLeg stable=%v returned ways %v (%v), want no leg and %v", stable, wayIDs(leg.Edges), err, want)
+					}
+				}
+			}
+			if !swap.swapped {
+				t.Fatal("the legacy publication was never checked")
+			}
+		})
+	}
+}
+
+// A pre-RD-088 writer can publish the exact PBF used by the running tiles,
+// including after a newer writer has run. It omits the revision and the area.
+func TestSameExtractNeedsCurrentClassification(t *testing.T) {
+	fx := setUp(t)
+	t.Cleanup(func() { fx.load(t) })
+	ctx := t.Context()
+	ac := areaCase{c: 24, name: "customers-only service ring", tags: map[string]string{
+		"highway": "service", "amenity": "parking", "access": "customers",
+	}}
+	fx.refusedForTheArea(t, ac)
+	legacy := fx.publishLegacy(t, ac)
+
+	p, _ := fx.avoiding(t)
+	refused := func() {
+		t.Helper()
+		journey, err := p.Plan(ctx, planner.Request{Origin: ac.from(), Destination: ac.to()})
+		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, accessstore.ErrClassification) || journey.Legs != nil {
+			t.Errorf("same PBF with legacy classification produced %d legs (%v), want no legs and ErrAccessUnchecked", len(journey.Legs), err)
+		}
+	}
+	refused()
+
+	ex, err := accessload.ReadFile(extractPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = accessload.Load(ctx, fx.pool, ex, nil, nil)
+	var jump *accessload.SkipJumpError
+	if !errors.As(err, &jump) || jump.Predecessor != legacy || !jump.PredecessorCurrent {
+		t.Fatalf("reload without a margin: %v, want guard refusal against current legacy load %d", err, legacy)
+	}
+	if held, _ := fx.heldAs(t, ac); held {
+		t.Fatal("failed reload published the new area")
+	}
+	refused()
+	// A non-null but incompatible revision must fail closed too.
+	if _, err := fx.pool.Exec(ctx, `UPDATE public.osm_extract_load SET classification_revision = 'unknown' WHERE id = $1`, legacy); err != nil {
+		t.Fatal(err)
+	}
+	refused()
+	fx.load(t)
+	if load, err := fx.store.CurrentLoad(ctx); err != nil || load.SHA256 != fx.tiles || load.ID == legacy {
+		t.Fatalf("after guarded reload got %+v (%v), want new load with original SHA %q", load, err, fx.tiles)
+	}
+	fx.refusedForTheArea(t, ac)
 }
 
 // TestAC2EveryValueOutsideThePermissiveSetMarksTheArea is #253 AC2 (`FR-128`,
