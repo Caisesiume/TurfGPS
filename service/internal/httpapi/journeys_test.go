@@ -123,8 +123,10 @@ func TestJourneyZoneCurrency(t *testing.T) {
 	}{
 		{"AC1 feed expired", ago(testFeedBound + time.Microsecond), &now, true},
 		{"AC1 no feed", nil, &now, true},
+		{"AC1 future feed", ago(-time.Microsecond), &now, true},
 		{"AC2 full expired", &now, ago(testFullBound + time.Microsecond), true},
 		{"AC2 no full", &now, nil, true},
+		{"AC2 future full", &now, ago(-time.Microsecond), true},
 		{"AC3 both at bounds", ago(testFeedBound), ago(testFullBound), false},
 		{"AC3 both within", ago(testFeedBound / 2), ago(testFullBound / 2), false},
 	} {

@@ -40,6 +40,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"time"
@@ -348,8 +349,8 @@ var feedTimeLayouts = []string{"2006-01-02T15:04:05Z0700", time.RFC3339}
 // ParseAllZones is over its bytes, for the same reason: it is the whole of the
 // feed's ingest decision and the step most likely to be wrong.
 //
-// It refuses the response only when it cannot be read as a JSON array at all;
-// past that, every item is decided on its own:
+// The response must contain exactly one JSON array. Each item in that
+// array is decided on its own.
 //
 //   - storable: its zone holds every field the copy requires, each readable,
 //     and passes every per-row assertion. An item lacking only `type`,
@@ -414,6 +415,11 @@ func ParseZoneFeed(body []byte, startedAt time.Time) (FeedBatch, error) {
 
 	if _, err := dec.Token(); err != nil {
 		return FeedBatch{}, fmt.Errorf("reading the end of the zone feed: %w", err)
+	}
+
+	// A valid prefix alone must never refresh the last successful poll.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return FeedBatch{}, errors.New("the response carries more than the zone feed array")
 	}
 
 	return batch, nil

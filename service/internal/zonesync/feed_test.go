@@ -506,6 +506,31 @@ func TestEmptyPollReachesTheStore(t *testing.T) {
 	}
 }
 
+// A successful response must contain exactly one array before ApplyFeed
+// can record success, including when every item was refused (#35, RD-047).
+func TestOnlyOneCompleteFeedArrayReachesTheStore(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{"[][", 0},
+		{"[] []", 0},
+		{"[{}]x", 0},
+		{"[] \r\n\t", 1},
+		{"[{}]", 1},
+	} {
+		store := &fakeFeedStore{now: feedStart}
+		fetch := &fakeFeedFetch{body: []byte(tc.body)}
+		firings(t, newTestFeedPoller(t, store, fetch.fetch), 1)
+
+		if got := store.batches(); got != tc.want {
+			t.Errorf("feed %q reached ApplyFeed %d times, want %d", tc.body, got, tc.want)
+		}
+	}
+}
+
 // TestEachFiringIssuesOneFeedRequest is AC1's first half (`FR-119`): when the
 // schedule fires, the job issues one zone-feed request — not none, not two —
 // and the next firing is an interval later.

@@ -571,12 +571,19 @@ func ZoneAgeBounds(feed, fullSync time.Duration) Option {
 	}
 }
 
-// A missing success cannot establish currency, nor can an unconfigured
-// bound. At the bound itself a success still counts (RD-047, RD-050).
+// After a clock rollback, a future stamp cannot establish currency.
+// Equality at either bound still counts as current (RD-047, RD-050).
 func (p *Planner) stale(s ZoneSnapshot) bool {
-	return p.feedBound <= 0 || p.fullSyncBound <= 0 ||
-		s.FeedSuccess == nil || s.ObservedAt.Sub(*s.FeedSuccess) > p.feedBound ||
-		s.FullSyncSuccess == nil || s.ObservedAt.Sub(*s.FullSyncSuccess) > p.fullSyncBound
+	within := func(success *time.Time, bound time.Duration) bool {
+		if success == nil || bound <= 0 {
+			return false
+		}
+
+		age := s.ObservedAt.Sub(*success)
+		return age >= 0 && age <= bound
+	}
+
+	return !within(s.FeedSuccess, p.feedBound) || !within(s.FullSyncSuccess, p.fullSyncBound)
 }
 
 // Planner plans journeys through a RoutingProvider, from the zone copy a
