@@ -14,7 +14,7 @@
 --
 -- Part A  the two columns: a row that names them keeps them, a row that does not reads 0, a negative count is refused
 -- Part B  the guard's read: the predecessor's skipped features, areas and ways together — the current load, else the load
---         most recently made current by loaded_at — and none where the load table holds no row
+--         most recently made current by identity — and none where the load table holds no row
 
 -- === Part A — the columns ===================================================
 
@@ -80,9 +80,11 @@ ROLLBACK;
 -- The statement `service/internal/accessload/write.go` runs as
 -- `predecessorSkips`: the load the guard compares with, its skipped features,
 -- areas and ways together, and whether it is current — the current load, or,
--- where none is, the load most recently made current, by `loaded_at`
--- (FR-145, DECISIONS.md § RD-097). The rows below are inserted so that the
--- latest `loaded_at` is not the highest id, and the current row is neither.
+-- where none is, the highest identity assigned under the writer lock
+-- (FR-145, DECISIONS.md § RD-097 and § RD-098, #301 N4).
+-- https://github.com/Caisesiume/TurfGPS/issues/301#issuecomment-7877296787
+-- The last publication started before the second. The current row then
+-- outranks both the highest id and the latest transaction start.
 
 BEGIN;
 
@@ -102,35 +104,32 @@ BEGIN
 
     SELECT count(*) INTO n FROM (
         SELECT id, areas_skipped + ways_skipped, current FROM public.osm_extract_load
-         ORDER BY current DESC, loaded_at DESC, id DESC LIMIT 1 FOR UPDATE) q;
+         ORDER BY current DESC, id DESC LIMIT 1 FOR UPDATE) q;
     IF n <> 0 THEN
         RAISE EXCEPTION 'with the load table empty the guard reads % rows, want none', n;
     END IF;
 
-    -- Three loads, none current: the latest made current is inserted first,
-    -- so it has the lowest id.
-    INSERT INTO public.osm_extract_load (extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
-                                         barrier_way_rows, way_exit_rows, areas_skipped, ways_skipped, current, loaded_at)
-    VALUES (repeat('1', 64), 0, 0, 0, 0, 0, 0, 7, 1, false, now() - interval '1 hour')
-    RETURNING id INTO id_latest;
-
     INSERT INTO public.osm_extract_load (extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
                                          barrier_way_rows, way_exit_rows, areas_skipped, ways_skipped, current, loaded_at)
     VALUES (repeat('f', 64), 0, 0, 0, 0, 0, 0, 12, 3, false, now() - interval '3 hours'),
-           (repeat('0', 64), 0, 0, 0, 0, 0, 0, 40, 2, false, now() - interval '2 hours');
+           (repeat('0', 64), 0, 0, 0, 0, 0, 0, 40, 2, false, now() - interval '1 hour');
+
+    INSERT INTO public.osm_extract_load (extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
+                                         barrier_way_rows, way_exit_rows, areas_skipped, ways_skipped, current, loaded_at)
+    VALUES (repeat('1', 64), 0, 0, 0, 0, 0, 0, 7, 1, false, now() - interval '2 hours')
+    RETURNING id INTO id_latest;
 
     SELECT id, areas_skipped + ways_skipped, current INTO got, s, c FROM public.osm_extract_load
-     ORDER BY current DESC, loaded_at DESC, id DESC LIMIT 1 FOR UPDATE;
+     ORDER BY current DESC, id DESC LIMIT 1 FOR UPDATE;
     IF got IS DISTINCT FROM id_latest OR s IS DISTINCT FROM 8 OR c THEN
-        RAISE EXCEPTION 'with no load current the guard reads load % skipping % (current=%), want load %, the latest by loaded_at, skipping 8 and not current', got, s, c, id_latest;
+        RAISE EXCEPTION 'with no load current the guard reads load % skipping % (current=%), want load %, the highest id, skipping 8 and not current', got, s, c, id_latest;
     END IF;
 
-    -- The oldest made current again: the current load comes first, whatever
-    -- its loaded_at.
+    -- The current row wins even with an earlier start and a lower id.
     UPDATE public.osm_extract_load SET current = true WHERE extract_sha256 = repeat('f', 64) RETURNING id INTO id_current;
 
     SELECT id, areas_skipped + ways_skipped, current INTO got, s, c FROM public.osm_extract_load
-     ORDER BY current DESC, loaded_at DESC, id DESC LIMIT 1 FOR UPDATE;
+     ORDER BY current DESC, id DESC LIMIT 1 FOR UPDATE;
     IF got IS DISTINCT FROM id_current OR s IS DISTINCT FROM 15 OR NOT c THEN
         RAISE EXCEPTION 'with load % current the guard reads load % skipping % (current=%), want the current load, skipping 15', id_current, got, s, c;
     END IF;

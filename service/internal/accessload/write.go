@@ -174,24 +174,29 @@ SELECT DISTINCT m.way_id, j.node_id
 	// read.go), which can only refuse more legs, never fewer, and a leg
 	// reaching a hole crosses the area round it anyway. An area whose
 	// linework encloses nothing yields no row, and Load skips it (ADR-0009).
+	areaFaces = `ST_Polygonize(ARRAY[(
+       SELECT ST_UnaryUnion(ST_Collect(
+                  (SELECT ST_MakeLine(ST_SetSRID(ST_MakePoint(p.lon, p.lat), 4326) ORDER BY p.ord)
+                     FROM unnest(l.lons, l.lats) WITH ORDINALITY AS p(lon, lat, ord))))
+         FROM pg_temp.access_load_area_line l
+        WHERE l.osm_type = a.osm_type AND l.osm_id = a.osm_id)])`
+
 	insertAreas = `
 INSERT INTO public.access_area (osm_type, osm_id, ` + keyColumns + `, geom)
 SELECT a.osm_type, a.osm_id, ` + keyColumns + `, d.geom::geography
   FROM pg_temp.access_load_area a
  CROSS JOIN LATERAL (
        SELECT ST_Multi(ST_CollectionExtract(ST_Union(f.geom), 3)) AS geom
-         FROM ST_Dump(ST_Polygonize(ARRAY[(
-                  SELECT ST_UnaryUnion(ST_Collect(
-                             (SELECT ST_MakeLine(ST_SetSRID(ST_MakePoint(p.lon, p.lat), 4326) ORDER BY p.ord)
-                                FROM unnest(l.lons, l.lats) WITH ORDINALITY AS p(lon, lat, ord))))
-                    FROM pg_temp.access_load_area_line l
-                   WHERE l.osm_type = a.osm_type AND l.osm_id = a.osm_id)])) AS f
+         FROM ST_Dump(` + areaFaces + `) AS f
        ) d
  WHERE d.geom IS NOT NULL AND NOT ST_IsEmpty(d.geom) AND ST_Area(d.geom) > 0`
 
-	// The areas staged that the insert drew no row for, each to be skipped.
+	// Only re-polygonize missing keys. Check the faces directly, independent
+	// of the insert's union, filters and row count. A missing row with any
+	// face is a lost feature, never a not_drawn skip (FR-144 AC4, RD-098,
+	// https://github.com/Caisesiume/TurfGPS/issues/301#issuecomment-7877296787, N3b).
 	undrawnAreas = `
-SELECT a.osm_type, a.osm_id
+SELECT a.osm_type, a.osm_id, ST_IsEmpty(` + areaFaces + `)
   FROM pg_temp.access_load_area a
  WHERE NOT EXISTS (SELECT 1 FROM public.access_area t WHERE t.osm_type = a.osm_type AND t.osm_id = a.osm_id)
  ORDER BY 1, 2`
@@ -206,16 +211,15 @@ SELECT a.osm_type, a.osm_id
 
 	// The load the guard compares with, the features it skipped and whether it
 	// is current: the current load, or, where none is, the load most recently
-	// made current, read from loaded_at, the time its row records the load
-	// completing (FR-145, DECISIONS.md § RD-097). Every row is a load once
-	// made current, since the writer inserts its row as current and a refused
-	// load writes none. Locked until the swap commits, so the guard compares
-	// with the load this one follows. No row means no load was ever made
-	// current.
+	// made current (FR-145, DECISIONS.md § RD-097 and § RD-098,
+	// https://github.com/Caisesiume/TurfGPS/issues/301#issuecomment-7877296787, N4). TRUNCATE serializes
+	// writers through commit, so the identity assigned at insert orders
+	// publications. loaded_at dates transaction start, before staging.
+	// Refused loads leave no row, so only the first ever has no predecessor.
 	predecessorSkips = `
 SELECT id, areas_skipped + ways_skipped, current
   FROM public.osm_extract_load
- ORDER BY current DESC, loaded_at DESC, id DESC
+ ORDER BY current DESC, id DESC
  LIMIT 1
    FOR UPDATE`
 
@@ -394,7 +398,7 @@ func total(counts map[SkipReason]int64) int64 {
 	return n
 }
 
-// undrawnIn is the areas staged that the insert drew no row for.
+// undrawnIn returns only proven empty drawings and fails on a lost area.
 func undrawnIn(ctx context.Context, tx pgx.Tx) ([]skipped, error) {
 	rows, err := tx.Query(ctx, undrawnAreas)
 	if err != nil {
@@ -403,16 +407,21 @@ func undrawnIn(ctx context.Context, tx pgx.Tx) ([]skipped, error) {
 
 	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (skipped, error) {
 		var (
-			typ string
-			id  int64
+			typ   string
+			id    int64
+			empty bool
 		)
 
-		if err := row.Scan(&typ, &id); err != nil {
+		if err := row.Scan(&typ, &id, &empty); err != nil {
 			return skipped{}, err
 		}
 
 		if len(typ) != 1 {
 			return skipped{}, fmt.Errorf("an area not drawn reads as osm_type %q, id %d", typ, id)
+		}
+
+		if !empty {
+			return skipped{}, fmt.Errorf("a feature was lost on load: drawable area %s/%d has no access_area row", typ, id)
 		}
 
 		return skipped{typ: typ[0], id: id}, nil
@@ -428,8 +437,15 @@ func undrawnIn(ctx context.Context, tx pgx.Tx) ([]skipped, error) {
 // naming it, its type and the reason, and counts them into counts.
 func skipUndrawn(log *slog.Logger, areas []Area, undrawn []skipped, counts map[SkipReason]int64) error {
 	kinds := make(map[skipped]string, len(undrawn))
+	for _, u := range undrawn {
+		kinds[u] = ""
+	}
+
 	for _, a := range areas {
-		kinds[skipped{a.Type, a.ID}] = a.Kind
+		key := skipped{a.Type, a.ID}
+		if _, missing := kinds[key]; missing {
+			kinds[key] = a.Kind
+		}
 	}
 
 	s := newSkipper(log, areaSkipped)

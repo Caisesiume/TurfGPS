@@ -517,8 +517,8 @@ SELECT (SELECT count(*) FROM public.osm_extract_load WHERE current), (SELECT b.n
 			id, areas, barrier, after.ID, node301(41, 2))
 	}
 
-	// Reproduce inverted transaction starts deterministically. The load
-	// skipping 87 publishes first, then the clean load that started earlier.
+	// Exercise both start orders with the same publications (RD-098 N4).
+	// The load skipping 87 publishes first, then the clean load.
 	high := *other
 	high.Skipped = map[SkipReason]int64{SkipMissingWay: 87}
 
@@ -532,15 +532,23 @@ SELECT (SELECT count(*) FROM public.osm_extract_load WHERE current), (SELECT b.n
 		t.Fatal(err)
 	}
 
-	if _, err := pool.Exec(t.Context(), `
+	for _, order := range []struct {
+		name        string
+		startedLast int64
+	}{
+		{"matching starts, 87 skips after zero", clean.ID},
+		{"inverted starts, 87 skips after zero", older.ID},
+	} {
+		if _, err := pool.Exec(t.Context(), `
 UPDATE public.osm_extract_load SET current = false,
-       loaded_at = CASE WHEN id = $1 THEN timestamptz '2000-01-01' ELSE timestamptz '2099-01-01' END
- WHERE id IN ($1, $2)`, clean.ID, older.ID); err != nil {
-		t.Fatal(err)
-	}
+       loaded_at = CASE WHEN id = $1 THEN timestamptz '2099-01-02' ELSE timestamptz '2099-01-01' END
+ WHERE id IN ($2, $3)`, order.startedLast, clean.ID, older.ID); err != nil {
+			t.Fatal(err)
+		}
 
-	_, err = Load(t.Context(), pool, &high, zero, nil)
-	refusal(t, "inverted starts, 87 skips after zero", err, clean.ID, 0, 87, false, zero)
+		_, err = Load(t.Context(), pool, &high, zero, nil)
+		refusal(t, order.name, err, clean.ID, 0, 87, false, zero)
+	}
 
 	var unchanged bool
 	if err := pool.QueryRow(t.Context(), `
