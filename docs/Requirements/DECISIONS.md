@@ -5330,3 +5330,31 @@ Affects:        RD-096's fourth ladder edge, superseded where a load made
                 edited by it. `README.md`, `INDEX.md` and `TRACEABILITY.md`,
                 recording the pass.
 ```
+
+## RD-098 — Which load is the predecessor, when is an area skipped, and can skips rise gradually?
+
+```
+Date:           2026-12-20
+Decided-by:     The Owner, relayed by the lead on #301 for PR #306, cycle 9
+                (https://github.com/Caisesiume/TurfGPS/issues/301#issuecomment-7877296787).
+Question:       How should #306 handle load ordering (N4), a missing area row
+                (N3b) and successive increases within the skip margin (N3a)?
+Interpretation: N4 supersedes only RD-097's second ladder edge. Prefer the
+                current load. If none is current, use the last published
+                load by highest identity assigned under the writer lock.
+                `loaded_at` records transaction start, so overlapping writers
+                can publish in the opposite order. Refused loads do not count.
+                N3b keeps `not_drawn` for linework that yields no area. Warn
+                and count it once. Determine drawability independently of the
+                insert. Losing a drawable area's row fails the load and rolls
+                it back even when the skip margin would allow another skip.
+                N3a retains the per-load margin for now. Skips can rise
+                gradually across loads. Keep the counts and warnings.
+Rung:           n/a — Owner decision on a safety rule. At rung 2,
+                `Architecture.md § Loading from the extract the tiles are built from`
+                requires a lost row to fail the load and compares successive
+                loads. It leaves publication order and the evidence for an
+                empty drawing unspecified. The Owner accepted the remaining
+                risk of gradual increases.
+Affects:        RD-097, FR-144 AC4 and FR-145 on #301 (PR #306).
+```
