@@ -1148,3 +1148,45 @@ func TestAC9ADirectionalPermissionLiftsNoPlainMarking(t *testing.T) {
 		kind: "way", feature: synMotorVehicleBoth, featureWay: synMotorVehicleBoth,
 	})
 }
+
+// #266. Damage one table at a time without publishing another load. Even
+// this clear route must fail. An extra barrier avoids deleting a referenced
+// node and checks the other direction of the comparison.
+func TestPlanRequiresRecordedCounts(t *testing.T) {
+	fx := setUp(t)
+	p := fx.planner(t, fx.routing, fx.store, fx.tiles)
+	req := planner.Request{Origin: ringvagenFrom, Destination: ringvagenTo}
+
+	t.Run("matching", func(t *testing.T) {
+		if j, err := p.Plan(t.Context(), req); err != nil || len(j.Legs) != 1 {
+			t.Fatalf("matching counts gave %d legs (%v), want one clear leg", len(j.Legs), err)
+		}
+	})
+
+	for _, tc := range []struct{ table, change string }{
+		{"access_way", `DELETE FROM public.access_way
+			WHERE way_id = (SELECT way_id FROM public.access_way WHERE NOT marked LIMIT 1)`},
+		{"access_barrier", `INSERT INTO public.access_barrier (node_id, access, geom)
+			SELECT node_id + 1, 'private', geom FROM public.access_barrier ORDER BY node_id DESC LIMIT 1`},
+		{"access_barrier_way", `DELETE FROM public.access_barrier_way
+			WHERE (way_id, node_id) = (SELECT way_id, node_id FROM public.access_barrier_way LIMIT 1)`},
+		{"access_way_exit", `DELETE FROM public.access_way_exit
+			WHERE (way_id, node_id) = (SELECT way_id, node_id FROM public.access_way_exit LIMIT 1)`},
+		{"access_area", `DELETE FROM public.access_area
+			WHERE (osm_type, osm_id) = (SELECT osm_type, osm_id FROM public.access_area LIMIT 1)`},
+		{"access_area", `UPDATE public.osm_extract_load SET area_features = NULL, area_rows = NULL WHERE current`},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			t.Cleanup(func() { fx.load(t) })
+			tag, err := fx.pool.Exec(t.Context(), tc.change)
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Fatalf("changing one row: %v (%v)", tag, err)
+			}
+
+			j, err := p.Plan(t.Context(), req)
+			if j.Legs != nil || !errors.Is(err, planner.ErrAccessUnchecked) || !strings.Contains(err.Error(), tc.table+" ") {
+				t.Errorf("%s mismatch gave %d legs (%v), want no journey and ErrAccessUnchecked naming %s", tc.table, len(j.Legs), err, tc.table)
+			}
+		})
+	}
+}
