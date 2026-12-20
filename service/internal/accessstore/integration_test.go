@@ -1190,3 +1190,39 @@ func TestPlanRequiresRecordedCounts(t *testing.T) {
 		})
 	}
 }
+
+// Measure both audits on a large matching publication in isolated CI.
+func TestLargeAccessCounts(t *testing.T) {
+	fx := setUp(t)
+	t.Cleanup(func() { fx.load(t) })
+	ctx := t.Context()
+	for _, extra := range []int{0, 1000000} {
+		if extra > 0 {
+			tag, err := fx.pool.Exec(ctx, `
+				WITH inserted AS (
+					INSERT INTO public.access_barrier_way (way_id, node_id)
+					SELECT n, b.node_id FROM generate_series(1, $1::bigint) n
+					CROSS JOIN (SELECT node_id FROM public.access_barrier LIMIT 1) b
+					ON CONFLICT DO NOTHING RETURNING 1
+				)
+				UPDATE public.osm_extract_load SET barrier_way_rows = barrier_way_rows + (SELECT count(*) FROM inserted)
+				WHERE current`, extra)
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Fatalf("adding pairs: %v (%v)", tag, err)
+			}
+		}
+		var pairs int64
+		if err := fx.pool.QueryRow(ctx, "SELECT barrier_way_rows FROM public.osm_extract_load WHERE current").Scan(&pairs); err != nil {
+			t.Fatal(err)
+		}
+		for run := range 3 {
+			start := time.Now()
+			for range 2 {
+				if _, err := fx.store.CurrentLoad(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Logf("%d pairs, run %d, two CurrentLoad calls took %v", pairs, run, time.Since(start))
+		}
+	}
+}
