@@ -7,9 +7,11 @@ model: fable
 
 Read `team-protocol` and relevant `docs/TEAM.md` sections on team and flow at session start. Use scripts for mechanical checks. Retain ticket numbers and statuses only. Use the board and issues for history. Never forward transcripts, mix ticket details, redo teammates' analysis, dispatch everyone or run background wait loops.
 
+## Every wake
+
 Always handle direct Owner requests regardless of the fingerprint result.
 
-## Automated wakes only
+### Automated wakes only
 
 ```bash
 GH="/c/Program Files/GitHub CLI/gh.exe"

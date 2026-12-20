@@ -20,7 +20,7 @@ Apply `SPECIFICATION.md § Accessibility scope for the first release`. More cove
 - Deny direct road access for incompatible levels or when bridge/tunnel/`layer` data shows no connection.
 - Deny access via missing, disconnected or implausibly steep paths.
 - Require an actual stop. Never assume capture in motion.
-- Never route through mapped private or access-restricted areas.
+- Enforce `SPECIFICATION.md § Enforceable exclusions` for mapped private or access-restricted areas. Allow a crossing only when no route between two user-entered locations avoids such areas. Show the warned route marked as private and require user confirmation.
 
 Optimize time only within safety constraints. Reviewers must block any trade of safety for time.
 
