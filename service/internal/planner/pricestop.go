@@ -10,7 +10,8 @@ import (
 
 // StopComponents holds the resolved timings for a single-zone stop under
 // CalculationSpecification.md § Stop time. Slowdown includes stopping or
-// parking. Buffer is the configured per-stop allowance.
+// parking. Buffer is the configured per-stop allowance. Each duration in
+// the selected model must be positive.
 type StopComponents struct {
 	Slowdown, Rejoin, Buffer time.Duration
 	ParkAndWalk              *WalkComponents // nil for direct road access
@@ -34,7 +35,7 @@ func PriceStop(at Point, zone int32, c StopComponents, player *ownership.Player,
 	}
 
 	for _, d := range parts {
-		if d < 0 || d > math.MaxInt64-total {
+		if d <= 0 || d > math.MaxInt64-total {
 			return Stop{}, fmt.Errorf("zone %d: invalid stop component %v with %v already charged", zone, d, total)
 		}
 		total += d

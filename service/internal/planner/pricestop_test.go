@@ -127,11 +127,45 @@ func TestTakeoverRankBoundaries(t *testing.T) {
 func TestPriceStopRejectsNegativeAndOverflowingComponents(t *testing.T) {
 	t.Parallel()
 	for _, c := range []StopComponents{
-		{ParkAndWalk: &WalkComponents{RoundTrip: -time.Second}},
-		{Slowdown: math.MaxInt64},
+		{Slowdown: time.Second, Rejoin: time.Second, Buffer: time.Second,
+			ParkAndWalk: &WalkComponents{ExitAndLock: time.Second, RoundTrip: -time.Second, UnlockAndEnter: time.Second}},
+		{Slowdown: math.MaxInt64, Rejoin: time.Second, Buffer: time.Second},
 	} {
 		if _, err := PriceStop(Point{}, 1, c, nil, false); err == nil {
 			t.Fatalf("accepted invalid stop components %+v", c)
+		}
+	}
+}
+
+func TestPriceStopRejectsMissingComponents(t *testing.T) {
+	t.Parallel()
+	player := stopPlayer(t, "17", 101)
+	for _, model := range []string{"direct", "walk"} {
+		c := StopComponents{Slowdown: 13 * time.Second, Rejoin: 9 * time.Second, Buffer: 2 * time.Second}
+		parts := map[string]*time.Duration{
+			"slowdown": &c.Slowdown, "rejoin": &c.Rejoin, "buffer": &c.Buffer,
+		}
+		if model == "walk" {
+			w := &WalkComponents{ExitAndLock: 4 * time.Second, RoundTrip: 83 * time.Second, UnlockAndEnter: 6 * time.Second}
+			c.ParkAndWalk = w
+			parts["exit"] = &w.ExitAndLock
+			parts["round_trip"] = &w.RoundTrip
+			parts["reentry"] = &w.UnlockAndEnter
+		}
+		if _, err := PriceStop(Point{}, 1, c, player, false); err != nil {
+			t.Fatalf("complete %s stop: %v", model, err)
+		}
+
+		for name, part := range parts {
+			t.Run(model+"/"+name, func(t *testing.T) {
+				saved := *part
+				*part = 0
+				stop, err := PriceStop(Point{}, 1, c, player, false)
+				*part = saved
+				if err == nil || stop != (Stop{}) {
+					t.Fatalf("missing %s: got stop time %v, error %v, want no stop and an error", name, stop.Time, err)
+				}
+			})
 		}
 	}
 }
