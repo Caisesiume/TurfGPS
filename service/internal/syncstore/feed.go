@@ -11,7 +11,7 @@ import (
 )
 
 // The zone feed's half of the write side (#232): the adapter behind
-// zonesync.FeedStore. Its tables are `migrations/0002_zone_feed.sql`'s; what
+// zonesync.FeedStore. Its tables come from 0002 and 0006. What
 // it writes into `zone` goes through the INSERT … SELECT mergeSQL begins with,
 // built from the same zoneColumns, so the feed binds every value to the column
 // the all-zones path binds it to. It never updates a held id: see
@@ -57,6 +57,15 @@ const (
 	feedLockSQL = `SELECT pg_try_advisory_xact_lock($1)`
 
 	feedStageSQL = `CREATE TEMP TABLE zone_feed_incoming (LIKE zone_incoming) ON COMMIT DROP`
+
+	// The success stamp belongs to the transaction, independent of whether
+	// any item advanced the cursor (#35). Like the full merge it uses the
+	// database transaction's start, a conservative estimate of commit time.
+	feedSuccessSQL = `
+INSERT INTO zone_feed_success (singleton, completed_at)
+VALUES (true, $1)
+ON CONFLICT (singleton) DO UPDATE
+SET completed_at = greatest(zone_feed_success.completed_at, excluded.completed_at)`
 
 	// advanceFeedSQL moves the latest feed time forward and never back: the
 	// WHERE leaves a recorded time that is already later where it is, so two
@@ -154,6 +163,10 @@ func (s *Store) ApplyFeed(ctx context.Context, batch zonesync.FeedBatch) (zonesy
 		if _, err := tx.Exec(ctx, advanceFeedSQL, *batch.Latest); err != nil {
 			return zonesync.FeedApplied{}, fmt.Errorf("recording the latest zone-feed time: %w", err)
 		}
+	}
+
+	if _, err := tx.Exec(ctx, feedSuccessSQL, stamp); err != nil {
+		return zonesync.FeedApplied{}, fmt.Errorf("recording zone-feed success: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

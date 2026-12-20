@@ -13,8 +13,8 @@ package zonestore
 // with no database named, it fails rather than skips.
 //
 // IT WRITES ROWS, SO IT REFUSES ANY DATABASE BUT A SCRATCH ONE: a host that is not
-// loopback, or a `zone` or `sync_run` that already holds rows, is refused before
-// anything is written, and what it wrote is deleted after.
+// on loopback or a nonempty `zone`, `sync_run` or `zone_feed_success` is refused
+// before anything is written. Each test deletes its own rows.
 //
 // The "no Turf API request" half is also held without a database, structurally,
 // by `internal/corridor/noturf_test.go`. Here it is watched in the act: every
@@ -93,17 +93,20 @@ func TestACorridorResolvesFromTheLocalCopyWithoutCallingTurf(t *testing.T) {
 		t.Fatalf("NewReader: %v", err)
 	}
 
-	// The Given: a local copy within the staleness bound. A run that completed
-	// just now is within any bound, so the bound is not restated here.
+	// The Given: both workers just succeeded.
+	if _, err := pool.Exec(ctx, `INSERT INTO zone_feed_success (completed_at) VALUES (now())`); err != nil {
+		t.Fatalf("recording a successful poll: %v", err)
+	}
+
 	if _, err := pool.Exec(ctx, `INSERT INTO sync_run (started_at, completed_at, outcome) VALUES (now(), now(), 'ok')`); err != nil {
 		t.Fatalf("recording a completed run: %v", err)
 	}
 
 	loadZones(t, pool, onRoute, nearRoute, offRoute, onSwappedRoute)
 
-	currency, err := reader.Currency(ctx)
-	if err != nil || !currency.EverSucceeded {
-		t.Fatalf("the copy reports currency %+v, %v; the Given needs a completed run", currency, err)
+	currency, err := reader.Snapshot(ctx)
+	if err != nil || currency.FeedSuccess == nil || currency.FullSyncSuccess == nil {
+		t.Fatalf("the copy reports currency %+v, %v; the Given needs both successes", currency, err)
 	}
 
 	// The When, with every request through the default transport recorded and
@@ -250,7 +253,7 @@ func openScratch(t *testing.T) *pgxpool.Pool {
 	t.Cleanup(pool.Close)
 
 	var zones, runs int64
-	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM zone), (SELECT count(*) FROM sync_run)`).Scan(&zones, &runs); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM zone), (SELECT count(*) FROM sync_run) + (SELECT count(*) FROM zone_feed_success)`).Scan(&zones, &runs); err != nil {
 		t.Fatalf("counting what the database already holds: %v", err)
 	}
 
@@ -263,7 +266,7 @@ func openScratch(t *testing.T) *pgxpool.Pool {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
-		for _, stmt := range []string{`DELETE FROM zone`, `DELETE FROM sync_run`} {
+		for _, stmt := range []string{`DELETE FROM zone`, `DELETE FROM sync_run`, `DELETE FROM zone_feed_success`} {
 			if _, err := pool.Exec(ctx, stmt); err != nil {
 				t.Errorf("cleaning up (%s): %v", stmt, err)
 			}

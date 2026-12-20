@@ -52,6 +52,15 @@ the leg's own run from those numbers. It creates no table and alters nothing
 0001 to 0003 created; a change to what the network takes is a change to the
 bound a marked leg is held to.
 
+`0006_zone_feed_success.sql` records the most recent committed feed batch
+(#35, FR-034). Even an empty response or a batch of refusals counts once it
+commits. A successful poll can precede the first feed item, so this row lives
+separately from 0002's cursor. Existing copies start with unknown feed age.
+Both workers use the database transaction start as a conservative completion
+stamp. Apply 0006 before running the new planner or feed worker. Roll the
+service back first if reverting. The down script loses the success stamp
+irreversibly and preserves the cursor, refusals and zones.
+
 ## Applying one
 
 **No agent applies a migration.** Application is a deliberate act by an
@@ -70,6 +79,10 @@ psql -v ON_ERROR_STOP=1 -f migrations/0003_access_markings.sql
 psql -v ON_ERROR_STOP=1 -f migrations/0003_access_markings.verify.sql
 psql -v ON_ERROR_STOP=1 -f migrations/0004_access_run.sql
 psql -v ON_ERROR_STOP=1 -f migrations/0004_access_run.verify.sql
+psql -v ON_ERROR_STOP=1 -f migrations/0005_access_load_skips.sql
+psql -v ON_ERROR_STOP=1 -f migrations/0005_access_load_skips.verify.sql
+psql -v ON_ERROR_STOP=1 -f migrations/0006_zone_feed_success.sql
+psql -v ON_ERROR_STOP=1 -f migrations/0006_zone_feed_success.verify.sql
 ```
 
 The verify script runs second and is not optional. `CREATE INDEX` succeeding
@@ -79,8 +92,8 @@ existed.
 
 ## State of proof
 
-**Executed on throwaway instances only.** CI's `migrations` job applies 0001 to
-0004 to an ephemeral PostGIS on every pull request, runs each verify file part
+**Executed on throwaway instances only.** CI's `migrations` job applies numbered
+migrations to an ephemeral PostGIS on every pull request, runs each verify file part
 by part and each rollback twice, and checks for residue. Nothing here has been applied to
 a database that outlives that job. CI's `valhalla` job also applies them to a
 PostGIS of its own and loads the committed test extract into 0003's tables

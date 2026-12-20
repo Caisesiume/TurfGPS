@@ -552,6 +552,11 @@ func newPlanner(lookup config.LookupFunc, store *pgxpool.Pool) (*planner.Planner
 		return nil, nil
 	}
 
+	bounds, err := config.LoadZoneBounds(lookup)
+	if err != nil {
+		return nil, err
+	}
+
 	zones, err := zonestore.NewReader(store)
 	if err != nil {
 		return nil, err
@@ -562,7 +567,7 @@ func newPlanner(lookup config.LookupFunc, store *pgxpool.Pool) (*planner.Planner
 		return nil, err
 	}
 
-	return cfg.build(zones, markings)
+	return cfg.build(zones, markings, bounds)
 }
 
 // planning is the planner's configuration, read and checked before any store
@@ -628,14 +633,15 @@ func (p *planning) barrierTolerance() *float64 {
 // TileIdentity, read from the engine every leg is routed through, so no
 // caller of this function plans against any identity but the one
 // `DEPLOYMENT.md § The tile build` reads (#249).
-func (p *planning) build(zones planner.ZoneCopy, markings planner.AccessMarkings) (*planner.Planner, error) {
+func (p *planning) build(zones planner.ZoneCopy, markings planner.AccessMarkings, bounds config.ZoneBounds) (*planner.Planner, error) {
 	routing, err := valhalla.New(p.engine.URL, p.engine.Timeout)
 	if err != nil {
 		return nil, err
 	}
 
+	opts := []planner.Option{planner.ZoneAgeBounds(bounds.Feed, bounds.FullSync)}
+
 	// Without a configured bound no refused leg is asked for again (#248).
-	var opts []planner.Option
 	if p.avoidance != nil {
 		opts = append(opts, planner.AvoidUpTo(p.avoidance.Attempts))
 	}
