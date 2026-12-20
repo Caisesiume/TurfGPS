@@ -14,7 +14,8 @@
 #   agents   always                        size-ratchet: per-file baselines and the total cap
 #   scripts  always                        bash -n over every .sh; scripts/team/tests/*.sh;
 #                                          any other suite whose script or test changed
-# --all runs everything.
+# --all runs everything. --ci runs the same gates except the mutation demo
+# when the tested tree has identical claim inputs to the event base (#325).
 #
 # The Go and web commands are the Makefile's recipes, run directly because the
 # reference host has no make; change a recipe there and here together. The Go
@@ -28,6 +29,7 @@
 # its place.
 #
 # Usage: scripts/team/gates.sh [--base REF] [--all]        (REF default origin/main)
+#        scripts/team/gates.sh --ci BASE_SHA TESTED_SHA
 # Exit:  0 pass · 1 a gate failed · 3 incomplete (nothing failed, something unrun)
 #        2 cannot run (bad argument, unreadable diff)
 # Each gate's output is kept in the `logs:` directory the result names.
@@ -35,7 +37,11 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd)" || { echo 'gates: cannot run — cannot resolve the repository' >&2; exit 2; }
-BASE='origin/main'; ALL=0
+BASE='origin/main'; ALL=0; CI_MODE=0
+if [ "${1:-}" = --ci ]; then
+  [ "$#" -eq 3 ] || { echo 'gates: --ci needs base and tested SHAs' >&2; exit 2; }
+  CI_MODE=1; ALL=1; BASE="$2"; tested="$3"; shift 3
+fi
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --all) ALL=1; shift ;;
@@ -56,11 +62,35 @@ if [ "$ALL" -eq 0 ]; then
 fi
 touched() { [ "$ALL" -eq 1 ] || printf '%s\n' "$changed" | grep -qE "$1"; }
 
+mutations=scripts/loop/tests/claim-table-mutations.sh
+skip_mutations=0
+if [ "$CI_MODE" -eq 1 ]; then
+  # Only a successful, empty two-tree diff permits skipping. A missing
+  # before commit (e.g. a force push) must leave the demonstration due.
+  decision='run — comparison unavailable'
+  if [[ $BASE =~ ^[0-9a-f]{40}$ && $tested =~ ^[0-9a-f]{40}$ ]] &&
+     [ "$(git rev-parse HEAD)" = "$tested" ]; then
+    rc=0
+    git --literal-pathspecs diff --quiet --no-renames "$BASE^{commit}" "$tested^{commit}" -- \
+      scripts/loop/claim.sh scripts/loop/tests/claim-table.sh "$mutations" || rc=$?
+    case "$rc" in
+      0) skip_mutations=1; decision='skip — inputs unchanged' ;;
+      1) decision='run — inputs changed' ;;
+    esac
+  fi
+  [ -f "$mutations" ] || { echo "gates: missing $mutations" >&2; exit 2; }
+fi
+
 failed=0; unrun=0
 # gate <name> <command...> — runs the command with its output in $LOG/<name>.log and
 # prints pass or fail. It runs inside $( ), so it cannot set a flag here: every result
-# goes through note(), which is what raises `failed`.
-gate() { local n="$1"; shift; if "$@" > "$LOG/$n.log" 2>&1; then echo pass; else echo fail; fi; }
+# is checked by note() or the suite loop, which raise `failed`.
+gate() {
+  local n="$1" start=$SECONDS
+  shift
+  if "$@" > "$LOG/$n.log" 2>&1; then echo pass; else echo fail; fi
+  if [ "$CI_MODE" -eq 1 ]; then printf '%s: %ds\n' "$n" "$((SECONDS - start))" >&2; fi
+}
 note() { local r; for r in "$@"; do [ "$r" = fail ] && failed=1; done; return 0; }
 
 # ── go ──
@@ -122,6 +152,7 @@ r_syntax="$(gate syntax syntax_check)"; note "$r_syntax"
 suites=''; ran=0; suite_fail=0
 for t in scripts/*/tests/*.sh; do
   [ -f "$t" ] || continue
+  if [ "$t" = "$mutations" ] && [ "$skip_mutations" -eq 1 ]; then continue; fi
   dir="${t%/tests/*}"; base="$(basename "$t" .sh)"; due=0
   case "$dir" in scripts/team) due=1 ;; esac
   [ "$ALL" -eq 1 ] && due=1
@@ -134,7 +165,7 @@ for t in scripts/*/tests/*.sh; do
   fi
   [ "$due" -eq 1 ] || continue
   ran=$((ran + 1))
-  if bash "$t" > "$LOG/test-$base.log" 2>&1; then :; else suite_fail=1; failed=1; suites="$suites $base"; fi
+  if [ "$(gate "test-$base" bash "$t")" != pass ]; then suite_fail=1; failed=1; suites="$suites $base"; fi
 done
 if [ "$ran" -eq 0 ]; then r_suites='none due'
 elif [ "$suite_fail" -eq 0 ]; then r_suites="pass ($ran)"
@@ -146,7 +177,12 @@ result=pass; rc=0
 [ "$failed" -eq 1 ] && { result=fail; rc=1; }
 dirty=''; [ -n "$(git status --porcelain 2>/dev/null)" ] && dirty=' (+ uncommitted changes)'
 printf 'gates:\n'
-printf '  base: %s\n' "$([ "$ALL" -eq 1 ] && echo 'all — every gate run' || echo "$BASE")"
+if [ "$CI_MODE" -eq 1 ]; then
+  printf '  base: %s\n' "${BASE:-unknown}"
+  printf '  claim_mutations: %s\n' "$decision"
+else
+  printf '  base: %s\n' "$([ "$ALL" -eq 1 ] && echo 'all — every gate run' || echo "$BASE")"
+fi
 printf '  head: %s%s\n' "$(git rev-parse HEAD 2>/dev/null)" "$dirty"
 printf '  go: %s\n' "$go_line"
 printf '  web: %s\n' "$web_line"

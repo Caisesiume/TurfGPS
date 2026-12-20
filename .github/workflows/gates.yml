@@ -1,7 +1,8 @@
 # gates.yml — every gate the change owes, on every pull request and on every
 # push to main (#108).
 #
-# The gate set is `scripts/team/gates.sh`, run with --all. The script decides
+# scripts/team/gates.sh --ci runs --all except the legacy claim mutation
+# demo when its inputs are unchanged (#325). The script decides
 # what runs from what exists — documentation gates always, a stack's gates once
 # its manifest does — runs the Go gates from `service/` (`Architecture.md § D8`),
 # and prints a result in which every field is derived from its gate's exit
@@ -91,6 +92,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A push can span many commits. Its before SHA may be far behind HEAD.
+          fetch-depth: 0
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -107,10 +110,12 @@ jobs:
 
       # The script's exit status is the step's, and so the job's: 0 pass,
       # 1 a gate failed, 3 incomplete, 2 cannot run. Its output is the summary.
-      - name: gates.sh --all
+      - name: gates.sh --ci
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           rc=0
-          bash scripts/team/gates.sh --all > "$RUNNER_TEMP/gates.yml" || rc=$?
+          bash scripts/team/gates.sh --ci "$BASE_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/gates.yml" || rc=$?
           cat "$RUNNER_TEMP/gates.yml"
           { echo '```yaml'; cat "$RUNNER_TEMP/gates.yml"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
