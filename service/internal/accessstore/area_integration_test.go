@@ -32,6 +32,7 @@ package accessstore_test
 // joined to nothing.
 
 import (
+	"context"
 	"errors"
 	"math"
 	"slices"
@@ -606,16 +607,9 @@ func TestClosedHighwayParkingAisleIsRefused(t *testing.T) {
 	fx.refusedForTheArea(t, ac)
 }
 
-// A pre-RD-088 writer can publish the exact PBF used by the running tiles,
-// including after a newer writer has run. It omits the revision and the area.
-func TestSameExtractNeedsCurrentClassification(t *testing.T) {
-	fx := setUp(t)
-	t.Cleanup(func() { fx.load(t) })
+func (fx *fixture) publishLegacy(t *testing.T, ac areaCase) int64 {
+	t.Helper()
 	ctx := t.Context()
-	ac := areaCase{c: 24, name: "customers-only service ring", tags: map[string]string{
-		"highway": "service", "amenity": "parking", "access": "customers",
-	}}
-	fx.refusedForTheArea(t, ac)
 	_, ring := ac.feature()
 
 	// Reproduce the old writer's publication without naming any new columns.
@@ -636,6 +630,82 @@ SELECT extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
 RETURNING id`, ring, fx.tiles).Scan(&legacy); err != nil {
 		t.Fatal(err)
 	}
+	return legacy
+}
+
+// Force the two publications inside the real access check, without timers.
+// Both planner identity reads see the original SHA and a valid revision.
+type swapAtCrossing struct {
+	planner.AccessMarkings
+	t       *testing.T
+	fx      *fixture
+	ac      areaCase
+	swapped bool
+}
+
+func (s *swapAtCrossing) Crossings(ctx context.Context, edges []planner.Edge) ([]planner.Crossing, error) {
+	s.t.Helper()
+	if s.swapped || !slices.Contains(wayIDs(edges), s.ac.inside()) {
+		s.t.Fatalf("want one check of the enclosed aisle, got %v (already swapped=%v)", wayIDs(edges), s.swapped)
+	}
+	s.fx.publishLegacy(s.t, s.ac)
+	crossings, err := s.AccessMarkings.Crossings(ctx, edges)
+	s.fx.load(s.t)
+	if err != nil || len(crossings) != 0 {
+		s.t.Fatalf("legacy check gave %v, %v, want no crossings", crossings, err)
+	}
+	s.swapped = true
+	return crossings, nil
+}
+
+func TestDoubleSwapDuringAisleCheck(t *testing.T) {
+	fx := setUp(t)
+	t.Cleanup(func() { fx.load(t) })
+	ac := areaCase{c: 24, name: "customers-only service ring", tags: map[string]string{
+		"highway": "service", "amenity": "parking", "access": "customers",
+	}}
+	fx.areaPremise(t, ac, true)
+	for _, entry := range []string{"Plan", "PlanLeg"} {
+		t.Run(entry, func(t *testing.T) {
+			swap := &swapAtCrossing{AccessMarkings: fx.store, t: t, fx: fx, ac: ac}
+			for _, stable := range []bool{false, true} {
+				var markings planner.AccessMarkings = swap
+				want := planner.ErrExtractMismatch
+				if stable {
+					markings = fx.store
+					want = planner.ErrCrossesMarking
+				}
+				p := fx.planner(t, fx.routing, markings, fx.tiles)
+				if entry == "Plan" {
+					journey, err := p.Plan(t.Context(), planner.Request{Origin: ac.from(), Destination: ac.to()})
+					if !errors.Is(err, want) || journey.Legs != nil {
+						t.Errorf("Plan stable=%v returned %d legs (%v), want no journey and %v", stable, len(journey.Legs), err, want)
+					}
+				} else {
+					leg, err := p.PlanLeg(t.Context(), planner.LegEnd{At: ac.from(), EnteredByUser: true}, planner.LegEnd{At: ac.to(), EnteredByUser: true})
+					if !errors.Is(err, want) || leg.Edges != nil || leg.Shape != nil {
+						t.Errorf("PlanLeg stable=%v returned ways %v (%v), want no leg and %v", stable, wayIDs(leg.Edges), err, want)
+					}
+				}
+			}
+			if !swap.swapped {
+				t.Fatal("the legacy publication was never checked")
+			}
+		})
+	}
+}
+
+// A pre-RD-088 writer can publish the exact PBF used by the running tiles,
+// including after a newer writer has run. It omits the revision and the area.
+func TestSameExtractNeedsCurrentClassification(t *testing.T) {
+	fx := setUp(t)
+	t.Cleanup(func() { fx.load(t) })
+	ctx := t.Context()
+	ac := areaCase{c: 24, name: "customers-only service ring", tags: map[string]string{
+		"highway": "service", "amenity": "parking", "access": "customers",
+	}}
+	fx.refusedForTheArea(t, ac)
+	legacy := fx.publishLegacy(t, ac)
 
 	p, _ := fx.avoiding(t)
 	refused := func() {
