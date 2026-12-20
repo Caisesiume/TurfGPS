@@ -736,8 +736,8 @@ func TestSameExtractNeedsCurrentClassification(t *testing.T) {
 	}
 	refused()
 	fx.load(t)
-	if sha, err := fx.store.ExtractSHA256(ctx); err != nil || sha != fx.tiles {
-		t.Fatalf("after guarded reload got %q (%v), want original SHA %q", sha, err, fx.tiles)
+	if load, err := fx.store.CurrentLoad(ctx); err != nil || load.SHA256 != fx.tiles || load.ID == legacy {
+		t.Fatalf("after guarded reload got %+v (%v), want new load with original SHA %q", load, err, fx.tiles)
 	}
 	fx.refusedForTheArea(t, ac)
 }

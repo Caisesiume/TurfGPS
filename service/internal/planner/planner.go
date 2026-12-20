@@ -471,15 +471,20 @@ func (e *CrossingError) Error() string {
 // Is reports a CrossingError as ErrCrossesMarking.
 func (e *CrossingError) Is(target error) bool { return target == ErrCrossesMarking }
 
+// AccessLoad identifies one publication of the access tables. The same
+// extract can be published more than once (#266 AC3).
+type AccessLoad struct {
+	ID     int64
+	SHA256 string
+}
+
 // AccessMarkings is what planning reads of the access-marking tables
 // (`Architecture.md § The access-marking tables`). It is declared here, by its
 // consumer; the PostGIS implementation is `internal/accessstore`.
 type AccessMarkings interface {
-	// ExtractSHA256 returns the SHA-256 of the extract the markings were
-	// loaded from, in lower-case hex. It is an error where no load is current,
-	// or where the tables hold no feature, so that an empty table is never
-	// read as a map without markings.
-	ExtractSHA256(ctx context.Context) (string, error)
+	// CurrentLoad returns a unique publication ID and its extract SHA-256
+	// together. Missing, incompatible or empty loads return an error.
+	CurrentLoad(ctx context.Context) (AccessLoad, error)
 
 	// Crossings returns every marking the edges cross: each marked way an edge
 	// runs along, each marked barrier on an edge's way within the barrier
@@ -694,7 +699,7 @@ func (p *Planner) Plan(ctx context.Context, req Request) (Journey, error) {
 		return Journey{}, err
 	}
 
-	extract, err := p.oneExtract(ctx)
+	load, err := p.oneExtract(ctx)
 	if err != nil {
 		return Journey{}, err
 	}
@@ -719,8 +724,8 @@ func (p *Planner) Plan(ctx context.Context, req Request) (Journey, error) {
 		return Journey{}, err
 	}
 
-	if again != extract {
-		return Journey{}, fmt.Errorf("%w: the extract changed while the journey was planned", ErrExtractMismatch)
+	if again != load {
+		return Journey{}, fmt.Errorf("%w: the access load changed while the journey was planned", ErrExtractMismatch)
 	}
 
 	journey := Journey{Locations: locations, Legs: legs, ZoneDataStale: p.stale(snapshot)}
@@ -765,7 +770,7 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 		return Leg{}, err
 	}
 
-	extract, err := p.oneExtract(ctx)
+	load, err := p.oneExtract(ctx)
 	if err != nil {
 		return Leg{}, err
 	}
@@ -780,8 +785,8 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 		return Leg{}, err
 	}
 
-	if again != extract {
-		return Leg{}, fmt.Errorf("%w: the extract changed while the leg was planned", ErrExtractMismatch)
+	if again != load {
+		return Leg{}, fmt.Errorf("%w: the access load changed while the leg was planned", ErrExtractMismatch)
 	}
 
 	return leg, nil
@@ -989,28 +994,28 @@ func joinEdges(edges []Edge) ([]Point, error) {
 	return shape, nil
 }
 
-// oneExtract returns the extract both the access markings and the routing data
-// report, or an error where either cannot be read or they differ.
-func (p *Planner) oneExtract(ctx context.Context) (string, error) {
+// oneExtract checks the tile digest and returns the access load observed at
+// this boundary. Comparing both fields also catches a return to the same PBF.
+func (p *Planner) oneExtract(ctx context.Context) (AccessLoad, error) {
 	data, err := p.data.ExtractSHA256(ctx)
 	if err != nil {
-		return "", fmt.Errorf("%w: the routing data's extract is unknown: %w", ErrAccessUnchecked, err)
+		return AccessLoad{}, fmt.Errorf("%w: the routing data's extract is unknown: %w", ErrAccessUnchecked, err)
 	}
 
-	markings, err := p.markings.ExtractSHA256(ctx)
+	load, err := p.markings.CurrentLoad(ctx)
 	if err != nil {
-		return "", fmt.Errorf("%w: the access markings' extract is unknown: %w", ErrAccessUnchecked, err)
+		return AccessLoad{}, fmt.Errorf("%w: the access markings' extract is unknown: %w", ErrAccessUnchecked, err)
 	}
 
-	if data == "" || markings == "" {
-		return "", fmt.Errorf("%w: an extract's identity is empty", ErrAccessUnchecked)
+	if data == "" || load.SHA256 == "" || load.ID == 0 {
+		return AccessLoad{}, fmt.Errorf("%w: an extract's identity is empty", ErrAccessUnchecked)
 	}
 
-	if data != markings {
-		return "", fmt.Errorf("%w: the routing data is from %s and the access markings from %s", ErrExtractMismatch, data, markings)
+	if data != load.SHA256 {
+		return AccessLoad{}, fmt.Errorf("%w: the routing data is from %s and the access markings from %s", ErrExtractMismatch, data, load.SHA256)
 	}
 
-	return data, nil
+	return load, nil
 }
 
 // returnsWithNowhereBetween reports whether req names one location as both its
