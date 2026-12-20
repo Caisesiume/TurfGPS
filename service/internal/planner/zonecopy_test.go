@@ -9,7 +9,9 @@ import (
 // zoneCopy is a ZoneCopy that reports a copy held, or none, and never fails.
 type zoneCopy bool
 
-func (z zoneCopy) Held(context.Context) (bool, error) { return bool(z), nil }
+func (z zoneCopy) Snapshot(context.Context) (ZoneSnapshot, error) {
+	return ZoneSnapshot{Held: bool(z)}, nil
+}
 
 const (
 	copyHeld   zoneCopy = true
@@ -19,7 +21,7 @@ const (
 // unreadableCopy is a ZoneCopy whose store cannot be read.
 type unreadableCopy struct{ err error }
 
-func (u unreadableCopy) Held(context.Context) (bool, error) { return false, u.err }
+func (u unreadableCopy) Snapshot(context.Context) (ZoneSnapshot, error) { return ZoneSnapshot{}, u.err }
 
 func straightLegs() *fakeRouting {
 	return &fakeRouting{shape: func(from, to Point) []Point { return []Point{from, to} }}
@@ -37,7 +39,7 @@ var (
 //
 // A refresh in progress, a copy as old as the staleness bound, and one older
 // than it or with no refresh on record differ only in the store, and the gate
-// reads none of that — ZoneCopy has no age and no refresh state to read. That
+// tests only presence. That
 // each of those copies is reported held is the adapter's test,
 // `internal/zonestore/held_postgis_test.go`, so the bound is not restated
 // here either.

@@ -18,7 +18,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // THIS FILE SENDS SQL TO A SERVER, AND ONLY WHEN ONE IS NAMED — the database
-// postgis_test.go's envMigratedCopy names, with migrations/0001 and 0002
+// postgis_test.go's envMigratedCopy names, with migrations/0001, 0002 and 0006
 // applied. CI's `migrations` job is that database and fails on a skip.
 //
 // What it measures is the zone feed's write (#232): a batch decided by
@@ -39,8 +39,8 @@ func feedCopy(t *testing.T) (*pgxpool.Pool, *Store) {
 	var held int64
 
 	if err := pool.QueryRow(t.Context(),
-		`SELECT (SELECT count(*) FROM zone_feed_state) + (SELECT count(*) FROM zone_feed_refusal)`).Scan(&held); err != nil {
-		t.Fatalf("reading the feed tables — has 0002 been applied? %v", err)
+		`SELECT (SELECT count(*) FROM zone_feed_state) + (SELECT count(*) FROM zone_feed_refusal) + (SELECT count(*) FROM zone_feed_success)`).Scan(&held); err != nil {
+		t.Fatalf("reading the feed tables — have 0002 and 0006 been applied? %v", err)
 	}
 
 	if held != 0 {
@@ -59,7 +59,7 @@ func feedEmptiedAfter(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 
 	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(), `TRUNCATE zone, zone_feed_state, zone_feed_refusal`); err != nil {
+		if _, err := pool.Exec(context.Background(), `TRUNCATE zone, zone_feed_state, zone_feed_refusal, zone_feed_success`); err != nil {
 			t.Errorf("emptying the copy after the case: %v", err)
 		}
 	})
@@ -185,6 +185,28 @@ func TestTheZoneFeedWriteAgainstAMigratedCopy(t *testing.T) {
 		RegionCountry: str("us"), AreaID: i32(4720), AreaName: str("Pierce County"),
 	}
 
+	// RD-047 counts a committed batch even when it contains only refusals
+	// or no items at all. The cursor is a separate observation.
+	checkSuccess := func(t *testing.T, want bool) {
+		t.Helper()
+		var recorded bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM zone_feed_success)`).Scan(&recorded); err != nil {
+			t.Fatal(err)
+		}
+		if recorded != want {
+			t.Errorf("feed success on record = %t, want %t", recorded, want)
+		}
+	}
+
+	t.Run("empty poll records success without inventing a cursor", func(t *testing.T) {
+		feedEmptiedAfter(t, pool)
+		poll(t, store)
+		checkSuccess(t, true)
+		if latest, _, err := store.FeedCursor(t.Context()); err != nil || latest != nil {
+			t.Fatalf("after empty poll cursor = %v, %v, want none", latest, err)
+		}
+	})
+
 	t.Run("AC3: a complete item for an id the copy lacks is stored with its values", func(t *testing.T) {
 		feedEmptiedAfter(t, pool)
 
@@ -254,6 +276,7 @@ func TestTheZoneFeedWriteAgainstAMigratedCopy(t *testing.T) {
 		orphan := strings.Replace(strings.Replace(alpha, `"id":831667,`, `"id":900001,`, 1), `"name":"NotSaneNow",`, "", 1)
 
 		poll(t, store, feedItem(itemTime, noLatitude), feedItem(itemTime, orphan))
+		checkSuccess(t, true)
 
 		if after, _ := storedZone(t, pool, held.id); !reflect.DeepEqual(after, before) {
 			t.Errorf("a held zone fed an item lacking its latitude changed from\n%+v\nto\n%+v", before, after)
@@ -366,6 +389,7 @@ func TestTheZoneFeedWriteAgainstAMigratedCopy(t *testing.T) {
 
 		release(context.Background())
 
+		checkSuccess(t, false)
 		if !errors.Is(err, zonesync.ErrSyncLockHeld) {
 			t.Errorf("a feed batch written while the sync held its key gave %v, want ErrSyncLockHeld", err)
 		}

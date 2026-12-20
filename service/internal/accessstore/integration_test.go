@@ -331,7 +331,9 @@ func (s tilesFrom) ExtractSHA256(context.Context) (string, error) { return strin
 
 type heldCopy struct{}
 
-func (heldCopy) Held(context.Context) (bool, error) { return true, nil }
+func (heldCopy) Snapshot(context.Context) (planner.ZoneSnapshot, error) {
+	return planner.ZoneSnapshot{Held: true}, nil
+}
 
 // endsAnywhere is the end tolerance, in metres, of the tests here, which are
 // not about it (#250): more than half the Earth's greatest circumference, so

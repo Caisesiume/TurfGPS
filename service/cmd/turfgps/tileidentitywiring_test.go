@@ -46,6 +46,8 @@ const aboveFloat = "fedcba9876543211" + "00112233445566778899aabbccddeeff0011223
 func identityLookup(engine *fakeEngine, record string) config.LookupFunc {
 	vars := map[string]string{
 		config.EnvValhallaURL:        engine.URL,
+		config.EnvZoneFeedMaxAge:     "7m",
+		config.EnvZoneFullSyncMaxAge: "31h",
 		config.EnvEndTolerance:       endsAnywhere,
 		config.EnvEndToleranceOrigin: endsAnywhereOrigin,
 	}

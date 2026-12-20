@@ -127,11 +127,6 @@ type FeedBatch struct {
 	Latest *time.Time
 }
 
-// empty reports whether the batch would write nothing at all.
-func (b FeedBatch) empty() bool {
-	return len(b.Zones) == 0 && len(b.Refusals) == 0 && b.Latest == nil
-}
-
 // FeedApplied is what one batch's write did with its zones: Inserted were new
 // to the copy, and Held were ids it already held, left as they were.
 type FeedApplied struct {
@@ -155,9 +150,9 @@ type FeedStore interface {
 	FeedCursor(ctx context.Context) (latest *time.Time, now time.Time, err error)
 
 	// ApplyFeed writes the batch in ONE transaction, under the sync's lock:
-	// the zones whose id the copy lacks, the refusals, and the latest
-	// feed time — so a time is never recorded past items that were not
-	// written. It returns ErrSyncLockHeld, having written nothing, when the
+	// the success stamp (even for an empty batch, RD-047), new zones,
+	// refusals and the latest item time. The cursor never advances past
+	// items that were not written. It returns ErrSyncLockHeld, having written nothing, when the
 	// lock is held elsewhere.
 	ApplyFeed(ctx context.Context, batch FeedBatch) (FeedApplied, error)
 }
@@ -303,12 +298,7 @@ func (p *FeedPoller) poll(ctx context.Context) {
 		return
 	}
 
-	if batch.empty() {
-		p.log.Info("the zone feed carried nothing newer than the latest feed time", "after", latest)
-
-		return
-	}
-
+	// Even an empty response establishes currency once it commits (RD-047).
 	applyCtx, cancelApply := context.WithTimeout(ctx, p.databaseTimeout)
 	applied, err := p.store.ApplyFeed(applyCtx, batch)
 

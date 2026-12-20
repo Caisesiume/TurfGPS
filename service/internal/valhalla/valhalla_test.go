@@ -28,7 +28,9 @@ import (
 // planner gates every plan on one (#33), and these tests are about routing.
 type heldCopy struct{}
 
-func (heldCopy) Held(context.Context) (bool, error) { return true, nil }
+func (heldCopy) Snapshot(context.Context) (planner.ZoneSnapshot, error) {
+	return planner.ZoneSnapshot{Held: true}, nil
+}
 
 // encodeShape is decodeShape's inverse, for building answers.
 func encodeShape(points []planner.Point) string {
