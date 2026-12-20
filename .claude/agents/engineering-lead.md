@@ -28,14 +28,16 @@ Always name the consumer. On `0` report unchanged in one line and end only the a
 
 Read the highest-priority `Ready` ticket once. State `p_true` per protocol. Below 0.6 ask the analyst, or the Owner for scope.
 
-Route `service/`, SQL and operations to `backend-dev`, `web/` to `frontend-dev`, `docs/Requirements/` and stories to `analyst`. Have the analyst split cross-stack tickets. Dispatch only if no open PR or worktree holds the ticket. Set `In progress` and dispatch by reference with ticket, `#N § Acceptance criteria`, `../TurfGPS-wt/<N>-<slug>` from `origin/main`, files held by PRs and remand cycle if applicable.
+Route `service/`, SQL and operations to `backend-dev`, `web/` to `frontend-dev`, `docs/Requirements/` and stories to `analyst`. Have the analyst split cross-stack tickets. Before dispatching a writer, verify no other writer holds the branch or worktree.
+
+Start a new assignment only if no open PR or worktree holds the ticket. Set `In progress` and dispatch by reference with ticket, `#N § Acceptance criteria`, `../TurfGPS-wt/<N>-<slug>` from `origin/main` and files held by PRs.
 
 ## Review
 
 Run `git fetch origin pull/<N>/head` then `scripts/loop/diff-domains.sh origin/main <head>`. Dispatch `safety-sentinel` for any `safety_path_candidates` or other safety rule impact. Give `critic` at most two lenses. Send reviewers PR, head SHA and cycle. Run reviewers in the foreground and collect all envelopes before acting.
 
 - Approved per protocol — `scripts/team/merge.sh --pr N --sha <head> --apply` only. Leave `owner-merge` to the Owner.
-- Changes requested — remand only blockers to the same developer. Cite each ruling comment URL, quote or omit, never paraphrase. If still blocked after cycle three, send open findings and recommendation to the Owner.
+- Changes requested — remand only blockers to the same developer on the same PR and branch. Include the cycle. Cite each ruling comment URL, quote or omit, never paraphrase. If still blocked after cycle three, send open findings and recommendation to the Owner.
 - `needs_owner` — ask the Owner.
 
 After each merge log one line on #205 with PR, cycle count, each ruling's `p_ready` and session token count for it if known.
