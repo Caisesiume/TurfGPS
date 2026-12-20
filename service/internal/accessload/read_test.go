@@ -240,6 +240,7 @@ func TestTheReaderTakesTheAreaFeatures(t *testing.T) {
 		{'w', 1088367799, map[string]string{"access": "customers"}, []int64{1088367799}},
 		// A multi-storey car park in the box, a multipolygon of four ways.
 		{'r', 10476740, map[string]string{"access": "yes"}, []int64{16239958, 758459162, 758459164, 758459161}},
+		{'w', synArea(24), map[string]string{"access": "customers"}, []int64{synArea(24)}},
 		{'w', synArea(0), map[string]string{"access": "customers"}, []int64{synArea(0)}},
 		{'r', synRelation(12), map[string]string{"access": "private"}, []int64{synArea(12), synArea(12) + 1, synArea(12) + 2}},
 		// S1 on PR #296: a type=boundary relation, as Vårdsätra naturpark is.
@@ -283,8 +284,8 @@ func TestTheReaderTakesTheAreaFeatures(t *testing.T) {
 // TestWhichWaysAreAreas holds the reader to the area features `Architecture.md
 // § What the tables hold` names: a closed way without a `highway` key, a closed
 // way tagged `area=yes`, and a closed way whose `highway` value is only ever an
-// area (S2 on PR #296); another closed `highway` way without `area=yes` is a
-// way, and an open way is never an area.
+// area (S2 on PR #296) or carries another area-only tag (#302). An open way
+// is never an area.
 func TestWhichWaysAreAreas(t *testing.T) {
 	t.Parallel()
 
@@ -301,6 +302,10 @@ func TestWhichWaysAreAreas(t *testing.T) {
 		{"a closed highway way tagged area=yes", ring, map[string]string{"highway": "pedestrian", "area": "yes"}, true},
 		{"a closed highway way, a loop road", ring, map[string]string{"highway": "service"}, false},
 		{"a closed highway way tagged area=no", ring, map[string]string{"highway": "service", "area": "no"}, false},
+		{"AC2 service car park", ring, map[string]string{"highway": "service", "amenity": "parking", "access": "customers"}, true},
+		{"AC2 service car park with area=no", ring, map[string]string{"highway": "service", "amenity": "parking", "access": "customers", "area": "no"}, true},
+		{"AC3 private service road", ring, map[string]string{"highway": "service", "access": "private"}, false},
+		{"open service car park", open, map[string]string{"highway": "service", "amenity": "parking", "access": "customers"}, false},
 		{"a closed highway=rest_area way without area=yes", ring, map[string]string{"highway": "rest_area", "access": "private"}, true},
 		{"a closed highway=services way without area=yes", ring, map[string]string{"highway": "services"}, true},
 		{"a closed highway=trailhead way without area=yes", ring, map[string]string{"highway": "trailhead"}, true},

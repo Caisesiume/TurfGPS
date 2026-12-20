@@ -119,6 +119,53 @@ func migratedScratch(t *testing.T, name string) *pgxpool.Pool {
 	return pool
 }
 
+// #302 AC2 and AC3. Load three closed service ways with no other tags
+// beyond those under test. Read the generated markings back from PostGIS.
+func TestClosedHighwayRows(t *testing.T) {
+	pool := migratedScratch(t, "turfgps_accessload_closed_highways")
+	exFile := constructed{
+		nodes: []osmNode{
+			{id: 1, lat: 57.1, lon: 11.7}, {id: 2, lat: 57.1, lon: 11.701},
+			{id: 3, lat: 57.101, lon: 11.701}, {id: 4, lat: 57.101, lon: 11.7},
+		},
+	}
+	ring := []int64{1, 2, 3, 4, 1}
+	exFile.ways = []osmWay{
+		{1, ring, map[string]string{"highway": "service", "amenity": "parking", "access": "customers"}},
+		{2, ring, map[string]string{"highway": "service", "amenity": "parking", "access": "customers", "area": "no"}},
+		{3, ring, map[string]string{"highway": "service", "access": "private"}},
+	}
+	ex, err := ReadFile(exFile.write(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(t.Context(), pool, ex, nil, slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		id    int64
+		areas int
+	}{
+		{"AC2 parking", 1, 1},
+		{"AC2 parking with area=no", 2, 1},
+		{"AC3 private road", 3, 0},
+	} {
+		var way bool
+		var areas, marked int
+		err := pool.QueryRow(t.Context(), `
+SELECT EXISTS (SELECT 1 FROM public.access_way WHERE way_id = $1 AND marked),
+       count(*), count(*) FILTER (WHERE marked)
+  FROM public.access_area WHERE osm_type = 'w' AND osm_id = $1`, tc.id).Scan(&way, &areas, &marked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !way || areas != tc.areas || marked != tc.areas {
+			t.Errorf("%s: marked way=%v, areas=%d (%d marked), want a marked way and %d marked areas", tc.name, way, areas, marked, tc.areas)
+		}
+	}
+}
+
 // TestAnAreaPostGISDrawsNothingFromIsSkippedWithAWarning: case 33 is the
 // square of ringCase with two closed ways carrying access=private and no
 // highway key — way 3 round the square, and way 6 out and back along one edge

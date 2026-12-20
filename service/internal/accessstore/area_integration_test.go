@@ -140,9 +140,9 @@ type areaKey struct {
 // oplAreas is the area features the extract holds carrying any of the twelve
 // keys, read from the OPL as `Architecture.md § What the tables hold` names
 // them, and each one's linework: every closed way without a `highway` key,
-// tagged `area=yes`, or whose `highway` value the OpenStreetMap wiki documents
-// on areas and never on ways, and every `type=multipolygon` and
-// `type=boundary` relation, whatever its members' roles.
+// tagged `area=yes`, or carrying an area-only tag, plus multipolygon and
+// boundary relations. The only other area-only tag on a closed highway
+// carrying an access key in this fixture is amenity=parking (#302).
 func oplAreas(opl *oplExtract) map[areaKey]feature {
 	out := map[areaKey]feature{}
 
@@ -152,7 +152,8 @@ func oplAreas(opl *oplExtract) map[areaKey]feature {
 		highway, ok := ft.tags["highway"]
 		closed := len(ft.nodes) >= 2 && ft.nodes[0] == ft.nodes[len(ft.nodes)-1]
 
-		if closed && carries(ft.tags) && (!ok || ft.tags["area"] == "yes" || areaOnly[highway]) {
+		area := !ok || ft.tags["area"] == "yes" || areaOnly[highway] || ft.tags["amenity"] == "parking"
+		if closed && carries(ft.tags) && area {
 			out[areaKey{"w", id}] = ft
 		}
 	}
@@ -185,7 +186,7 @@ func linework(k areaKey, ft feature) []int64 {
 
 // --- premises ---------------------------------------------------------------
 
-// synthetic253 fails the test unless the feature is one of #253's synthetic
+// synthetic253 fails the test unless the feature is one of the synthetic area
 // cases with every tag named and no access key beyond them.
 func synthetic253(t *testing.T, set map[int64]feature, kind string, id int64, tags map[string]string) feature {
 	t.Helper()
@@ -199,8 +200,12 @@ func synthetic253(t *testing.T, set map[int64]feature, kind string, id int64, ta
 
 	onlyKeys(t, kind, id, ft, keys...)
 
-	if id < syntheticBase || ft.tags["note"] != syntheticNote253 {
-		t.Fatalf("the premise does not hold: %s %d (note %q) is not one of #253's synthetic cases", kind, id, ft.tags["note"])
+	note := syntheticNote253
+	if id >= areaWay(24, 1) && id <= areaWay(24, 10) {
+		note = "synthetic, not from OpenStreetMap: TurfGPS #302 test case"
+	}
+	if id < syntheticBase || ft.tags["note"] != note {
+		t.Fatalf("the premise does not hold: %s %d (note %q) is not a synthetic area case", kind, id, ft.tags["note"])
 	}
 
 	return ft
@@ -583,6 +588,20 @@ SELECT p.osm_type || p.osm_id || ' at ' || p.lat || ' ' || p.lon
 func TestAC1AWayInsideAMarkedAreaIsNotDrivenInTransit(t *testing.T) {
 	fx := setUp(t)
 	fx.refusedForTheArea(t, ac1Area)
+}
+
+// #302 AC1. Establish the engine's unfiltered answer before asking the planner.
+func TestClosedHighwayParkingAisleIsRefused(t *testing.T) {
+	fx := setUp(t)
+	ac := areaCase{c: 24, name: "customers-only service ring", tags: map[string]string{
+		"highway": "service", "amenity": "parking", "access": "customers",
+	}}
+	premise(t, fx.opl.ways, "way", ac.inside(), map[string]string{"highway": "service", "service": "parking_aisle"})
+	route, err := fx.routing.Route(t.Context(), ac.from(), ac.to(), nil)
+	if err != nil || !slices.Contains(wayIDs(route.Edges), ac.inside()) {
+		t.Fatalf("the premise does not hold: route %v (%v), want aisle %d", wayIDs(route.Edges), err, ac.inside())
+	}
+	fx.refusedForTheArea(t, ac)
 }
 
 // TestAC2EveryValueOutsideThePermissiveSetMarksTheArea is #253 AC2 (`FR-128`,
