@@ -39,6 +39,7 @@ import (
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/accessload"
+	"github.com/Caisesiume/TurfGPS/service/internal/accessstore"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
@@ -640,7 +641,7 @@ RETURNING id`, ring, fx.tiles).Scan(&legacy); err != nil {
 	refused := func() {
 		t.Helper()
 		journey, err := p.Plan(ctx, planner.Request{Origin: ac.from(), Destination: ac.to()})
-		if !errors.Is(err, planner.ErrAccessUnchecked) || journey.Legs != nil {
+		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, accessstore.ErrClassification) || journey.Legs != nil {
 			t.Errorf("same PBF with legacy classification produced %d legs (%v), want no legs and ErrAccessUnchecked", len(journey.Legs), err)
 		}
 	}
@@ -657,6 +658,11 @@ RETURNING id`, ring, fx.tiles).Scan(&legacy); err != nil {
 	}
 	if held, _ := fx.heldAs(t, ac); held {
 		t.Fatal("failed reload published the new area")
+	}
+	refused()
+	// A non-null but incompatible revision must fail closed too.
+	if _, err := fx.pool.Exec(ctx, `UPDATE public.osm_extract_load SET classification_revision = 'unknown' WHERE id = $1`, legacy); err != nil {
+		t.Fatal(err)
 	}
 	refused()
 	fx.load(t)

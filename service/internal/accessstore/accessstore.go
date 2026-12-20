@@ -50,6 +50,10 @@ var ErrNoTolerance = errors.New("no barrier tolerance is configured, so no car l
 // is current.
 var ErrNoCurrentLoad = errors.New("no load of the access-marking tables is current")
 
+// ErrClassification means the current load needs a guarded reload, even
+// when the tiles and tables came from the same extract (#302).
+var ErrClassification = errors.New("access markings require a reload with the current classification")
+
 // ErrEmpty is what ExtractSHA256 returns where a load is current and the
 // tables hold no way and no barrier.
 var ErrEmpty = errors.New("the access-marking tables hold no feature")
@@ -84,10 +88,11 @@ func New(pool *pgxpool.Pool, barrierToleranceMetres *float64) (*Store, error) {
 	return &Store{pool: pool, tolerance: tolerance}, nil
 }
 
-// extractQuery reads the current load's extract, and whether the tables hold
-// any feature.
+// Read the classification and the original PBF digest in the same snapshot.
+// Older writers omit the revision. Only a matching revision can vouch for
+// these tables at either of the planner's identity checks (#302).
 const extractQuery = `
-SELECT l.extract_sha256,
+SELECT l.extract_sha256, COALESCE(l.classification_revision = 'RD-088', false),
        EXISTS (SELECT 1 FROM public.access_way) OR EXISTS (SELECT 1 FROM public.access_barrier)
   FROM public.osm_extract_load l
  WHERE l.current`
@@ -95,17 +100,21 @@ SELECT l.extract_sha256,
 // ExtractSHA256 returns the SHA-256 of the extract the current load read.
 func (s *Store) ExtractSHA256(ctx context.Context) (string, error) {
 	var (
-		sha  string
-		held bool
+		sha              string
+		classified, held bool
 	)
 
-	err := s.pool.QueryRow(ctx, extractQuery).Scan(&sha, &held)
+	err := s.pool.QueryRow(ctx, extractQuery).Scan(&sha, &classified, &held)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNoCurrentLoad
 	}
 
 	if err != nil {
 		return "", fmt.Errorf("reading the current load of the access-marking tables: %w", err)
+	}
+
+	if !classified {
+		return "", ErrClassification
 	}
 
 	if !held {
