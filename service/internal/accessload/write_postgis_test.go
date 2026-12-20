@@ -15,6 +15,7 @@ package accessload
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"math"
@@ -186,6 +187,7 @@ func TestAnAreaPostGISDrawsNothingFromIsSkippedWithAWarning(t *testing.T) {
 		current     bool
 		areaFeat    int64
 		areaRowsRec int64
+		areaSkips   int64
 	)
 
 	rows, err := pool.Query(t.Context(), `SELECT osm_id FROM public.access_area ORDER BY osm_id`)
@@ -214,9 +216,60 @@ func TestAnAreaPostGISDrawsNothingFromIsSkippedWithAWarning(t *testing.T) {
 		t.Errorf("way %d is in access_way with access=%q (%v), want it kept with its own marking", flat, access, err)
 	}
 
-	if err := pool.QueryRow(t.Context(), `SELECT current, area_features, area_rows FROM public.osm_extract_load WHERE id = $1`, rec.ID).Scan(&current, &areaFeat, &areaRowsRec); err != nil ||
-		!current || areaFeat != 1 || areaRowsRec != 1 {
-		t.Errorf("the load record is current=%v with %d area features and %d area rows (%v), want current with 1 and 1", current, areaFeat, areaRowsRec, err)
+	if err := pool.QueryRow(t.Context(), `SELECT current, area_features, area_rows, areas_skipped FROM public.osm_extract_load WHERE id = $1`, rec.ID).Scan(&current, &areaFeat, &areaRowsRec, &areaSkips); err != nil ||
+		!current || areaFeat != 1 || areaRowsRec != 1 || areaSkips != 1 {
+		t.Errorf("the load record is current=%v with %d area features and %d area rows and %d skipped (%v), want current with 1 each", current, areaFeat, areaRowsRec, areaSkips, err)
+	}
+}
+
+// A trigger that suppresses a drawable row must fail the swap even with
+// enough margin to admit another skip (FR-144 AC4, #301 N3b).
+func TestLostDrawableAreaRollsBack(t *testing.T) {
+	pool := migratedScratch(t, "turfgps_accessload_lost_area")
+	ctx := t.Context()
+
+	square := func(c int) *Extract {
+		t.Helper()
+		ex, err := ReadFile(withWay(c, markedArea, 1, 2, 3, 4, 1).write(t), nil)
+		if err != nil || ex.AreaFeatures != 1 {
+			t.Fatalf("case %d: want one complete square, got %v, %v", c, ex, err)
+		}
+
+		return ex
+	}
+
+	prev, err := Load(ctx, pool, square(42), nil, nil)
+	if err != nil || prev.AreaRows != 1 {
+		t.Fatalf("loading the previous square: %+v, %v", prev, err)
+	}
+
+	if _, err := pool.Exec(ctx, `
+CREATE FUNCTION suppress_area() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN NULL;
+END $$;
+CREATE TRIGGER suppress_area BEFORE INSERT ON public.access_area
+FOR EACH ROW EXECUTE FUNCTION suppress_area()`); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &recording{}
+	_, err = Load(ctx, pool, square(43), &anyJump, slog.New(h))
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("drawable area w/%d", way301(43, 5))) {
+		t.Errorf("suppressed square: got %v, want a loss naming drawable area w/%d", err, way301(43, 5))
+	}
+
+	if len(h.records) != 0 {
+		t.Errorf("a lost drawable area must not be logged as a skip: %+v", h.records)
+	}
+
+	var intact bool
+	if err := pool.QueryRow(ctx, `
+SELECT (SELECT count(*) FROM public.osm_extract_load) = 1
+   AND EXISTS (SELECT 1 FROM public.osm_extract_load WHERE id = $1 AND current AND areas_skipped = 0)
+   AND (SELECT osm_id FROM public.access_area) = $2
+   AND (SELECT way_id FROM public.access_way) = $2`, prev.ID, way301(42, 5)).Scan(&intact); err != nil || !intact {
+		t.Errorf("expected only load %d and its original area and way after rollback: %v", prev.ID, err)
 	}
 }
 
@@ -463,4 +516,44 @@ SELECT (SELECT count(*) FROM public.osm_extract_load WHERE current), (SELECT b.n
 		t.Errorf("none current, margin 2: load %d is current recording %d areas skipped, holding barrier %d; want load %d recording 3, holding %d",
 			id, areas, barrier, after.ID, node301(41, 2))
 	}
+
+	// Reproduce inverted transaction starts deterministically. The load
+	// skipping 87 publishes first, then the clean load that started earlier.
+	high := *other
+	high.Skipped = map[SkipReason]int64{SkipMissingWay: 87}
+
+	older, err := Load(t.Context(), pool, &high, &anyJump, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	clean, err := Load(t.Context(), pool, other, zero, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := pool.Exec(t.Context(), `
+UPDATE public.osm_extract_load SET current = false,
+       loaded_at = CASE WHEN id = $1 THEN timestamptz '2000-01-01' ELSE timestamptz '2099-01-01' END
+ WHERE id IN ($1, $2)`, clean.ID, older.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = Load(t.Context(), pool, &high, zero, nil)
+	refusal(t, "inverted starts, 87 skips after zero", err, clean.ID, 0, 87, false, zero)
+
+	var unchanged bool
+	if err := pool.QueryRow(t.Context(), `
+SELECT NOT bool_or(current) AND max(id) = $1 FROM public.osm_extract_load`, clean.ID).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("refusal must leave no current row and load %d last: %v", clean.ID, err)
+	}
+
+	// A current row outranks a greater identity. With no margin the
+	// refusal must identify the selected row even if it allows more skips.
+	if _, err := pool.Exec(t.Context(), `UPDATE public.osm_extract_load SET current = true WHERE id = $1`, older.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = Load(t.Context(), pool, &high, nil, nil)
+	refusal(t, "current before highest identity", err, older.ID, 87, 87, true, nil)
 }
