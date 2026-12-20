@@ -63,6 +63,12 @@ The zone sync and the plan retention sweep under `§ Operational duties` need un
 
 **The proxy must preserve the caller's address.** It forwards over loopback, so unless it passes the caller through, every request reaches the service from the local interface and no per-caller distinction survives the hop. `Architecture.md § Personal data` names rate limiting on the plan lookup as part of the answer to a short code being an enumeration target, and no throttle can be written against a single indistinguishable caller. That makes the proxy a **candidate enforcement point** for that throttle — it is the one component that still knows who is asking — though where it is enforced is not settled here.
 
+#### Zone currency rollout (#35)
+
+1. Verify migration 0006 on a disposable local or CI database following [the migration procedure](../migrations/README.md#applying-one). After approval and explicit Owner authorisation, the operator applies `migrations/0006_zone_feed_success.sql` after the earlier migrations and before starting the updated feed worker or planner. The service never applies migrations at startup.
+2. When both Valhalla and a store are configured, set both maximum ages in the unit's out-of-repo environment source. Take both bounds from [Architecture.md § Retrieving zones](Architecture.md#retrieving-zones). `TURFGPS_ZONE_FEED_MAX_AGE` bounds time since the last successful feed poll. `TURFGPS_ZONE_FULL_SYNC_MAX_AGE` bounds time since the last successful all-zones refresh. Use positive Go durations, expressing days in hours. Neither setting has a default.
+3. Start the verified release only after the migration and settings are in place. A missing or invalid required age stops startup before HTTP or the workers start. Existing copies have no recorded feed success until the first successful poll commits.
+
 ### What is deployed
 
 Five units, deployed independently — four on one host, and the client on Vercel:

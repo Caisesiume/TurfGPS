@@ -40,6 +40,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"time"
@@ -127,11 +128,6 @@ type FeedBatch struct {
 	Latest *time.Time
 }
 
-// empty reports whether the batch would write nothing at all.
-func (b FeedBatch) empty() bool {
-	return len(b.Zones) == 0 && len(b.Refusals) == 0 && b.Latest == nil
-}
-
 // FeedApplied is what one batch's write did with its zones: Inserted were new
 // to the copy, and Held were ids it already held, left as they were.
 type FeedApplied struct {
@@ -155,9 +151,9 @@ type FeedStore interface {
 	FeedCursor(ctx context.Context) (latest *time.Time, now time.Time, err error)
 
 	// ApplyFeed writes the batch in ONE transaction, under the sync's lock:
-	// the zones whose id the copy lacks, the refusals, and the latest
-	// feed time — so a time is never recorded past items that were not
-	// written. It returns ErrSyncLockHeld, having written nothing, when the
+	// the success stamp (even for an empty batch, RD-047), new zones,
+	// refusals and the latest item time. The cursor never advances past
+	// items that were not written. It returns ErrSyncLockHeld, having written nothing, when the
 	// lock is held elsewhere.
 	ApplyFeed(ctx context.Context, batch FeedBatch) (FeedApplied, error)
 }
@@ -303,12 +299,7 @@ func (p *FeedPoller) poll(ctx context.Context) {
 		return
 	}
 
-	if batch.empty() {
-		p.log.Info("the zone feed carried nothing newer than the latest feed time", "after", latest)
-
-		return
-	}
-
+	// Even an empty response establishes currency once it commits (RD-047).
 	applyCtx, cancelApply := context.WithTimeout(ctx, p.databaseTimeout)
 	applied, err := p.store.ApplyFeed(applyCtx, batch)
 
@@ -358,8 +349,8 @@ var feedTimeLayouts = []string{"2006-01-02T15:04:05Z0700", time.RFC3339}
 // ParseAllZones is over its bytes, for the same reason: it is the whole of the
 // feed's ingest decision and the step most likely to be wrong.
 //
-// It refuses the response only when it cannot be read as a JSON array at all;
-// past that, every item is decided on its own:
+// The response must contain exactly one JSON array. Each item in that
+// array is decided on its own.
 //
 //   - storable: its zone holds every field the copy requires, each readable,
 //     and passes every per-row assertion. An item lacking only `type`,
@@ -424,6 +415,11 @@ func ParseZoneFeed(body []byte, startedAt time.Time) (FeedBatch, error) {
 
 	if _, err := dec.Token(); err != nil {
 		return FeedBatch{}, fmt.Errorf("reading the end of the zone feed: %w", err)
+	}
+
+	// A valid prefix alone must never refresh the last successful poll.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return FeedBatch{}, errors.New("the response carries more than the zone feed array")
 	}
 
 	return batch, nil

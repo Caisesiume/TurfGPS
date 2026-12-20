@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -31,7 +32,9 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
 	"github.com/Caisesiume/TurfGPS/service/internal/httpapi"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
+	"github.com/Caisesiume/TurfGPS/service/internal/syncstore"
 	"github.com/Caisesiume/TurfGPS/service/internal/zonestore"
+	"github.com/Caisesiume/TurfGPS/service/internal/zonesync"
 )
 
 // undefinedTable is PostgreSQL's SQLSTATE for a relation that does not exist.
@@ -66,7 +69,7 @@ const (
 )
 
 // emptied is every table a case writes, in an order the foreign keys allow.
-var emptied = []string{"access_way_exit", "access_barrier_way", "access_barrier", "access_area", "access_way", "osm_extract_load", "zone", "sync_run"}
+var emptied = []string{"access_way_exit", "access_barrier_way", "access_barrier", "access_area", "access_way", "osm_extract_load", "zone", "sync_run", "zone_feed_success"}
 
 // scratchURL is the scratch database's URL, refused unless it is on loopback.
 func scratchURL(t *testing.T) string {
@@ -108,6 +111,8 @@ func rootOnStore(t *testing.T, dsn, tileSHA string) (*planner.Planner, *pgxpool.
 
 	engine := newFakeEngine(t, tileStamp(t, tileSHA))
 	lookup := lookupOnly(map[string]string{
+		config.EnvZoneFeedMaxAge:               "7m",
+		config.EnvZoneFullSyncMaxAge:           "31h",
 		config.EnvValhallaURL:                  engine.URL,
 		config.EnvTileIdentityFile:             writeTileRecord(t, tileSHA),
 		config.EnvAccessBarrierTolerance:       "2",
@@ -234,17 +239,49 @@ func TestTheRootPlansThroughTheStoreOnAJobsPool(t *testing.T) {
 
 	execSQL(t, pool, `DELETE FROM access_way WHERE way_id = 1`)
 
-	// AC2, filled; AC7, equal.
-	rec := postJourney(t, handler)
-	if rec.Code != http.StatusOK {
-		t.Errorf("with the store filled and the load the tiles' POST /journeys answered %d %q, want 200", rec.Code, rec.Body)
+	// AC2, filled and AC7, equal. Exercise #35 against the same planner as
+	// both workers commit, including a failed full run after a good one.
+	checkCurrency := func(want bool) {
+		t.Helper()
+		rec := postJourney(t, handler)
+		var result struct {
+			Stale *bool `json:"zone_data_stale"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Stale == nil || *result.Stale != want {
+			t.Fatalf("want 200 with zone_data_stale=%t, got %d %s", want, rec.Code, rec.Body)
+		}
 	}
+
+	execSQL(t, pool, `INSERT INTO sync_run (started_at, completed_at, outcome) VALUES (now(), now(), 'ok')`)
+	checkCurrency(true) // missing feed
+
+	store, err := syncstore.New(pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ApplyFeed(t.Context(), zonesync.FeedBatch{}); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, pool, `INSERT INTO sync_run (started_at, outcome) VALUES (now(), 'http_error')`)
+	checkCurrency(false)
+
+	// A repeated empty batch must refresh the existing success even when
+	// the item cursor has never moved.
+	execSQL(t, pool, `UPDATE zone_feed_success SET completed_at = 'epoch'`)
+	checkCurrency(true)
+	if _, err := store.ApplyFeed(t.Context(), zonesync.FeedBatch{}); err != nil {
+		t.Fatal(err)
+	}
+	checkCurrency(false)
+
+	execSQL(t, pool, `UPDATE sync_run SET started_at = 'epoch', completed_at = 'epoch' WHERE outcome = 'ok'`)
+	checkCurrency(true) // current feed, old full sync
 }
 
 // TestNoJourneyWhereTheAccessTablesAreAbsent is #249 AC4's other half: a store
 // migrated for the zone copy and not for the access markings — the tables
 // absent — holds a copy and plans no journey. It migrates a database of its
-// own with `0001` and `0002` alone, and drops it.
+// own with `0001`, `0002` and `0006` alone, and drops it.
 func TestNoJourneyWhereTheAccessTablesAreAbsent(t *testing.T) {
 	dsn := scratchURL(t)
 
@@ -280,7 +317,7 @@ func TestNoJourneyWhereTheAccessTablesAreAbsent(t *testing.T) {
 	}
 	t.Cleanup(zoneOnly.Close)
 
-	for _, name := range []string{"0001_zone_store.sql", "0002_zone_feed.sql"} {
+	for _, name := range []string{"0001_zone_store.sql", "0002_zone_feed.sql", "0006_zone_feed_success.sql"} {
 		sql, err := os.ReadFile(filepath.Join("..", "..", "..", "migrations", name))
 		if err != nil {
 			t.Fatalf("reading %s: %v", name, err)

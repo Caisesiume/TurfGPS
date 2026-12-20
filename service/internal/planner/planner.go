@@ -48,7 +48,7 @@
 //
 // A JOURNEY IS PLANNED FROM WHATEVER LOCAL ZONE COPY IS HELD, AND REFUSED ONLY
 // WHERE NONE IS (#33). `FR-024` and `FR-033` are one gate reading one input,
-// and that input is ZoneCopy.Held: whether the system holds a local synced copy
+// and that input is ZoneSnapshot.Held: whether the system holds a local synced copy
 // of the zone set at all. A copy mid-refresh, a copy as old as the staleness
 // bound of `Architecture.md § Retrieving zones`, and a copy older than it, or
 // with no refresh on record, are all held, so all are planned from. The gate
@@ -159,9 +159,6 @@
 //     Durations the legs carry, which for an avoided leg are the avoided
 //     answer's, so the check `§ Avoiding, not only refusing` re-runs after
 //     avoidance reads the leg that is served.
-//   - Recording on a result that it was built from a copy stale beyond a bound
-//     (`FR-034`, #35). That marking reads the copy's age beside the gate in
-//     Plan, never inside it: a stale copy is marked and still planned from.
 package planner
 
 import (
@@ -187,12 +184,9 @@ var ErrReturnToOrigin = errors.New("the destination is the origin and no interme
 // zone data. How the refusal is shown to a user is not decided anywhere yet.
 var ErrNoZoneCopy = errors.New("no local copy of the zone set is held")
 
-// ErrZoneCopyUnreadable is the error Plan wraps when whether a copy is held
-// could not be read. It is not ErrNoZoneCopy, and must never be answered as
-// it: a store that cannot be reached has not been shown to hold nothing, and
-// reporting it as empty is the misreading `internal/zonestore`'s package doc
-// warns of.
-var ErrZoneCopyUnreadable = errors.New("whether a local copy of the zone set is held could not be read")
+// ErrZoneCopyUnreadable identifies a snapshot read failure. The absence of a
+// copy must be established by a successful read.
+var ErrZoneCopyUnreadable = errors.New("the local zone snapshot could not be read")
 
 // ErrAccessUnchecked is the error Plan wraps when a leg, or the journey, could
 // not be checked against the access markings: the markings or the routing
@@ -243,6 +237,9 @@ type Request struct {
 
 // Journey is a planned journey.
 type Journey struct {
+	// ZoneDataStale records the copy's currency when planning began (#35).
+	ZoneDataStale bool
+
 	// Locations are the journey's required locations in the order they are
 	// visited: the request's origin, its intermediate destinations in the order
 	// entered, and its destination.
@@ -549,16 +546,44 @@ type RoutingData interface {
 	ExtractSHA256(ctx context.Context) (string, error)
 }
 
-// ZoneCopy is what planning reads of the local synced copy of the zone set
-// before it plans: whether one is held at all (#33).
-//
-// It is declared here, by its consumer, as RoutingProvider is, so the gate is
-// tested against a fake and the store behind it is substitutable.
+// ZoneCopy reads presence and currency together, before planning (#33, #35).
 type ZoneCopy interface {
-	// Held reports whether the system holds a local copy of the zone set: at
-	// least one zone, whatever its age, and whether or not a refresh of it is
-	// running. A copy whose first fill has not committed is not held yet.
-	Held(ctx context.Context) (bool, error)
+	Snapshot(ctx context.Context) (ZoneSnapshot, error)
+}
+
+// ZoneSnapshot observes the committed copy on the store's clock. Held means
+// at least one zone exists. A nil timestamp means no success is on record.
+type ZoneSnapshot struct {
+	Held                         bool
+	ObservedAt                   time.Time
+	FeedSuccess, FullSyncSuccess *time.Time
+}
+
+// ZoneAgeBounds configures both maximum ages from Architecture.md § Retrieving zones.
+func ZoneAgeBounds(feed, fullSync time.Duration) Option {
+	return func(p *Planner) error {
+		if feed <= 0 || fullSync <= 0 {
+			return errors.New("zone age bounds must both be positive")
+		}
+
+		p.feedBound, p.fullSyncBound = feed, fullSync
+		return nil
+	}
+}
+
+// After a clock rollback, a future stamp cannot establish currency.
+// Equality at either bound still counts as current (RD-047, RD-050).
+func (p *Planner) stale(s ZoneSnapshot) bool {
+	within := func(success *time.Time, bound time.Duration) bool {
+		if success == nil || bound <= 0 {
+			return false
+		}
+
+		age := s.ObservedAt.Sub(*success)
+		return age >= 0 && age <= bound
+	}
+
+	return !within(s.FeedSuccess, p.feedBound) || !within(s.FullSyncSuccess, p.fullSyncBound)
 }
 
 // Planner plans journeys through a RoutingProvider, from the zone copy a
@@ -568,6 +593,8 @@ type Planner struct {
 	zones    ZoneCopy
 	markings AccessMarkings
 	data     RoutingData
+
+	feedBound, fullSyncBound time.Duration
 
 	// avoidUpTo is how many times a refused leg is asked for again; zero
 	// unless AvoidUpTo sets it.
@@ -662,7 +689,8 @@ func (p *Planner) Plan(ctx context.Context, req Request) (Journey, error) {
 		return Journey{}, ErrReturnToOrigin
 	}
 
-	if err := p.requireZoneCopy(ctx); err != nil {
+	snapshot, err := p.requireZoneCopy(ctx)
+	if err != nil {
 		return Journey{}, err
 	}
 
@@ -695,7 +723,7 @@ func (p *Planner) Plan(ctx context.Context, req Request) (Journey, error) {
 		return Journey{}, fmt.Errorf("%w: the extract changed while the journey was planned", ErrExtractMismatch)
 	}
 
-	journey := Journey{Locations: locations, Legs: legs}
+	journey := Journey{Locations: locations, Legs: legs, ZoneDataStale: p.stale(snapshot)}
 
 	// The one alternative Plan produces today is held to `FR-004` here, where
 	// every alternative leaves the planner; see requireEnteredWaypoints.
@@ -733,7 +761,7 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 		}
 	}
 
-	if err := p.requireZoneCopy(ctx); err != nil {
+	if _, err := p.requireZoneCopy(ctx); err != nil {
 		return Leg{}, err
 	}
 
@@ -1004,26 +1032,18 @@ func returnsWithNowhereBetween(req Request) bool {
 	return true
 }
 
-// requireZoneCopy is the gate in front of planning, both of its branches in
-// one guard (#33): it returns nil wherever a copy is held, and ErrNoZoneCopy
-// only where none is.
-//
-// IT READS PRESENCE AND NOTHING ELSE. A refresh in progress, the age of the
-// last refresh, and a refresh never recorded are not its input, so none of
-// them can become a refusal here (`FR-024`, and `FR-033`'s first criterion).
-// Whatever is later done with the copy's age — marking a result (#35) — is
-// done beside this call and never as a third branch of it.
-func (p *Planner) requireZoneCopy(ctx context.Context) error {
-	held, err := p.zones.Held(ctx)
+// requireZoneCopy gates on presence alone (#33). Age affects only the result.
+func (p *Planner) requireZoneCopy(ctx context.Context) (ZoneSnapshot, error) {
+	snapshot, err := p.zones.Snapshot(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrZoneCopyUnreadable, err)
+		return ZoneSnapshot{}, fmt.Errorf("%w: %w", ErrZoneCopyUnreadable, err)
 	}
 
-	if !held {
-		return ErrNoZoneCopy
+	if !snapshot.Held {
+		return ZoneSnapshot{}, ErrNoZoneCopy
 	}
 
-	return nil
+	return snapshot, nil
 }
 
 // validPoint reports whether p is a coordinate.

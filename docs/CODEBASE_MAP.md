@@ -153,9 +153,16 @@ on that branch, and what it leaves behind for an operator reading `sync_run` is
 
 **One of those pools reaches the read half too.** The root hands each to
 `internal/syncstore`, and the sync's — or, where no sync is configured, the
-feed's — to the planner as well, which reads `Reader.Held` and
+feed's — to the planner as well, which reads `Reader.Snapshot` and
 `internal/accessstore` through it (#249); the request path opens no pool of its
-own. One pool serving both halves is what the split is *for*. `Reader.Currency`,
+own. In one statement the snapshot reads zone presence, the database clock and
+the latest successful feed and full refresh (#35). Only presence gates planning.
+`Journey.ZoneDataStale` reaches `POST /journeys` as `zone_data_stale`, true if
+either success is missing or older than its bound, false otherwise. With a
+routing engine and store configured, the planner requires positive Go durations
+`TURFGPS_ZONE_FEED_MAX_AGE` and `TURFGPS_ZONE_FULL_SYNC_MAX_AGE` from
+`Architecture.md § Retrieving zones` (`internal/config/zonebounds.go`).
+
 `Reader.ZonesInCorridor` and `corridor.Resolve` still have **no callers**
 outside their tests, and `internal/httpapi` imports neither store: the planner
 reaches them through the ports it declares.
@@ -167,7 +174,8 @@ there rather than inside the module is the opening of `migrations/README.md`,
 which is the directory's front door and carries the rest of what a reader
 needs: the file convention, `migrations/README.md § Applying one`, the ingest
 field mapping the sync writes against, what the worker owes the run record,
-the zone feed's own state (`0002_zone_feed.sql`), the access-marking tables
+the feed cursor and refusals (`0002_zone_feed.sql`), the last successful poll
+(`0006_zone_feed_success.sql`, #35), the access-marking tables
 and route check (`0003_access_markings.sql`, #255), and the statements the run
 at a location the user entered is measured by (`0004_access_run.sql`, #248).
 

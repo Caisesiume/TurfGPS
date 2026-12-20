@@ -57,12 +57,12 @@ func TestAZoneCopyIsHeldWhateverItsAgeOrRefreshState(t *testing.T) {
 		readCtx, cancel := context.WithTimeout(ctx, heldDeadline)
 		defer cancel()
 
-		got, err := reader.Held(readCtx)
+		snapshot, err := reader.Snapshot(readCtx)
 		if err != nil {
 			t.Fatalf("%s: Held failed: %v; it must answer without waiting on a refresh", state, err)
 		}
 
-		if got != want {
+		if got := snapshot.Held; got != want {
 			t.Errorf("%s: Held = %v, want %v", state, got, want)
 		}
 	}
@@ -98,8 +98,7 @@ func TestAZoneCopyIsHeldWhateverItsAgeOrRefreshState(t *testing.T) {
 	exec(`DELETE FROM sync_run`)
 
 	// AC3's Given, with none recorded: zones held and no refresh of any kind on
-	// record — no completed all-zones run, and no zone-feed run, which this
-	// schema does not record at all yet.
+	// record — no completed all-zones run, and no zone-feed run.
 	loadZones(t, pool, heldZone)
 
 	held("a copy with no refresh on record", true)

@@ -49,11 +49,15 @@ func postJourney(t *testing.T, body string, opts ...Option) *httptest.ResponseRe
 // zoneCopy is a planner.ZoneCopy reporting a copy held or not, or failing with
 // err.
 type zoneCopy struct {
-	held bool
-	err  error
+	held       bool
+	observed   time.Time
+	feed, full *time.Time
+	err        error
 }
 
-func (z zoneCopy) Held(context.Context) (bool, error) { return z.held, z.err }
+func (z zoneCopy) Snapshot(context.Context) (planner.ZoneSnapshot, error) {
+	return planner.ZoneSnapshot{Held: z.held, ObservedAt: z.observed, FeedSuccess: z.feed, FullSyncSuccess: z.full}, z.err
+}
 
 // clearAccess is access markings that find nothing on any leg and routing
 // data from the same extract: these tests are about the request surface.
@@ -87,12 +91,59 @@ const endsAnywhere = 2.1e7
 func withPlannerOver(t *testing.T, routing planner.RoutingProvider, zones planner.ZoneCopy) Option {
 	t.Helper()
 
-	p, err := planner.New(routing, zones, clearAccess{}, clearAccess{}, planner.EndsWithin(endsAnywhere))
+	p, err := planner.New(routing, zones, clearAccess{}, clearAccess{}, planner.EndsWithin(endsAnywhere), planner.ZoneAgeBounds(testFeedBound, testFullBound))
 	if err != nil {
 		t.Fatalf("planner.New: %v", err)
 	}
 
 	return WithPlanner(p)
+}
+
+// Synthetic, distinct bounds. Production supplies both from configuration.
+const (
+	testFeedBound = 7 * time.Minute
+	testFullBound = 31 * time.Hour
+)
+
+// #35, FR-034 through Plan and the provisional HTTP response. Require the
+// field even when false so dropping it cannot masquerade as a current copy.
+func TestJourneyZoneCurrency(t *testing.T) {
+	t.Parallel()
+	const valid = `{"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`
+	now := time.Unix(1700000000, 0)
+	ago := func(age time.Duration) *time.Time {
+		at := now.Add(-age)
+		return &at
+	}
+
+	for _, tc := range []struct {
+		name       string
+		feed, full *time.Time
+		want       bool
+	}{
+		{"AC1 feed expired", ago(testFeedBound + time.Microsecond), &now, true},
+		{"AC1 no feed", nil, &now, true},
+		{"AC1 future feed", ago(-time.Microsecond), &now, true},
+		{"AC2 full expired", &now, ago(testFullBound + time.Microsecond), true},
+		{"AC2 no full", &now, nil, true},
+		{"AC2 future full", &now, ago(-time.Microsecond), true},
+		{"AC3 both at bounds", ago(testFeedBound), ago(testFullBound), false},
+		{"AC3 both within", ago(testFeedBound / 2), ago(testFullBound / 2), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			zones := zoneCopy{held: true, observed: now, feed: tc.feed, full: tc.full}
+			rec := postJourney(t, valid, withPlannerOver(t, straightRouting{}, zones))
+			var result struct {
+				Stale *bool `json:"zone_data_stale"`
+			}
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Stale == nil {
+				t.Fatalf("want a journey with zone_data_stale, got %d %s", rec.Code, rec.Body)
+			}
+			if *result.Stale != tc.want {
+				t.Errorf("zone_data_stale = %t, want %t", *result.Stale, tc.want)
+			}
+		})
+	}
 }
 
 // TestNoJourneyIsPlannedWhereNoZoneCopyIsHeld is #33 AC4 (`FR-033`) through

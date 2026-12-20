@@ -76,8 +76,9 @@ func (l *wireLocation) point() (planner.Point, bool) {
 }
 
 type journeyResponse struct {
-	Locations []wirePoint `json:"locations"`
-	Legs      []wireLeg   `json:"legs"`
+	ZoneDataStale bool        `json:"zone_data_stale"`
+	Locations     []wirePoint `json:"locations"`
+	Legs          []wireLeg   `json:"legs"`
 }
 
 // wireLeg is a leg of the journey. warned is always written, so a client
@@ -271,7 +272,7 @@ func decodeJourneyRequest(w http.ResponseWriter, r *http.Request) (planner.Reque
 }
 
 func encodeJourney(j planner.Journey) journeyResponse {
-	out := journeyResponse{Locations: encodePoints(j.Locations), Legs: make([]wireLeg, len(j.Legs))}
+	out := journeyResponse{ZoneDataStale: j.ZoneDataStale, Locations: encodePoints(j.Locations), Legs: make([]wireLeg, len(j.Legs))}
 
 	for i, leg := range j.Legs {
 		out.Legs[i] = wireLeg{Shape: encodePoints(leg.Shape), Warned: leg.Warned}

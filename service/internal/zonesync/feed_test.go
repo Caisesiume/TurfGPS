@@ -320,7 +320,7 @@ func TestAResponseThatIsNotAFeedIsRefusedWhole(t *testing.T) {
 	}
 
 	batch, err := ParseZoneFeed([]byte(`[]`), feedStart)
-	if err != nil || !batch.empty() {
+	if err != nil || len(batch.Zones) != 0 || len(batch.Refusals) != 0 || batch.Latest != nil {
 		t.Errorf("an empty feed gave %+v, %v; want an empty batch and no error — a feed may carry no items", batch, err)
 	}
 }
@@ -492,6 +492,43 @@ func firings(t *testing.T, p *FeedPoller, n int) []time.Duration {
 	}
 
 	return waits
+}
+
+// RD-047 counts an empty poll as successful only after its write commits.
+func TestEmptyPollReachesTheStore(t *testing.T) {
+	t.Parallel()
+	store := &fakeFeedStore{now: feedStart}
+	fetch := &fakeFeedFetch{body: feedOf()}
+	firings(t, newTestFeedPoller(t, store, fetch.fetch), 1)
+
+	if got := store.batches(); got != 1 {
+		t.Fatalf("empty feed committed %d batches, want 1", got)
+	}
+}
+
+// A successful response must contain exactly one array before ApplyFeed
+// can record success, including when every item was refused (#35, RD-047).
+func TestOnlyOneCompleteFeedArrayReachesTheStore(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{"[][", 0},
+		{"[] []", 0},
+		{"[{}]x", 0},
+		{"[] \r\n\t", 1},
+		{"[{}]", 1},
+	} {
+		store := &fakeFeedStore{now: feedStart}
+		fetch := &fakeFeedFetch{body: []byte(tc.body)}
+		firings(t, newTestFeedPoller(t, store, fetch.fetch), 1)
+
+		if got := store.batches(); got != tc.want {
+			t.Errorf("feed %q reached ApplyFeed %d times, want %d", tc.body, got, tc.want)
+		}
+	}
 }
 
 // TestEachFiringIssuesOneFeedRequest is AC1's first half (`FR-119`): when the

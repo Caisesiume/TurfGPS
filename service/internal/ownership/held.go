@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 )
 
-// Player is the user as one player-data call returned them: their id, and the
+// Player is the user as one player-data call returned them: their id, rank and the
 // zones they hold (`FR-028`).
 //
 // The player-data call returns `zones` as exactly the ids the user currently holds,
@@ -17,6 +18,9 @@ import (
 type Player struct {
 	// ID is the user's Turf id, which is what RegionLord scans for.
 	ID int64
+
+	// Rank is nil when unavailable. Zero is a valid rank (#32).
+	Rank *int
 
 	held map[int32]struct{}
 }
@@ -45,8 +49,9 @@ func (p *Player) Holds(zoneID int32) bool {
 }
 
 type wirePlayer struct {
-	ID    *int64    `json:"id"`
-	Zones *[]*int32 `json:"zones"`
+	Rank  json.RawMessage `json:"rank"`
+	ID    *int64          `json:"id"`
+	Zones *[]*int32       `json:"zones"`
 }
 
 // parsePlayer reads the response to a request for one player.
@@ -103,5 +108,12 @@ func parsePlayer(body []byte, name string) (*Player, error) {
 		held[*id] = struct{}{}
 	}
 
-	return &Player{ID: *w.ID, held: held}, nil
+	p := &Player{ID: *w.ID, held: held}
+	// An unreadable rank leaves the ownership decision intact. Stop pricing
+	// uses the unknown-rank default. The zone lock duration is never read.
+	if rank, err := strconv.Atoi(string(w.Rank)); err == nil {
+		p.Rank = &rank
+	}
+
+	return p, nil
 }

@@ -45,7 +45,9 @@ func postJourney(t *testing.T, handler http.Handler) *httptest.ResponseRecorder 
 // copy a test injects where the root reads `internal/zonestore`'s.
 type heldZoneCopy struct{}
 
-func (heldZoneCopy) Held(context.Context) (bool, error) { return true, nil }
+func (heldZoneCopy) Snapshot(context.Context) (planner.ZoneSnapshot, error) {
+	return planner.ZoneSnapshot{Held: true}, nil
+}
 
 // clearSHA256 is the extract clearAccess reports, and the one a test's tile
 // record names where the two are to agree.
@@ -195,7 +197,7 @@ func rootPlanner(t *testing.T, lookup config.LookupFunc, zones planner.ZoneCopy,
 		t.Fatalf("loadPlanning gave %v, %v; want the planner's configuration", cfg, err)
 	}
 
-	plans, err := cfg.build(zones, markings)
+	plans, err := cfg.build(zones, markings, config.ZoneBounds{Feed: 7 * time.Minute, FullSync: 31 * time.Hour})
 	if err != nil || plans == nil {
 		t.Fatalf("build gave %v, %v; want a planner", plans, err)
 	}
@@ -443,12 +445,28 @@ func TestStartupRefusesAMalformedAvoidanceBound(t *testing.T) {
 
 	env := map[string]string{
 		config.EnvValhallaURL:                   "http://127.0.0.1:8002",
+		config.EnvZoneFeedMaxAge:                "7m",
+		config.EnvZoneFullSyncMaxAge:            "31h",
 		config.EnvAccessAvoidanceAttempts:       "3",
 		config.EnvAccessAvoidanceAttemptsOrigin: "chosen",
 	}
 
 	if plans, err := newPlanner(lookupOnly(env), unreachedPool()); err != nil || plans == nil {
 		t.Errorf("newPlanner with a bound and its origin gave %v, %v; want a planner", plans, err)
+	}
+}
+
+func TestPlannerRequiresBothZoneBounds(t *testing.T) {
+	t.Parallel()
+	for _, bounds := range [][2]string{{"", "31h"}, {"7m", ""}, {"0s", "31h"}, {"7m", "-2h"}, {"7m", "bad"}} {
+		lookup := lookupOnly(map[string]string{
+			config.EnvValhallaURL:        "http://127.0.0.1:8002",
+			config.EnvZoneFeedMaxAge:     bounds[0],
+			config.EnvZoneFullSyncMaxAge: bounds[1],
+		})
+		if plans, err := newPlanner(lookup, unreachedPool()); err == nil || plans != nil {
+			t.Errorf("accepted zone bounds %v", bounds)
+		}
 	}
 }
 
