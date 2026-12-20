@@ -2,12 +2,28 @@ package accessstore
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
+
+// A count error must name the affected tables even when the publication
+// also fails the older classification and nonempty checks.
+func TestLoadIntegrity(t *testing.T) {
+	t.Parallel()
+
+	if err := loadError(true, true, ""); err != nil {
+		t.Errorf("compatible nonempty load with matching counts refused: %v", err)
+	}
+
+	err := loadError(false, false, "access_way, access_area")
+	if !errors.Is(err, ErrClassification) || !errors.Is(err, ErrEmpty) || !strings.Contains(err.Error(), "access_way, access_area") {
+		t.Errorf("combined failure gave %v, want both refusals and both table names", err)
+	}
+}
 
 // TestNoToleranceChecksNoLeg: with the barrier tolerance unconfigured, the
 // store answers every leg with ErrNoTolerance and never asks the database —

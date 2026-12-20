@@ -157,21 +157,25 @@ func (s *Store) CurrentLoad(ctx context.Context) (planner.AccessLoad, error) {
 		return planner.AccessLoad{}, fmt.Errorf("reading the current load of the access-marking tables: %w", err)
 	}
 
-	if !classified {
-		return planner.AccessLoad{}, ErrClassification
-	}
-
-	if mismatches != "" {
-		err = fmt.Errorf("%s row count differs from the current access load", mismatches)
-	}
-	if !held {
-		err = errors.Join(ErrEmpty, err)
-	}
-	if err != nil {
+	if err := loadError(classified, held, mismatches); err != nil {
 		return planner.AccessLoad{}, err
 	}
 
 	return load, nil
+}
+
+func loadError(classified, held bool, mismatches string) error {
+	var failures []error
+	if !classified {
+		failures = append(failures, ErrClassification)
+	}
+	if !held {
+		failures = append(failures, ErrEmpty)
+	}
+	if mismatches != "" {
+		failures = append(failures, fmt.Errorf("%s row count differs from the current access load", mismatches))
+	}
+	return errors.Join(failures...)
 }
 
 // crossingsQuery is step 3 of `§ The route check`, as the migration defines
