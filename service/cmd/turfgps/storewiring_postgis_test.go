@@ -55,8 +55,8 @@ const (
 
 	insertLoad = `
 		INSERT INTO osm_extract_load (extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
-		                              barrier_way_rows, way_exit_rows, current, classification_revision)
-		VALUES ($1, 1, 1, 0, 0, 0, 0, true, 'RD-088')`
+		                              barrier_way_rows, way_exit_rows, area_features, area_rows, current, classification_revision)
+		VALUES ($1, 1, 1, 0, 0, 0, 0, 0, 0, true, 'RD-088')`
 
 	// insertWay writes a way marked private along the line $2 gives.
 	insertWay = `
@@ -228,6 +228,7 @@ func TestTheRootPlansThroughTheStoreOnAJobsPool(t *testing.T) {
 	execSQL(t, pool, `UPDATE osm_extract_load SET extract_sha256 = $1 WHERE current`, tiles)
 
 	// AC4: the leg's own way marked in the store refuses it.
+	execSQL(t, pool, `DELETE FROM access_way WHERE way_id = 2`)
 	execSQL(t, pool, insertWay, 1, alongTheLeg)
 
 	journey, err := plans.Plan(t.Context(), journeyRequest)
@@ -238,6 +239,7 @@ func TestTheRootPlansThroughTheStoreOnAJobsPool(t *testing.T) {
 	}
 
 	execSQL(t, pool, `DELETE FROM access_way WHERE way_id = 1`)
+	execSQL(t, pool, insertWay, 2, awayFromIt)
 
 	// AC2, filled and AC7, equal. Exercise #35 against the same planner as
 	// both workers commit, including a failed full run after a good one.

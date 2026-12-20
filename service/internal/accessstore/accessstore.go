@@ -23,12 +23,38 @@
 //     not decided`; `config.LoadAccessMarkings`).
 //   - A row of kind `unchecked` — an input the statement could not check whole
 //     — is an error, never a pass.
-//   - CurrentLoad is an error where no load is current, and where the
-//     tables hold no feature at all: a table emptied after its load would
-//     otherwise read every way as unmarked, the vacuous pass `FR-125`'s
-//     `Risk` describes.
+//   - CurrentLoad requires a current, compatible load, a way or barrier,
+//     and an exact count for every table. A missing row could otherwise
+//     turn a marked crossing into a clear one.
 //   - Any error from the database, a table absent included, is returned as
 //     one; the planner refuses the leg or the journey on it.
+//
+// # Concurrent reloads
+//
+// Both Plan and PlanLeg call CurrentLoad before the route checks and again
+// before returning a leg. Each call issues one standalone SELECT through
+// the pool, so the final read gets a fresh [Read Committed] snapshot.
+//
+// PostgreSQL 17 (CI) warns that [TRUNCATE] is transactional but not MVCC-safe.
+// A check with an older snapshot that had not yet locked the feature tables
+// can see them empty after a reload commits ([MVCC caveats]). Even if
+// access_crossings is not inlined and reports a clear route in that window,
+// the commit necessarily precedes the final read. The loader replaces the
+// features, retires the old load and inserts a fresh one in [one transaction].
+// It keeps the old rows in osm_extract_load, whose [identity primary key]
+// prevents ID reuse. The planner therefore sees a different ID even after
+// a same-file reload or A to B to A, or the read fails. Either refuses the
+// result. A rollback restores the old tables.
+//
+// This argument covers loader publications. The counts also catch persistent
+// row loss or additions. They cannot detect equal-count edits or damage
+// repaired between reads.
+//
+// [Read Committed]: https://www.postgresql.org/docs/17/transaction-iso.html#XACT-READ-COMMITTED
+// [TRUNCATE]: https://www.postgresql.org/docs/17/sql-truncate.html
+// [MVCC caveats]: https://www.postgresql.org/docs/17/mvcc-caveats.html
+// [one transaction]: https://www.postgresql.org/docs/17/tutorial-transactions.html
+// [identity primary key]: https://www.postgresql.org/docs/17/ddl-identity-columns.html
 package accessstore
 
 import (
@@ -91,10 +117,27 @@ func New(pool *pgxpool.Pool, barrierToleranceMetres *float64) (*Store, error) {
 // Read the publication ID, classification and PBF digest in the same snapshot.
 // Older writers omit the revision. Only a matching revision can vouch for
 // these tables at either of the planner's identity checks (#302).
+// Count once per table in the statement that reads the publication (#266).
+// Exact counts scan a table or index at both ends of a successful plan.
+// Estimates and results cached by load ID can miss an out-of-band DELETE.
+// https://www.postgresql.org/docs/17/functions-aggregate.html
 const extractQuery = `
+WITH held AS MATERIALIZED (
+    SELECT (SELECT count(*) FROM public.access_way) AS ways,
+           (SELECT count(*) FROM public.access_barrier) AS barriers,
+           (SELECT count(*) FROM public.access_barrier_way) AS pairs,
+           (SELECT count(*) FROM public.access_way_exit) AS exits,
+           (SELECT count(*) FROM public.access_area) AS areas
+)
 SELECT l.id, l.extract_sha256, COALESCE(l.classification_revision = 'RD-088', false),
-       EXISTS (SELECT 1 FROM public.access_way) OR EXISTS (SELECT 1 FROM public.access_barrier)
-  FROM public.osm_extract_load l
+       ways > 0 OR barriers > 0,
+       concat_ws(', ',
+           CASE WHEN ways <> l.way_rows THEN 'access_way' END,
+           CASE WHEN barriers <> l.barrier_rows THEN 'access_barrier' END,
+           CASE WHEN pairs <> l.barrier_way_rows THEN 'access_barrier_way' END,
+           CASE WHEN exits <> l.way_exit_rows THEN 'access_way_exit' END,
+           CASE WHEN areas IS DISTINCT FROM l.area_rows THEN 'access_area' END)
+  FROM public.osm_extract_load l CROSS JOIN held
  WHERE l.current`
 
 // CurrentLoad returns the publication ID and digest of a usable load.
@@ -102,9 +145,10 @@ func (s *Store) CurrentLoad(ctx context.Context) (planner.AccessLoad, error) {
 	var (
 		load             planner.AccessLoad
 		classified, held bool
+		mismatches       string
 	)
 
-	err := s.pool.QueryRow(ctx, extractQuery).Scan(&load.ID, &load.SHA256, &classified, &held)
+	err := s.pool.QueryRow(ctx, extractQuery).Scan(&load.ID, &load.SHA256, &classified, &held, &mismatches)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return planner.AccessLoad{}, ErrNoCurrentLoad
 	}
@@ -117,8 +161,14 @@ func (s *Store) CurrentLoad(ctx context.Context) (planner.AccessLoad, error) {
 		return planner.AccessLoad{}, ErrClassification
 	}
 
+	if mismatches != "" {
+		err = fmt.Errorf("%s row count differs from the current access load", mismatches)
+	}
 	if !held {
-		return planner.AccessLoad{}, ErrEmpty
+		err = errors.Join(ErrEmpty, err)
+	}
+	if err != nil {
+		return planner.AccessLoad{}, err
 	}
 
 	return load, nil
