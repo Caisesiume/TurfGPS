@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/accessload"
@@ -23,7 +26,11 @@ import (
 // The file must be the one the routing tiles are built from, in the same act;
 // the planner plans nothing while the two record different files. It writes
 // the feature tables and the load record in one transaction, so a failed load
-// leaves the previous one current, or none. It is a deliberate operator's act,
+// leaves the previous one current, or none. A load that skipped more features
+// than its predecessor by more than TURFGPS_ACCESS_SKIP_MARGIN, or any load
+// with a predecessor while the margin is unset, is not made current and fails
+// (ADR-0009, the mass-skip guard); the predecessor is the current load, or,
+// where none is, the load most recently made current (FR-145). It is a deliberate operator's act,
 // never run by the service and never on a timer, as `DEPLOYMENT.md` describes
 // the tile build; it applies no migration, and needs
 // `migrations/0003_access_markings.sql` applied first.
@@ -33,8 +40,10 @@ import (
 // `build_test.go`). It runs before anything the service starts, and returns.
 const loadAccessMarkingsCommand = "load-access-markings"
 
-// loadAccessMarkings runs the loader. It logs the extract's SHA-256 and the
-// counts it wrote, and nothing about any feature.
+// loadAccessMarkings runs the loader. It logs the extract's SHA-256, the
+// counts it wrote and the counts of areas and ways skipped by reason; of a
+// feature it logs only the warning naming each skipped area or way by id
+// (ADR-0009).
 func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	flags := flag.NewFlagSet(loadAccessMarkingsCommand, flag.ContinueOnError)
 	extract := flags.String("extract", "", "the .osm.pbf file the routing tiles are built from")
@@ -52,10 +61,15 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 		return errors.New(config.EnvDatabaseURL + " is not set, so there is no store to load into")
 	}
 
+	margin, err := skipMargin(lookup)
+	if err != nil {
+		return err
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	ex, err := accessload.ReadFile(*extract)
+	ex, err := accessload.ReadFile(*extract, slog.Default())
 	if err != nil {
 		return err
 	}
@@ -66,7 +80,13 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	}
 	defer pool.Close()
 
-	rec, err := accessload.Load(ctx, pool, ex)
+	rec, err := accessload.Load(ctx, pool, ex, margin, slog.Default())
+
+	var jump *accessload.SkipJumpError
+	if errors.As(err, &jump) && jump.Margin == nil {
+		return fmt.Errorf("%w; %s and %s are not set, so no load goes current once any load has been made current", err, config.EnvAccessSkipMargin, config.EnvAccessSkipMarginOrigin)
+	}
+
 	if err != nil {
 		return err
 	}
@@ -74,7 +94,34 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	slog.Info("the access markings are loaded and current",
 		"extract_sha256", rec.SHA256, "load", rec.ID,
 		"ways", rec.WayRows, "barriers", rec.BarrierRows, "areas", rec.AreaRows,
-		"barrier_ways", rec.BarrierWayRows, "way_exits", rec.WayExitRows)
+		"barrier_ways", rec.BarrierWayRows, "way_exits", rec.WayExitRows,
+		skippedAttr("areas_skipped", rec.AreasSkipped), skippedAttr("ways_skipped", rec.WaysSkipped))
 
 	return nil
+}
+
+// skipMargin is the mass-skip guard's margin, nil where it is unset.
+func skipMargin(lookup config.LookupFunc) (*accessload.SkipMargin, error) {
+	c, err := config.LoadAccessSkipMargin(lookup)
+	if err != nil || c == nil {
+		return nil, err
+	}
+
+	return &accessload.SkipMargin{Count: c.Count, Origin: c.Origin}, nil
+}
+
+// skippedAttr is the load summary's count of the features of one table
+// skipped, under name, in total and by reason, the reasons sorted, so an
+// operator reads the skip counts beside the load (ADR-0009).
+func skippedAttr(name string, counts map[accessload.SkipReason]int64) slog.Attr {
+	var total int64
+
+	attrs := []any{}
+
+	for _, reason := range slices.Sorted(maps.Keys(counts)) {
+		total += counts[reason]
+		attrs = append(attrs, slog.Int64(string(reason), counts[reason]))
+	}
+
+	return slog.Group(name, append([]any{slog.Int64("total", total)}, attrs...)...)
 }

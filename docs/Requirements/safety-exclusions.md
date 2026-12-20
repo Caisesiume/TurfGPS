@@ -2573,11 +2573,11 @@ Statement:    The system shall pass over a feature the access-marking load
               than two nodes, names a way naming a node the file does not
               hold, has member ways whose ends do not pair into rings, is
               old-style and names a way carrying an access key that is neither
-              an area nor a road, or is read whole and has no area drawn from
-              it; a closed way carrying any of the keys that the load takes as
-              an area and that has fewer than three distinct nodes, names a
-              node the file does not hold, or is read whole and has no area
-              drawn from it; a way carrying any of the keys that names fewer
+              an area nor a road, or is read whole and its linework yields no
+              area; a closed way carrying any of the keys that the load takes
+              as an area and that has fewer than three distinct nodes, names a
+              node the file does not hold, or is read whole and its linework
+              yields no area; a way carrying any of the keys that names fewer
               than two nodes or a node the file does not hold; and a member of
               a site relation the map data marks as private or
               access-restricted that the file does not hold, or that is a way,
@@ -2595,7 +2595,11 @@ Verification: test — loading constructed extracts, each holding one feature of
               extract holding none reports none, and a load in which a feature
               carrying the keys, or any feature of a kind named here whatever
               keys it carries, is lost for a reason not named here fails,
-              leaving the load that was current current
+              leaving any current load in place. In a disposable PostGIS
+              database the writer checks the drawing independently of the
+              insert. A flat ring produces one `not_drawn` warning and one
+              skip. Suppressing a drawable area's insert fails the load and
+              rolls it back.
 Acceptance:   given an extract holding, apiece, a feature of each kind the
               statement names, for each reason it names for that kind, when
               the extract is loaded and FR-145 does not fail the load, then
@@ -2617,15 +2621,15 @@ Acceptance:   given an extract holding, apiece, a feature of each kind the
               naming a member way, as FR-142 treats one; and each other member
               of the site as FR-142 treats it, the site naming a perimeter
               member the load passes over still naming one
-              given an extract holding a way or a barrier carrying any of the
-              twelve keys that the load reads whole and builds, but that
-              yields no row of its own, or any other feature that carries them
-              or that the statement reaches whatever keys it carries, a marked
-              site's member carrying none among them, that the load cannot
-              hold for a reason the statement does not name, when the extract
-              is loaded, then the load fails naming the feature, nothing is
-              swapped, and the load that was current stays current, or none
-              is
+              given a drawable area whose insert yields no row, a way or
+              barrier carrying any of the twelve keys that the load builds but
+              fails to store, or any other feature carrying those keys or
+              covered by the statement regardless of keys (including a keyless
+              member of a marked site) lost for an unlisted reason, when the
+              extract is loaded, then the load names the lost feature, fails
+              and rolls back. The loss is neither warned of nor counted as a
+              skip. Any current load stays current. If none was current, none
+              becomes current.
 Status:       to-build
 Depends-on:   FR-142
 Volatility:   settled — the Owner decided it on PR #306 for an area relation,
@@ -2683,9 +2687,11 @@ Rationale:    The Owner chose "Skip them, log a warning" on PR #306, against
               sentinel's B1, that only the listed reasons are skipped and
               anything else fails the load, and that the Owner's "closed shape
               the loader can't draw" covers an area read whole that has no
-              area drawn from it (`DECISIONS.md § RD-096`). Adding a reason is
-              a change to a safety rule, and the Owner's. The record keeps
-              what the decisions keep. Only what cannot be read is lost: a
+              area drawn from it (`DECISIONS.md § RD-096`). A missing row
+              alone cannot establish that the drawing was empty
+              (`DECISIONS.md § RD-098`). Adding a reason is a change to a
+              safety rule, and the Owner's. The record keeps what the
+              decisions keep. Only what cannot be read is lost: a
               relation's area, a closed way's area, a way, a site's member. A
               relation's member ways keep the markings they carry, a closed
               way whose area cannot be drawn is still held as a way, a marked
@@ -2729,20 +2735,24 @@ Verification: test — against a current load whose record counts features
               one passing over exactly that many becomes current, and one made
               with no margin configured fails; with no load current but an
               earlier load made current, the same three hold against the load
-              most recently made current, each failure leaving none current;
-              and a load made when no load was ever made current becomes
+              most recently made current, each failure leaving none current.
+              Exercise the writer with publication order both matching and
+              reversing transaction start order. A first ever load becomes
               current whatever it passes over and whether or not a margin is
-              configured
+              configured.
 Acceptance:   given a predecessor whose record counts features FR-144 passed
-              over, the current load or, where none is, the load most recently
-              made current, and the skip margin configured with its origin,
+              over, either the current load or, if none is current, the
+              published load with the highest identity assigned under the
+              writer lock, and the skip margin configured with its origin,
               when an extract whose load passes over more features than that
               count and the margin together is loaded, then the load fails,
               any current load stays current, and one log line names the new
               count, the predecessor's count, the margin and its origin
               given the same, when an extract whose load passes over no more
               features than that count and the margin together is loaded, then
-              that load becomes current
+              that load becomes current and its count is the baseline for the
+              next load, even if successive increases together exceed the
+              margin
               given a predecessor and no skip margin configured with its
               origin, when an extract is loaded, then the load fails, any
               current load stays current, and the log says no margin is
@@ -2809,10 +2819,14 @@ Rationale:    FR-144 turns a feature the load cannot read from a failed load
               Owner said: the lead ruled on PR #308 that a load made while
               none is current, after one was, is compared with the load most
               recently made current (`DECISIONS.md § RD-097`), since a cleared
-              current row leaves the earlier loads' counts to be read. A load
-              the guard or anything else refused was never made current and is
-              no predecessor, so refusals cannot raise the count compared
-              with. The load table is the system's only memory of earlier
+              current row leaves the earlier loads' counts to be read. The
+              identity assigned under the writer lock orders publications.
+              `loaded_at` records transaction start, which can reverse that
+              order. The Owner accepted gradual increases within the margin
+              per load for now, retaining the counts and warnings
+              (`DECISIONS.md § RD-098`). A refused load never became current,
+              so refusals cannot raise the baseline. The load table is the
+              system's only memory of earlier
               loads, so a table emptied of every load reads as the first ever.
               A predecessor whose record carries no count was made by a loader
               that failed on every feature it could not read, so it passed
