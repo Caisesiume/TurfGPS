@@ -43,6 +43,8 @@ import (
 // Exercise the real access_run_points tie-break and candidate query on
 // the disposable CI tables. The last segment may round onto the start
 // even when neither of its vertices rounds there (#337).
+// Mirror the exits about longitude zero. At 11 degrees the two nominally
+// equal distances round differently in PostGIS, making one run overlong.
 func TestRunEntryAtOverlappingNodes(t *testing.T) {
 	fx := setUp(t)
 	t.Cleanup(func() { fx.load(t) })
@@ -51,7 +53,7 @@ func TestRunEntryAtOverlappingNodes(t *testing.T) {
 	if _, err := fx.pool.Exec(ctx, `
 		WITH gate AS (
 			INSERT INTO public.access_barrier(node_id, barrier, access, geom)
-			VALUES (45, 'gate', 'private', ST_GeogFromText('SRID=4326;POINT(10.999 57.001)'))
+			VALUES (45, 'gate', 'private', ST_GeogFromText('SRID=4326;POINT(-0.001 57.001)'))
 			RETURNING node_id)
 		INSERT INTO public.access_barrier_way(way_id,node_id) SELECT 8,node_id FROM gate`); err != nil {
 		t.Fatal(err)
@@ -77,20 +79,23 @@ func TestRunEntryAtOverlappingNodes(t *testing.T) {
 		start      float64
 		want       string
 	}{
-		{"two levels", "11 57,11.001 57,11.001 57.001,11 57", 11, "refuse"},
-		{"rounded endpoint", "11 57,11.001 57,11.001 57.001,11 57.0000002", 11, "refuse"},
-		{"rounded segment", "11 57,11.001 57,11.001 57.0000002,10.999 57.0000002", 11, "refuse"},
-		{"exact overlapping interiors", "11 57,11.001 57,11.001 57,11 57", 11.0005, "refuse"},
-		{"overlapping interiors", "11 57,11.001 57,11.001 57.0000002,11 57.0000002", 11.0005, "refuse"},
-		{"collapsed adjacent nodes", "11 57,11.0000002 57,11.001 57.001,11 57.001", 11, "refuse"},
-		{"unique vertex", "11 57,11.001 57,11.001 57.001,11 57.001", 11, "shared"},
-		{"unique interior", "11 57,11.001 57,11.001 57.001,11 57.001", 11.0005, "interior"},
-		{"rounded interior", "11 57.0000002,11.001 57.0000002,11.001 57.001,11 57.001", 11.0005, "interior"},
+		{"two levels", "0 57,0.001 57,0.001 57.001,0 57", 0, "refuse"},
+		{"rounded endpoint", "0 57,0.001 57,0.001 57.001,0 57.0000002", 0, "refuse"},
+		{"rounded segment", "0 57,0.001 57,0.001 57.0000002,-0.001 57.0000002", 0, "refuse"},
+		{"exact overlapping interiors", "0 57,0.001 57,0.001 57,0 57", 0.0005, "refuse"},
+		{"overlapping interiors", "0 57,0.001 57,0.001 57.0000002,0 57.0000002", 0.0005, "refuse"},
+		{"collapsed adjacent nodes", "0 57,0.0000002 57,0.001 57.001,0 57.001", 0, "refuse"},
+		{"unique vertex", "0 57,0.001 57,0.001 57.001,0 57.001", 0, "shared"},
+		{"unique interior", "0 57,0.001 57,0.001 57.001,0 57.001", 0.0005, "interior"},
+		{"rounded interior", "0 57.0000002,0.001 57.0000002,0.001 57.001,0 57.001", 0.0005, "interior"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			first := base + int64(i)*5
 			add(t, first, tc.line, first, first+1, first+2, first+3)
-			got, err := run(first, tc.start, 11.001)
+			if tc.want == "shared" || tc.name == "two levels" || tc.name == "rounded endpoint" {
+				add(t, first+4, "0 57,-0.001 57", first, first+4)
+			}
+			got, err := run(first, tc.start, 0.001)
 			switch tc.want {
 			case "refuse":
 				if !errors.Is(err, planner.ErrNoLeastRun) {
@@ -106,21 +111,24 @@ func TestRunEntryAtOverlappingNodes(t *testing.T) {
 				checkEntranceReplay(t, fx, first, start, true, true)
 			}
 			if tc.want == "shared" || tc.name == "two levels" || tc.name == "rounded endpoint" {
-				add(t, first+4, "11 57,10.999 57", first, first+4)
 				checkEntranceReplay(t, fx, first, start, tc.want == "shared", false)
 			}
 			if tc.want == "shared" {
-				other, otherErr := run(first+4, 11, 10.999)
+				other, otherErr := run(first+4, 0, -0.001)
 				if err != nil || otherErr != nil || got.Entry != first || other.Entry != first {
 					t.Fatalf("shared node %d gave entries %d (%v), %d (%v)", first, got.Entry, err, other.Entry, otherErr)
+				}
+				if got.Marked <= 0 || got.Marked != got.Least || other.Marked != other.Least || got.Marked != other.Marked ||
+					got.Exit != first+1 || other.Exit != first+4 {
+					t.Fatalf("want two distinct exits at exactly the least distance, got %+v and %+v", got, other)
 				}
 				var lengths []float64
 				if err := fx.pool.QueryRow(ctx, `SELECT segment_metres FROM public.access_run_network($1::bigint) WHERE network_way = $1::bigint`, first).Scan(&lengths); err != nil {
 					t.Fatal(err)
 				}
-				last := planner.Point{Longitude: 11, Latitude: 57.001}
-				bend := planner.Point{Longitude: 11.001, Latitude: 57.001}
-				exit := planner.Point{Longitude: 11.001, Latitude: 57}
+				last := planner.Point{Longitude: 0, Latitude: 57.001}
+				bend := planner.Point{Longitude: 0.001, Latitude: 57.001}
+				exit := planner.Point{Longitude: 0.001, Latitude: 57}
 				trace := func(points ...planner.Point) (planner.RunMeasure, error) {
 					return fx.store.Run(ctx, []planner.Edge{{WayID: first, Shape: points}})
 				}
@@ -135,6 +143,67 @@ func TestRunEntryAtOverlappingNodes(t *testing.T) {
 				}
 			}
 		})
+	}
+	t.Run("later edge returns near its start", func(t *testing.T) {
+		const way = base + 100
+		add(t, way, "11 57,11.001 57,11.002 57,11.002 57.001,11.001 57.0000002", way, way+1, way+2, way+3, way+4)
+		if _, err := fx.pool.Exec(ctx, `INSERT INTO public.access_way_exit(way_id,node_id) VALUES ($1,$2)`, way, way+4); err != nil {
+			t.Fatal(err)
+		}
+		checkLaterExit(t, fx, way)
+	})
+}
+
+func checkLaterExit(t *testing.T, fx *fixture, way int64) {
+	t.Helper()
+	h := planner.Point{Longitude: 11, Latitude: 57}
+	j := planner.Point{Longitude: 11.001, Latitude: 57}
+	b := planner.Point{Longitude: 11.002, Latitude: 57}
+	c := planner.Point{Longitude: 11.002, Latitude: 57.001}
+	dest := planner.Point{Longitude: 11.003, Latitude: 57}
+	// The provider encodes D (57.0000002) as J, retaining B and C.
+	marked := []planner.Edge{
+		{WayID: way, Shape: []planner.Point{h, j}},
+		{WayID: way, Shape: []planner.Point{j, b, c, j}},
+	}
+	var lengths []float64
+	if err := fx.pool.QueryRow(t.Context(), `SELECT segment_metres FROM public.access_run_network($1::bigint)`, way).Scan(&lengths); err != nil {
+		t.Fatal(err)
+	}
+	for i := range marked {
+		run := marked[:i+1]
+		m, err := fx.store.Run(t.Context(), run)
+		exit, length := way+1, lengths[0]
+		if i == 1 {
+			exit, length = way+4, lengths[0]+lengths[1]+lengths[2]+lengths[3]
+		}
+		if err != nil || m.Entry != way || m.Exit != exit || m.Marked != length || m.Least != lengths[0] {
+			t.Fatalf("run of %d edges measured %+v (%v), want exit %d and %v m against %v m", len(run), m, err, exit, length, lengths[0])
+		}
+		for _, reverse := range []bool{false, true} {
+			from, to := h, dest
+			edges := append(slices.Clone(run), planner.Edge{WayID: 2, Shape: []planner.Point{j, dest}})
+			if reverse {
+				from, to = to, from
+				slices.Reverse(edges)
+				for k := range edges {
+					edges[k].Shape = slices.Clone(edges[k].Shape)
+					slices.Reverse(edges[k].Shape)
+				}
+			}
+			r := &entranceReplay{AccessMarkings: fx.store, tiles: fx.tiles, answers: [][]planner.Edge{edges}}
+			p, err := planner.New(r, heldCopy{}, r, tilesFrom(fx.tiles), planner.EndsWithin(1), planner.AvoidUpTo(testAvoidance))
+			if err != nil {
+				t.Fatal(err)
+			}
+			leg, err := p.PlanLeg(t.Context(), planner.LegEnd{At: from, EnteredByUser: true}, planner.LegEnd{At: to, EnteredByUser: true})
+			if i == 0 && (err != nil || len(leg.Edges) != len(edges) || leg.Warned) {
+				t.Errorf("direct exit refused or warned (reverse=%t): %+v (%v)", reverse, leg, err)
+			}
+			if i == 1 && (!errors.Is(err, planner.ErrCrossesMarking) || len(leg.Edges) != 0 || r.calls != 1) {
+				t.Errorf("overlong run (reverse=%t) gave %+v (%v), want refusal without a retry", reverse, leg, err)
+			}
+		}
 	}
 }
 
@@ -165,12 +234,12 @@ func (*entranceReplay) Excluded(context.Context, []planner.Point) ([][]int64, er
 
 func checkEntranceReplay(t *testing.T, fx *fixture, first int64, start planner.Point, allowed, interior bool) {
 	t.Helper()
-	exit := planner.Point{Longitude: 11.001, Latitude: 57}
-	bend := planner.Point{Longitude: 11.001, Latitude: 57.001}
-	other := planner.Point{Longitude: 10.999, Latitude: 57}
-	gate := planner.Point{Longitude: 10.999, Latitude: 57.001}
-	dest := planner.Point{Longitude: 11.002, Latitude: 57}
-	origin := planner.Point{Longitude: 11.003, Latitude: 57}
+	exit := planner.Point{Longitude: 0.001, Latitude: 57}
+	bend := planner.Point{Longitude: 0.001, Latitude: 57.001}
+	other := planner.Point{Longitude: -0.001, Latitude: 57}
+	gate := planner.Point{Longitude: -0.001, Latitude: 57.001}
+	dest := planner.Point{Longitude: 0.002, Latitude: 57}
+	origin := planner.Point{Longitude: 0.003, Latitude: 57}
 	edge := func(id int64, points ...planner.Point) planner.Edge { return planner.Edge{WayID: id, Shape: points} }
 	out := edge(first, start, exit)
 	if !allowed {

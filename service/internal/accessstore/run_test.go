@@ -103,13 +103,70 @@ func TestRunEntryOrderedTrace(t *testing.T) {
 		if err != nil || got.Entry != tc.node || got.Marked != tc.length || got.Least != tc.length {
 			t.Errorf("measured %+v (%v), want node %d and %v m", got, err, tc.node, tc.length)
 		}
-		if !tc.start.spans(1, tc.steps) || tc.start.spans(1, 3-tc.steps) {
+		tail := []runPoint{vertexMatches(2)}
+		if tc.steps == 2 {
+			tail = []runPoint{vertexMatches(3), vertexMatches(2)}
+		}
+		wrong := []runPoint{vertexMatches(3), vertexMatches(2)}
+		if tc.steps == 2 {
+			wrong = wrong[1:]
+		}
+		if end, ok := tc.start.traceEnd(wrong); ok && end == 1 {
+			t.Errorf("node %d reached exit 20 with %d steps, want %d", tc.node, len(wrong), tc.steps)
+		}
+		if end, ok := tc.start.traceEnd(tail); !ok || end != 1 {
 			t.Errorf("node %d must be exactly %d trace steps from exit 20", tc.node, tc.steps)
 		}
 	}
 	trim := runPoint{segment: 1}
-	if !trim.spans(0, 2) || !trim.spans(3, 2) || trim.spans(0, 1) {
-		t.Error("trimmed trace must include both vertices in either direction")
+	forward, f := trim.traceEnd([]runPoint{vertexMatches(3), vertexMatches(4)})
+	back, b := trim.traceEnd([]runPoint{vertexMatches(2), vertexMatches(1)})
+	_, skipped := trim.traceEnd([]runPoint{vertexMatches(1)})
+	_, ambiguous := trim.traceEnd([]runPoint{vertexMatches(2, 3)})
+	if !f || forward != 3 || !b || back != 0 || skipped || ambiguous {
+		t.Error("trimmed trace must include both vertices in one direction")
+	}
+}
+
+func vertexMatches(indices ...int32) runPoint { return runPoint{vertices: indices} }
+
+func TestRunLaterEdgeEndsAtItsOwnExit(t *testing.T) {
+	t.Parallel()
+	n := map[int64]runWay{6: {nodes: []int64{100, 20, 30, 40, 101}, segments: []float64{61, 61, 111, 127}, exits: []int64{20, 101}}}
+	h := runPoint{ahead: 61, exactVertex: true, segments: []int32{1}, vertices: []int32{1}}
+	// J and D both decode to J. The nearest vertex at both ends of
+	// the second edge would charge zero and report J as its exit.
+	j := vertexMatches(2, 5)
+	b, c := vertexMatches(3), vertexMatches(4)
+	trace := []runPoint{h, j, j, b, c, j}
+	got, err := measureTrace(edges(6, 6), trace, []int{2, 6}, n)
+	if err != nil || got.Exit != 101 || got.Marked != 360 || got.Least != 61 {
+		t.Errorf("later bend measured %+v (%v), want 360 m to D against 61 m to J", got, err)
+	}
+	direct, err := measureTrace(edges(6), trace[:2], []int{2}, n)
+	if err != nil || direct.Exit != 20 || direct.Marked != direct.Least {
+		t.Errorf("direct exit measured %+v (%v), want J at the least", direct, err)
+	}
+	stationary, err := measureTrace(edges(6, 6), trace[:3], []int{2, 3}, n)
+	if err != nil || stationary.Exit != 20 || stationary.Marked != direct.Marked {
+		t.Errorf("stationary end at J gave %+v (%v)", stationary, err)
+	}
+	for _, tail := range [][]runPoint{{vertexMatches(2, 3)}, {j, c, b, j}, {j, b, j}, {c, b, c, j}, {j, b, c, vertexMatches(2)}} {
+		got, err := measureTrace(edges(6, 6), append([]runPoint{h, j}, tail...), []int{2, 2 + len(tail)}, n)
+		if !errors.Is(err, planner.ErrNoLeastRun) {
+			t.Errorf("invalid second edge measured %+v (%v)", got, err)
+		}
+	}
+}
+
+func TestRunLaterEdgeBackwardsOnAnotherWay(t *testing.T) {
+	t.Parallel()
+	n := network()
+	n[2] = runWay{nodes: []int64{4, 6, 3}, segments: []float64{0.4, 0.3}, exits: []int64{4}}
+	trace := []runPoint{start, vertexMatches(2), vertexMatches(3), vertexMatches(3), vertexMatches(2), vertexMatches(1)}
+	got, err := measureTrace(edges(1, 2), trace, []int{3, 6}, n)
+	if err != nil || got.Exit != 4 || got.Marked != got.Least {
+		t.Errorf("reverse traversal of second way gave %+v (%v), want least exit 4", got, err)
 	}
 }
 

@@ -42,40 +42,31 @@ import (
 // bound on both axes. Along a segment, interpolating its rounded ends
 // preserves the per-axis bound, including the final trim encoding.
 // A segment can enter this box even when neither endpoint does.
-// Check the first edge's remaining trace points in order against
-// successive vertices ending at its measured end, in either direction.
+// For every trace point keep all matching source vertices. Nearest alone
+// cannot tell two graph nodes that decode to the same point apart.
 const (
 	runNetworkQuery = `
 SELECT network_way, network_nodes, segment_metres, exit_nodes
   FROM public.access_run_network($1::bigint)`
 
 	runPointsQuery = `
-WITH placed AS MATERIALIZED (
-    SELECT * FROM public.access_run_points($1::bigint[], $2::double precision[], $3::double precision[])
-), snap AS (
-    SELECT ST_SetSRID(ST_MakePoint(($2::double precision[])[1], ($3::double precision[])[1]), 4326) AS pt
-), source AS (
-    SELECT w.geom::geometry AS line, pt, ST_Expand(pt, $4::double precision) AS bounds
-      FROM public.access_way w CROSS JOIN snap
-     WHERE w.way_id = ($1::bigint[])[1]
+WITH snap AS MATERIALIZED (
+    SELECT * FROM public.access_run_points(
+        ($1::bigint[])[1:1], ($2::double precision[])[1:1], ($3::double precision[])[1:1])
+), trace AS (
+    SELECT q.i::integer AS i, w.geom::geometry AS line,
+           ST_SetSRID(ST_MakePoint(q.lon, q.lat), 4326) AS pt
+      FROM unnest($1::bigint[], $2::double precision[], $3::double precision[])
+           WITH ORDINALITY AS q(way, lon, lat, i)
+      JOIN public.access_way w ON w.way_id = q.way
 )
-SELECT p.point_index, p.vertex, p.segment, p.metres_back, p.metres_ahead,
-       p.point_index = 1 AND ST_Equals(ST_PointN(s.line, p.vertex), s.pt),
-       CASE WHEN p.point_index = 1 THEN ARRAY(
-            SELECT d.path[1] FROM ST_DumpSegments(s.line) d WHERE ST_Intersects(d.geom, s.bounds)) END,
-       CASE WHEN p.point_index = 1 THEN ARRAY(
-            SELECT d.path[1] FROM ST_DumpPoints(s.line) d WHERE ST_Intersects(d.geom, s.bounds)) END,
-       CASE WHEN p.point_index = 1 THEN NOT EXISTS (
-            SELECT 1
-              FROM unnest($5::double precision[], $6::double precision[]) WITH ORDINALITY AS q(lon, lat, i)
-             WHERE ST_Intersects(
-                       ST_PointN(s.line, e.vertex + (q.i::integer - cardinality($5::double precision[]))
-                            * CASE WHEN e.vertex > p.segment THEN 1 ELSE -1 END),
-                       ST_Expand(ST_SetSRID(ST_MakePoint(q.lon, q.lat), 4326), $4::double precision)
-                   ) IS NOT TRUE)
-            ELSE true END
-  FROM placed p CROSS JOIN source s
-  JOIN placed e ON e.point_index = 2`
+SELECT t.i, p.vertex, p.segment, p.metres_back, p.metres_ahead,
+       t.i = 1 AND ST_Equals(ST_PointN(t.line, p.vertex), t.pt),
+       CASE WHEN t.i = 1 THEN ARRAY(
+            SELECT d.path[1] FROM ST_DumpSegments(t.line) d WHERE ST_Intersects(d.geom, b.bounds)) END,
+       ARRAY(SELECT d.path[1] FROM ST_DumpPoints(t.line) d WHERE ST_Intersects(d.geom, b.bounds))
+  FROM trace t CROSS JOIN snap p
+ CROSS JOIN LATERAL (SELECT ST_Expand(t.pt, $4::double precision) AS bounds) b`
 )
 
 // runWay is one marked way of the network a run may travel.
@@ -85,9 +76,9 @@ type runWay struct {
 	exits    []int64
 }
 
-// runPoint is where one point lies on its way: the nearest vertex, and the
-// nearest segment with the lengths from its ends, both zero-based.
-// The first point also carries the one-based PostGIS candidate indices.
+// vertices lists the one-based source matches for a trace point.
+// Only the first point uses the nearest vertex and segment (zero-based),
+// lengths and segment candidates. Later endpoints are resolved in order.
 type runPoint struct {
 	vertex      int
 	segment     int
@@ -106,57 +97,108 @@ func (s *Store) Run(ctx context.Context, run []planner.Edge) (planner.RunMeasure
 	ways := make([]int64, 0, 2*len(run))
 	lons := make([]float64, 0, 2*len(run))
 	lats := make([]float64, 0, 2*len(run))
+	ends := make([]int, len(run))
 
 	for i, e := range run {
 		if len(e.Shape) < 2 {
 			return planner.RunMeasure{}, fmt.Errorf("%w: edge %d of the run has %d points", planner.ErrNoLeastRun, i, len(e.Shape))
 		}
 
-		for _, p := range []planner.Point{e.Shape[0], e.Shape[len(e.Shape)-1]} {
+		for j, p := range e.Shape {
+			if j > 0 && p == e.Shape[j-1] {
+				continue
+			}
 			ways = append(ways, e.WayID)
 			lons = append(lons, p.Longitude)
 			lats = append(lats, p.Latitude)
 		}
+		ends[i] = len(ways)
 	}
 
-	// The provider retains the vertices between its trim points. Ignore
-	// only repeated copies of the same trace point.
-	trace := slices.Compact(slices.Clone(run[0].Shape))
-	points, err := s.runPoints(ctx, ways, lons, lats, trace[1:])
+	trace, err := s.runPoints(ctx, ways, lons, lats)
 	if err != nil {
 		return planner.RunMeasure{}, err
 	}
-
-	if !points[0].spans(points[1].vertex, len(trace)-1) {
-		return planner.RunMeasure{}, fmt.Errorf("%w: the trace does not span the measured entrance", planner.ErrNoLeastRun)
-	}
-
 	network, err := s.runNetwork(ctx, run[0].WayID)
 	if err != nil {
 		return planner.RunMeasure{}, err
 	}
+	return measureTrace(run, trace, ends, network)
+}
 
+// measureTrace anchors each edge after the first at the preceding
+// edge's proven node. A later exit may round onto an earlier one on
+// the same way. Only the ordered vertices can distinguish them.
+func measureTrace(run []planner.Edge, trace []runPoint, ends []int, network map[int64]runWay) (planner.RunMeasure, error) {
+	points := make([]runPoint, 0, 2*len(run))
+	var node int64
+	begin := 0
+	for i, e := range run {
+		edge := trace[begin:ends[i]]
+		begin = ends[i]
+		nodes := network[e.WayID].nodes
+		start := edge[0]
+		if i > 0 {
+			start.vertex = slices.Index(nodes, node)
+			if start.vertex < 0 || !start.matchesVertex(start.vertex) {
+				return planner.RunMeasure{}, fmt.Errorf("%w: edge %d misses the preceding node", planner.ErrNoLeastRun, i)
+			}
+			start.exactVertex = true
+		}
+		end, ok := start.traceEnd(edge[1:])
+		if !ok || end < 0 || end >= len(nodes) {
+			return planner.RunMeasure{}, fmt.Errorf("%w: edge %d has no unique ordered traversal", planner.ErrNoLeastRun, i)
+		}
+		points = append(points, start, runPoint{vertex: end})
+		node = nodes[end]
+	}
 	return measure(run, points, network)
 }
 
-// spans holds the trace checked backwards from the end to the
-// measured start. A trim inside a segment includes the next vertex.
-func (p runPoint) spans(end, steps int) bool {
-	if p.exactVertex {
-		return steps == max(end, p.vertex)-min(end, p.vertex)
-	}
-	if end > p.segment {
-		return steps == end-p.segment
-	}
-	return steps == p.segment+1-end
+// A repeated trace point can mean a stationary end snap. If the
+// adjacent source vertex could decode there too, the trace cannot
+// distinguish staying put from crossing that segment.
+func (p runPoint) matchesVertex(v int) bool {
+	index := int32(v + 1)
+	return slices.Contains(p.vertices, index) &&
+		!slices.Contains(p.vertices, index-1) && !slices.Contains(p.vertices, index+1)
 }
 
-func (s *Store) runPoints(ctx context.Context, ways []int64, lons, lats []float64, tail []planner.Point) ([]runPoint, error) {
-	x, y := make([]float64, len(tail)), make([]float64, len(tail))
-	for i, p := range tail {
-		x[i], y[i] = p.Longitude, p.Latitude
+// A trimmed edge may start inside a segment. Its first step then
+// reaches one of the segment's ends. Every further step, including
+// the exit, must advance one source vertex in the same direction.
+func (p runPoint) traceEnd(tail []runPoint) (int, bool) {
+	if len(tail) == 0 {
+		return p.vertex, p.exactVertex
 	}
-	rows, err := s.pool.Query(ctx, runPointsQuery, ways, lons, lats, config.NodeDisplacementDegrees, x, y)
+	end := -1
+	for _, dir := range []int{-1, 1} {
+		v := p.vertex
+		if !p.exactVertex {
+			v = p.segment
+			if dir < 0 {
+				v++
+			}
+		}
+		for _, step := range tail {
+			v += dir
+			if !step.matchesVertex(v) {
+				v = -1
+				break
+			}
+		}
+		if v >= 0 {
+			if end >= 0 {
+				return 0, false
+			}
+			end = v
+		}
+	}
+	return end, end >= 0
+}
+
+func (s *Store) runPoints(ctx context.Context, ways []int64, lons, lats []float64) ([]runPoint, error) {
+	rows, err := s.pool.Query(ctx, runPointsQuery, ways, lons, lats, config.NodeDisplacementDegrees)
 	if err != nil {
 		return nil, fmt.Errorf("placing the run on the access-marking tables: %w", err)
 	}
@@ -168,14 +210,10 @@ func (s *Store) runPoints(ctx context.Context, ways []int64, lons, lats []float6
 	for rows.Next() {
 		var index, vertex, segment int32
 		var point runPoint
-		var follows bool
-		if err := rows.Scan(&index, &vertex, &segment, &point.back, &point.ahead, &point.exactVertex, &point.segments, &point.vertices, &follows); err != nil {
+		if err := rows.Scan(&index, &vertex, &segment, &point.back, &point.ahead, &point.exactVertex, &point.segments, &point.vertices); err != nil {
 			return nil, fmt.Errorf("reading where the run lies: %w", err)
 		}
 
-		if !follows {
-			return nil, fmt.Errorf("%w: trace leaves the measured entrance way", planner.ErrNoLeastRun)
-		}
 		if index < 1 || int(index) > len(ways) || seen[index-1] || vertex < 1 || segment < 1 {
 			return nil, fmt.Errorf("%w: the tables placed point %d at vertex %d, segment %d", ErrUnchecked, index, vertex, segment)
 		}
