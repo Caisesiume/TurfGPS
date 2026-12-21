@@ -75,13 +75,30 @@ func TestRunEntryRequiresOneSegmentEndpoint(t *testing.T) {
 		want  int64
 	}{
 		{start, 0},
-		{runPoint{ahead: 0.8}, 1},
-		{runPoint{back: 0.8}, 2},
+		{runPoint{ahead: 0.8, uniqueVertex: true}, 1},
+		{runPoint{vertex: 1, back: 0.8, uniqueVertex: true}, 2},
+		{runPoint{vertex: 1, ahead: 0.8, uniqueVertex: true}, 0},
 		{runPoint{}, 0},
 	} {
 		got, err := measure(edges(1, 2), []runPoint{tc.first, at(2), at(0), at(1)}, network())
 		if err != nil || got.Entry != tc.want {
 			t.Errorf("start %+v gave entry %d (%v), want node %d", tc.first, got.Entry, err, tc.want)
+		}
+	}
+}
+
+// The lowest segment wins ties in access_run_points. A zero distance
+// on that segment alone cannot identify node 100 rather than 101.
+func TestRunEntryNeedsMoreThanTheNearestSegment(t *testing.T) {
+	t.Parallel()
+	n := map[int64]runWay{
+		6: {nodes: []int64{100, 20, 30, 101}, segments: []float64{10, 6, 8}, exits: []int64{20}},
+		7: {nodes: []int64{100, 40}, segments: []float64{10}, exits: []int64{40}},
+	}
+	for _, s := range []runPoint{{ahead: 10}, {segment: 2, back: 8}} {
+		got, err := measure(edges(6), []runPoint{s, at(1)}, n)
+		if err != nil || got.Entry != 0 {
+			t.Fatalf("nearest segment alone identified entry %d (%v), want no junction proof", got.Entry, err)
 		}
 	}
 }

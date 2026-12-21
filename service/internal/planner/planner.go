@@ -709,11 +709,12 @@ func (p *Planner) Plan(ctx context.Context, req Request) (Journey, error) {
 		return Journey{}, err
 	}
 
+	known := make(entrances)
 	legs := make([]Leg, 0, len(locations)-1)
 
 	for i := range len(locations) - 1 {
 		// Every location of a request is one the user entered (`RD-056`).
-		leg, err := p.checkedLeg(ctx, i, locations[i], locations[i+1], legEnds{fromEntered: true, toEntered: true})
+		leg, err := p.checkedLeg(ctx, i, locations[i], locations[i+1], legEnds{fromEntered: true, toEntered: true}, known)
 		if err != nil {
 			return Journey{}, err
 		}
@@ -780,7 +781,7 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 		return Leg{}, err
 	}
 
-	leg, err := p.checkedLeg(ctx, 0, from.At, to.At, legEnds{fromEntered: from.EnteredByUser, toEntered: to.EnteredByUser})
+	leg, err := p.checkedLeg(ctx, 0, from.At, to.At, legEnds{fromEntered: from.EnteredByUser, toEntered: to.EnteredByUser}, make(entrances))
 	if err != nil {
 		return Leg{}, err
 	}
@@ -813,18 +814,19 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 // found no route (ErrNoRoute) between two locations the user entered, and
 // said that it kept off no road but the ones the places were found on
 // (noRouteShown), where the leg is warned instead (warnedLeg).
-func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends legEnds) (Leg, error) {
-	var known entrances
+func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends legEnds, known entrances) (Leg, error) {
+	locations := [2]Point{from, to}
 	ask := func(avoid []Point) (answer, error) {
 		var excluded [][]int64
-		if len(avoid) != 0 && len(known.ways) != 0 {
+		start, end := known[from].ways, known[to].ways
+		if len(avoid) != 0 && (len(start) != 0 || len(end) != 0) {
 			var err error
 			excluded, err = excludedWays(ctx, p.routing, avoid)
 			if err != nil {
 				return answer{}, err
 			}
 			for _, ways := range excluded {
-				if slices.ContainsFunc(ways, func(w int64) bool { return known.ways[w] }) {
+				if slices.ContainsFunc(ways, func(w int64) bool { return start[w] || end[w] }) {
 					return answer{}, errUnproven
 				}
 			}
@@ -839,7 +841,8 @@ func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends le
 		if err != nil {
 			return answer{}, err
 		}
-		return a, known.observe(a)
+		err = known.observe(locations, &a, len(avoid) != 0)
+		return a, err
 	}
 
 	shown := func(av avoidance, failure *routeFailure) error {
@@ -878,7 +881,11 @@ func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends le
 			}
 
 			return Leg{}, refusal
-		case refusal != nil && errors.Is(err, errUnproven):
+		case errors.Is(err, errUnproven):
+			if refusal == nil {
+				// This leg's first answer conflicts with a previous leg.
+				return Leg{}, fmt.Errorf("leg %d is %w: inconsistent entrance", i, ErrAccessUnchecked)
+			}
 			if len(a.edges) != 0 { // the retry was sent, but lost an entrance
 				refusal.Avoided = attempt
 			}
@@ -938,8 +945,8 @@ type answer struct {
 	refused []Crossing
 	places  []place
 
-	// runRefused says a refused crossing lies on the run at a location the
-	// user entered, which was not admitted.
+	// runRefused prevents warning an answer with an inadmissible run
+	// or one missing a known entrance.
 	runRefused bool
 }
 

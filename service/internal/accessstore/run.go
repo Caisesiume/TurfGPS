@@ -36,15 +36,28 @@ import (
 // one node twice (a closed way, whose direction its nodes cannot tell) is not
 // placed, and so not admitted.
 
-// runNetworkQuery and runPointsQuery are the migration's two statements.
+// access_run_points breaks ties by position in the way. Only identify
+// an entry node when the snap is exactly that vertex and no other
+// segment also passes through it. A collapsed adjacent segment would
+// put two nodes there too. Keep this proof separate from run lengths.
 const (
 	runNetworkQuery = `
 SELECT network_way, network_nodes, segment_metres, exit_nodes
   FROM public.access_run_network($1::bigint)`
 
 	runPointsQuery = `
-SELECT point_index, vertex, segment, metres_back, metres_ahead
-  FROM public.access_run_points($1::bigint[], $2::double precision[], $3::double precision[])`
+SELECT p.point_index, p.vertex, p.segment, p.metres_back, p.metres_ahead,
+       CASE WHEN p.point_index = 1 THEN
+            ST_Equals(ST_PointN(w.geom::geometry, p.vertex), x.pt)
+            AND NOT EXISTS (
+                SELECT 1 FROM ST_DumpSegments(w.geom::geometry) AS d
+                 WHERE CASE WHEN d.path[1] IN (p.vertex - 1, p.vertex)
+                            THEN ST_IsClosed(d.geom)
+                            ELSE ST_Intersects(d.geom, x.pt) END)
+            ELSE false END
+  FROM public.access_run_points($1::bigint[], $2::double precision[], $3::double precision[]) AS p
+  JOIN public.access_way w ON w.way_id = ($1::bigint[])[1]
+ CROSS JOIN (SELECT ST_SetSRID(ST_MakePoint(($2::double precision[])[1], ($3::double precision[])[1]), 4326) AS pt) x`
 )
 
 // runWay is one marked way of the network a run may travel.
@@ -57,9 +70,10 @@ type runWay struct {
 // runPoint is where one point lies on its way: the nearest vertex, and the
 // nearest segment with the lengths from its ends. Indices are zero-based.
 type runPoint struct {
-	vertex      int
-	segment     int
-	back, ahead float64
+	vertex       int
+	segment      int
+	back, ahead  float64
+	uniqueVertex bool
 }
 
 // Run measures a leg's run at a location the user entered.
@@ -111,9 +125,10 @@ func (s *Store) runPoints(ctx context.Context, ways []int64, lons, lats []float6
 		var (
 			index, vertex, segment int32
 			back, ahead            float64
+			uniqueVertex           bool
 		)
 
-		if err := rows.Scan(&index, &vertex, &segment, &back, &ahead); err != nil {
+		if err := rows.Scan(&index, &vertex, &segment, &back, &ahead, &uniqueVertex); err != nil {
 			return nil, fmt.Errorf("reading where the run lies: %w", err)
 		}
 
@@ -122,7 +137,7 @@ func (s *Store) runPoints(ctx context.Context, ways []int64, lons, lats []float6
 		}
 
 		seen[index-1] = true
-		points[index-1] = runPoint{vertex: int(vertex) - 1, segment: int(segment) - 1, back: back, ahead: ahead}
+		points[index-1] = runPoint{vertex: int(vertex) - 1, segment: int(segment) - 1, back: back, ahead: ahead, uniqueVertex: uniqueVertex}
 	}
 
 	if err := rows.Err(); err != nil {
@@ -247,14 +262,14 @@ func measure(run []planner.Edge, points []runPoint, network map[int64]runWay) (p
 		return planner.RunMeasure{}, err
 	}
 
-	// The first point can fall anywhere on the segment. Only an exact
-	// endpoint identifies a junction. A zero-length segment is ambiguous.
 	var entry int64
-	switch {
-	case first.back == 0 && first.ahead > 0:
-		entry = start.nodes[first.segment]
-	case first.ahead == 0 && first.back > 0:
-		entry = start.nodes[first.segment+1]
+	if first.uniqueVertex {
+		switch {
+		case first.vertex == first.segment && first.back == 0 && first.ahead > 0:
+			entry = start.nodes[first.segment]
+		case first.vertex == first.segment+1 && first.ahead == 0 && first.back > 0:
+			entry = start.nodes[first.segment+1]
+		}
 	}
 
 	return planner.RunMeasure{Marked: marked, Least: least, LeastWays: leastWays, Entry: entry, Exit: exit}, nil

@@ -40,6 +40,46 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
+// #337. The two ends of the first way are distinct nodes at the same
+// coordinates. The second way has just one node there. Exercise the
+// actual placement query on the job's disposable access tables.
+func TestRunEntryAtOverlappingNodes(t *testing.T) {
+	fx := setUp(t)
+	t.Cleanup(func() { fx.load(t) })
+	ctx := t.Context()
+	const base int64 = 800000000000000001
+	for i, tc := range []struct {
+		name, line string
+		unique     bool
+	}{
+		{"two levels", "11 57,11.001 57,11.001 57.001,11 57", false},
+		{"unique", "11 57,11.001 57,11.001 57.001,11 57.001", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := base + int64(i)*4
+			_, err := fx.pool.Exec(ctx, `
+				INSERT INTO public.access_way(way_id, access, geom, nodes)
+				VALUES ($1, 'private', ST_GeogFromText($2), $3)`,
+				first, "SRID=4326;LINESTRING("+tc.line+")", []int64{first, first + 1, first + 2, first + 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fx.pool.Exec(ctx, `INSERT INTO public.access_way_exit(way_id,node_id) VALUES ($1,$2)`, first, first+1); err != nil {
+				t.Fatal(err)
+			}
+			run := []planner.Edge{{WayID: first, Shape: []planner.Point{{Longitude: 11, Latitude: 57}, {Longitude: 11.001, Latitude: 57}}}}
+			got, err := fx.store.Run(ctx, run)
+			var want int64
+			if tc.unique {
+				want = first
+			}
+			if err != nil || got.Entry != want {
+				t.Fatalf("entry %d (%v), want %d", got.Entry, err, want)
+			}
+		})
+	}
+}
+
 // testAvoidance is this test's avoidance bound, not the service's, which the
 // deployment configures (`config.LoadAccessAvoidance`). No case here needs
 // more than one or two answers avoided; the bound only stops a provider that

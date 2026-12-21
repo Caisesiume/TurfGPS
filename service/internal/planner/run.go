@@ -175,41 +175,55 @@ func (p *Planner) checkRuns(ctx context.Context, a *answer, ends legEnds) error 
 	return nil
 }
 
-// A retry must reach the same point on the same marked way, or use
-// another measured exit at a shared node. Coordinates alone cannot
-// distinguish roads crossing at different levels.
+// One journey's evidence, indexed by requested location. The same
+// intermediate must be reachable on arrival and departure. Keep even
+// an unmarked end: a later private run contradicts a previously clear
+// entrance and would invalidate earlier warning candidates too.
+type entrances map[Point]entrance
+
 type entrance struct {
 	point     Point
 	way, node int64
+	ways      map[int64]bool
 }
 
-// Keep all required ways across retries and warning searches.
-type entrances struct {
-	at   [2]entrance
-	ways map[int64]bool
-}
-
-func (e *entrances) observe(a answer) error {
+func (e entrances) observe(locations [2]Point, a *answer, retry bool) error {
 	for side, point := range [2]Point{a.shape[0], a.shape[len(a.shape)-1]} {
-		run, known := a.runs[side], e.at[side]
-		if len(run.ways) == 0 {
-			if known.way != 0 {
+		run, loc := a.runs[side], locations[side]
+		var way int64
+		if len(run.ways) != 0 {
+			way = run.ways[0]
+		}
+
+		known, seen := e[loc]
+		switch {
+		case !seen:
+			known = entrance{point: point, way: way, node: run.entry}
+		case known.way == 0 && way == 0:
+			// Without a marked run the existing end tolerance governs.
+			continue
+		case known.way != 0 && way == 0 && !retry && len(a.refused) != 0:
+			// A refused first answer may miss the previous leg's entrance.
+			// Keep its transit exclusions for a retry, but never warn it
+			// or replace the driveway that retry must protect.
+			a.runRefused = true
+			continue
+		case point != known.point:
+			return errUnproven
+		case known.way != way:
+			// Switching marked ways requires a shared, proven junction.
+			if way == 0 || known.way == 0 || run.entry <= 0 || run.entry != known.node {
 				return errUnproven
 			}
-			continue
 		}
-		way := run.ways[0]
-		if known.way == 0 {
-			e.at[side] = entrance{point: point, way: way, node: run.entry}
-		} else if point != known.point || (way != known.way && (run.entry <= 0 || run.entry != known.node)) {
-			return errUnproven
-		}
-		if e.ways == nil {
-			e.ways = make(map[int64]bool)
+
+		if way != 0 && known.ways == nil {
+			known.ways = make(map[int64]bool)
 		}
 		for _, w := range run.ways {
-			e.ways[w] = true
+			known.ways[w] = true
 		}
+		e[loc] = known
 	}
 	return nil
 }

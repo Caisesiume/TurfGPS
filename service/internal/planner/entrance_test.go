@@ -120,6 +120,119 @@ func TestEntranceWarning(t *testing.T) {
 	}
 }
 
+// A newly marked run contradicts a previously clear entrance, even at
+// the same coordinates. An earlier warning cannot survive that conflict.
+func TestEntranceInitiallyUnmarked(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		paths [][]int64
+		clear bool
+	}{
+		{"departure", [][]int64{{1, 8, 3}, {7, 2}}, false},
+		{"arrival", [][]int64{{3, 8, 1}, {2, 7}}, false},
+		{"previous warning", [][]int64{{1, 8, 3}, {7, 9, 3}}, false},
+		{"ordinary drift", [][]int64{{1, 8, 3}, {2}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, drift := range []float64{0, 0.1} {
+				table := &tableFake{marked: map[int64]bool{7: true}, barriers: map[int64][]int64{8: {45}, 9: {60}}, run: admitted(1, 7)}
+				plan := func() *Planner {
+					n := &network{table: table, connections: tc.paths}
+					return plannerOn(t, &shifted{RoutingProvider: n, from: 2, metres: drift}, table, EndsWithin(1), AvoidUpTo(3))
+				}
+				j, err := plan().Plan(t.Context(), Request{Origin: home, Destination: shops})
+				l, legErr := plan().PlanLeg(t.Context(), LegEnd{At: home, EnteredByUser: true}, LegEnd{At: shops, EnteredByUser: true})
+				if tc.clear {
+					if err != nil || legErr != nil || len(j.Legs) != 1 || j.Legs[0].Warned || l.Warned || !slices.Equal(wayIDs(l.Edges), []int64{2}) {
+						t.Errorf("public drift %g refused or warned: %v, %v", drift, err, legErr)
+					}
+				} else if !errors.Is(err, ErrCrossesMarking) || !errors.Is(legErr, ErrCrossesMarking) || len(j.Legs) != 0 || len(l.Edges) != 0 {
+					t.Errorf("drift %g gave Plan %v (%v), PlanLeg %v (%v), want refusal", drift, waysOf(j.Legs), err, wayIDs(l.Edges), legErr)
+				}
+			}
+		})
+	}
+}
+
+func TestEntranceFirstSeenDuringNarrowing(t *testing.T) {
+	t.Parallel()
+	table := &tableFake{marked: map[int64]bool{7: true}, barriers: barrierOn(8), run: admitted(1, 7)}
+	routing := &stepped{table: table, steps: [][]int64{{1, 8, 3}, nil, {7, 2}}}
+	j, err := plannerOn(t, routing, table, AvoidUpTo(3)).Plan(t.Context(), Request{Origin: home, Destination: shops})
+	if !errors.Is(err, ErrCrossesMarking) || len(j.Legs) != 0 {
+		t.Fatalf("got %v (%v), want refusal after conflicting endpoint evidence", waysOf(j.Legs), err)
+	}
+}
+
+type viaDriveway struct{ *network }
+
+func (v viaDriveway) Route(ctx context.Context, from, to Point, avoid []Point) (Route, error) {
+	if to == home {
+		return Route{Edges: lineOf(from, to, []int64{3, 7})}, nil
+	}
+	return v.network.Route(ctx, from, to, avoid)
+}
+
+// The first departure misses the driveway. It may prompt a safe retry,
+// but must never become the warning if avoidance fails.
+func TestEntranceIntermediateRetry(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		spill    map[int64][]int64
+		paths    [][]int64
+		requests int
+	}{
+		{"safe retry", nil, [][]int64{{1, 8, 3}, {7, 3}, {2}}, 2},
+		{"spill", map[int64][]int64{8: {7}}, [][]int64{{1, 8, 3}, {7, 3}, {2}}, 1},
+		{"no route", nil, [][]int64{{1, 8, 3}}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := &tableFake{marked: map[int64]bool{7: true}, barriers: map[int64][]int64{8: {45}, 9: {60}}, run: admitted(1, 7)}
+			n := &network{table: table, connections: tc.paths, spill: tc.spill}
+			j, err := plannerOn(t, viaDriveway{n}, table, EndsWithin(1), AvoidUpTo(3)).Plan(t.Context(), Request{Origin: gateVia, Intermediates: []Point{home}, Destination: shops})
+			if len(n.asked) != tc.requests {
+				t.Errorf("got %d departure requests, want %d", len(n.asked), tc.requests)
+			}
+			if tc.name == "safe retry" {
+				if err != nil || len(j.Legs) != 2 || !slices.Equal(wayIDs(j.Legs[1].Edges), []int64{7, 3}) {
+					t.Fatalf("got %v (%v), want departure via 7", waysOf(j.Legs), err)
+				}
+			} else if !errors.Is(err, ErrCrossesMarking) || len(j.Legs) != 0 {
+				t.Fatalf("got %v (%v), want refusal at the intermediate", waysOf(j.Legs), err)
+			}
+		})
+	}
+}
+
+func TestEntranceAcrossLegs(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		steps [][]int64
+		want  int
+	}{
+		{"lost driveway", [][]int64{{3, 7}, {1, 2}}, 2},
+		{"earlier unmarked", [][]int64{{3, 1}, {7, 2}}, 2},
+		{"earlier warning", [][]int64{{3, 8, 1}, nil, nil, {7, 2}}, 4},
+		{"shared driveway", [][]int64{{3, 7}, {7, 2}}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := &tableFake{marked: map[int64]bool{7: true}, barriers: barrierOn(8), run: admitted(1, 7)}
+			routing := &stepped{table: table, steps: tc.steps}
+			j, err := plannerOn(t, routing, table, EndsWithin(1), AvoidUpTo(3)).Plan(t.Context(), Request{Origin: home, Intermediates: []Point{{Latitude: 57, Longitude: 11.05}}, Destination: shops})
+			if tc.name == "shared driveway" {
+				if err != nil || len(j.Legs) != 2 {
+					t.Fatalf("shared entrance refused: %v", err)
+				}
+			} else if err == nil || len(j.Legs) != 0 || len(routing.asked) != tc.want {
+				t.Fatalf("got %v after %d requests (%v), want refusal at the intermediate", waysOf(j.Legs), len(routing.asked), err)
+			}
+		})
+	}
+}
+
 func TestEntranceProof(t *testing.T) {
 	t.Parallel()
 	for _, test := range []string{"opaque", "failed", "empty", "short", "invalid", "unmeasured", "later retry", "narrowing", "narrowing failure"} {
