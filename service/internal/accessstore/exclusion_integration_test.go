@@ -40,43 +40,182 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
-// #337. The two ends of the first way are distinct nodes at the same
-// coordinates. The second way has just one node there. Exercise the
-// actual placement query on the job's disposable access tables.
+// Exercise the real access_run_points tie-break and candidate query on
+// the disposable CI tables. The last segment may round onto the start
+// even when neither of its vertices rounds there (#337).
 func TestRunEntryAtOverlappingNodes(t *testing.T) {
 	fx := setUp(t)
 	t.Cleanup(func() { fx.load(t) })
 	ctx := t.Context()
 	const base int64 = 800000000000000001
+	if _, err := fx.pool.Exec(ctx, `
+		WITH gate AS (
+			INSERT INTO public.access_barrier(node_id, barrier, access, geom)
+			VALUES (45, 'gate', 'private', ST_GeogFromText('SRID=4326;POINT(10.999 57.001)'))
+			RETURNING node_id)
+		INSERT INTO public.access_barrier_way(way_id,node_id) SELECT 8,node_id FROM gate`); err != nil {
+		t.Fatal(err)
+	}
+	add := func(t *testing.T, id int64, line string, nodes ...int64) {
+		t.Helper()
+		_, err := fx.pool.Exec(ctx, `
+				INSERT INTO public.access_way(way_id, access, geom, nodes)
+				VALUES ($1::bigint, 'private', ST_GeogFromText($2::text), $3::bigint[])`,
+			id, "SRID=4326;LINESTRING("+line+")", nodes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fx.pool.Exec(ctx, `INSERT INTO public.access_way_exit(way_id,node_id) VALUES ($1,$2)`, id, nodes[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(id int64, from, to float64) (planner.RunMeasure, error) {
+		return fx.store.Run(ctx, []planner.Edge{{WayID: id, Shape: []planner.Point{{Longitude: from, Latitude: 57}, {Longitude: to, Latitude: 57}}}})
+	}
 	for i, tc := range []struct {
 		name, line string
-		unique     bool
+		start      float64
+		want       string
 	}{
-		{"two levels", "11 57,11.001 57,11.001 57.001,11 57", false},
-		{"unique", "11 57,11.001 57,11.001 57.001,11 57.001", true},
+		{"two levels", "11 57,11.001 57,11.001 57.001,11 57", 11, "refuse"},
+		{"rounded endpoint", "11 57,11.001 57,11.001 57.001,11 57.0000002", 11, "refuse"},
+		{"rounded segment", "11 57,11.001 57,11.001 57.0000002,10.999 57.0000002", 11, "refuse"},
+		{"exact overlapping interiors", "11 57,11.001 57,11.001 57,11 57", 11.0005, "refuse"},
+		{"overlapping interiors", "11 57,11.001 57,11.001 57.0000002,11 57.0000002", 11.0005, "refuse"},
+		{"collapsed adjacent nodes", "11 57,11.0000002 57,11.001 57.001,11 57.001", 11, "refuse"},
+		{"unique vertex", "11 57,11.001 57,11.001 57.001,11 57.001", 11, "shared"},
+		{"unique interior", "11 57,11.001 57,11.001 57.001,11 57.001", 11.0005, "interior"},
+		{"rounded interior", "11 57.0000002,11.001 57.0000002,11.001 57.001,11 57.001", 11.0005, "interior"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			first := base + int64(i)*4
-			_, err := fx.pool.Exec(ctx, `
-				INSERT INTO public.access_way(way_id, access, geom, nodes)
-				VALUES ($1, 'private', ST_GeogFromText($2), $3)`,
-				first, "SRID=4326;LINESTRING("+tc.line+")", []int64{first, first + 1, first + 2, first + 3})
-			if err != nil {
-				t.Fatal(err)
+			first := base + int64(i)*5
+			add(t, first, tc.line, first, first+1, first+2, first+3)
+			got, err := run(first, tc.start, 11.001)
+			switch tc.want {
+			case "refuse":
+				if !errors.Is(err, planner.ErrNoLeastRun) {
+					t.Fatalf("ambiguous placement gave %+v (%v), want ErrNoLeastRun", got, err)
+				}
+			case "interior":
+				if err != nil || got.Entry != 0 || got.EntrySegment != 1 {
+					t.Fatalf("interior gave %+v (%v), want segment 1 alone", got, err)
+				}
 			}
-			if _, err := fx.pool.Exec(ctx, `INSERT INTO public.access_way_exit(way_id,node_id) VALUES ($1,$2)`, first, first+1); err != nil {
-				t.Fatal(err)
+			start := planner.Point{Longitude: tc.start, Latitude: 57}
+			if tc.want == "interior" {
+				checkEntranceReplay(t, fx, first, start, true, true)
 			}
-			run := []planner.Edge{{WayID: first, Shape: []planner.Point{{Longitude: 11, Latitude: 57}, {Longitude: 11.001, Latitude: 57}}}}
-			got, err := fx.store.Run(ctx, run)
-			var want int64
-			if tc.unique {
-				want = first
+			if tc.want == "shared" || tc.name == "two levels" || tc.name == "rounded endpoint" {
+				add(t, first+4, "11 57,10.999 57", first, first+4)
+				checkEntranceReplay(t, fx, first, start, tc.want == "shared", false)
 			}
-			if err != nil || got.Entry != want {
-				t.Fatalf("entry %d (%v), want %d", got.Entry, err, want)
+			if tc.want == "shared" {
+				other, otherErr := run(first+4, 11, 10.999)
+				if err != nil || otherErr != nil || got.Entry != first || other.Entry != first {
+					t.Fatalf("shared node %d gave entries %d (%v), %d (%v)", first, got.Entry, err, other.Entry, otherErr)
+				}
+				var lengths []float64
+				if err := fx.pool.QueryRow(ctx, `SELECT segment_metres FROM public.access_run_network($1::bigint) WHERE network_way = $1::bigint`, first).Scan(&lengths); err != nil {
+					t.Fatal(err)
+				}
+				last := planner.Point{Longitude: 11, Latitude: 57.001}
+				bend := planner.Point{Longitude: 11.001, Latitude: 57.001}
+				exit := planner.Point{Longitude: 11.001, Latitude: 57}
+				trace := func(points ...planner.Point) (planner.RunMeasure, error) {
+					return fx.store.Run(ctx, []planner.Edge{{WayID: first, Shape: points}})
+				}
+				back, err := trace(last, bend, exit)
+				if err != nil || back.Entry != first+3 || got.Marked != lengths[0] || back.Marked != lengths[2]+lengths[1] || back.Least != back.Marked {
+					t.Errorf("direct %+v, bent %+v (%v), segments %v", got, back, err, lengths)
+				}
+				for _, shape := range [][]planner.Point{{last, exit}, {last, start, exit}, {start, bend, exit}} {
+					if m, err := trace(shape...); !errors.Is(err, planner.ErrNoLeastRun) {
+						t.Errorf("wrong bend %v measured %+v (%v)", shape, m, err)
+					}
+				}
 			}
 		})
+	}
+}
+
+// Replay decoded shapes against the real PostGIS Crossings and Run.
+// The disposable additions aren't part of the extract's publication.
+type entranceReplay struct {
+	planner.AccessMarkings
+	tiles   string
+	answers [][]planner.Edge
+	calls   int
+}
+
+func (r *entranceReplay) CurrentLoad(context.Context) (planner.AccessLoad, error) {
+	return planner.AccessLoad{ID: 1, SHA256: r.tiles}, nil
+}
+
+func (r *entranceReplay) Route(context.Context, planner.Point, planner.Point, []planner.Point) (planner.Route, error) {
+	r.calls++
+	if r.calls > len(r.answers) {
+		return planner.Route{}, errors.New("unexpected entrance retry")
+	}
+	return planner.Route{Edges: r.answers[r.calls-1]}, nil
+}
+
+func (*entranceReplay) Excluded(context.Context, []planner.Point) ([][]int64, error) {
+	return [][]int64{{8}}, nil
+}
+
+func checkEntranceReplay(t *testing.T, fx *fixture, first int64, start planner.Point, allowed, interior bool) {
+	t.Helper()
+	exit := planner.Point{Longitude: 11.001, Latitude: 57}
+	bend := planner.Point{Longitude: 11.001, Latitude: 57.001}
+	other := planner.Point{Longitude: 10.999, Latitude: 57}
+	gate := planner.Point{Longitude: 10.999, Latitude: 57.001}
+	dest := planner.Point{Longitude: 11.002, Latitude: 57}
+	origin := planner.Point{Longitude: 11.003, Latitude: 57}
+	edge := func(id int64, points ...planner.Point) planner.Edge { return planner.Edge{WayID: id, Shape: points} }
+	out := edge(first, start, exit)
+	if !allowed {
+		// 101 rounds onto 100. Only 101 → 30 → 20 → 100 is drivable.
+		out = edge(first, start, bend, exit)
+		if got, err := fx.store.Run(t.Context(), []planner.Edge{out}); !errors.Is(err, planner.ErrNoLeastRun) {
+			t.Fatalf("bent trace measured %+v (%v), want refusal", got, err)
+		}
+	}
+	for _, path := range []string{"adjacent", "Plan", "PlanLeg"} {
+		if interior && path != "adjacent" {
+			continue
+		}
+		req := planner.Request{Origin: start, Destination: dest}
+		initial := []planner.Edge{edge(first+4, start, other), edge(8, other, gate), edge(3, gate, dest)}
+		wantCalls := 2
+		if path == "adjacent" {
+			req.Origin, req.Intermediates = origin, []planner.Point{start}
+			initial = []planner.Edge{edge(3, origin, exit), edge(first, exit, start)}
+			if !allowed {
+				wantCalls = 1 // already ambiguous on arrival
+			}
+		}
+		r := &entranceReplay{AccessMarkings: fx.store, tiles: fx.tiles, answers: [][]planner.Edge{initial, {out, edge(2, exit, dest)}}}
+		p, err := planner.New(r, heldCopy{}, r, tilesFrom(fx.tiles), planner.EndsWithin(1), planner.AvoidUpTo(testAvoidance))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var last planner.Leg
+		if path == "PlanLeg" {
+			last, err = p.PlanLeg(t.Context(), planner.LegEnd{At: start, EnteredByUser: true}, planner.LegEnd{At: dest, EnteredByUser: true})
+		} else {
+			var j planner.Journey
+			j, err = p.Plan(t.Context(), req)
+			if len(j.Legs) != 0 {
+				last = j.Legs[len(j.Legs)-1]
+			}
+		}
+		ok := errors.Is(err, planner.ErrCrossesMarking) && len(last.Edges) == 0
+		if allowed {
+			ok = err == nil && len(last.Edges) == 2 && last.Edges[0].WayID == first && !last.Warned
+		}
+		if !ok || r.calls != wantCalls {
+			t.Errorf("%s returned %+v (%v) after %d requests, want allowed=%t after %d", path, last, err, r.calls, allowed, wantCalls)
+		}
 	}
 }
 

@@ -524,8 +524,13 @@ type RunMeasure struct {
 	LeastWays []int64
 
 	// Entry identifies the OSM node at the start of the measured run.
-	// Zero means the start cannot be identified as a single node.
+	// Only a unique shared node can connect different marked ways.
 	Entry int64
+
+	// EntrySegment is the one-based segment on the first way for a
+	// uniquely placed snap away from a junction. Exactly one of Entry
+	// and EntrySegment must be positive. Neither means unverified.
+	EntrySegment int
 
 	// Exit is the node the run ends at, where it meets the unmarked way: an
 	// exit of the run's last way. A marked barrier the first edge after the

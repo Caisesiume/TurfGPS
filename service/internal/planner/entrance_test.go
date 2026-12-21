@@ -41,7 +41,7 @@ func TestEntranceOverlong(t *testing.T) {
 	t.Parallel()
 	for _, spill := range []int64{0, 8, 6} {
 		table := &tableFake{marked: map[int64]bool{8: true, 7: true, 6: true}, run: func(run []Edge) (RunMeasure, error) {
-			m := RunMeasure{Marked: 1, Least: 1, LeastWays: []int64{8, 6}}
+			m := RunMeasure{EntrySegment: 1, Marked: 1, Least: 1, LeastWays: []int64{8, 6}}
 			if run[len(run)-1].WayID == 7 {
 				m.Marked = 2
 			}
@@ -62,6 +62,61 @@ func TestEntranceOverlong(t *testing.T) {
 	}
 }
 
+// Equal rounded points on one way can identify different levels.
+// The run must place each end consistently throughout the search.
+func TestEntranceSameWay(t *testing.T) {
+	t.Parallel()
+	node := RunMeasure{Entry: 100}
+	interior := RunMeasure{EntrySegment: 1}
+	for _, tc := range []struct {
+		name        string
+		first, next RunMeasure
+		allow       bool
+	}{
+		{"ambiguous", RunMeasure{}, RunMeasure{}, false},
+		{"lost evidence", node, RunMeasure{}, false},
+		{"different node", node, RunMeasure{Entry: 101}, false},
+		{"different segment", interior, RunMeasure{EntrySegment: 3}, false},
+		{"node to interior", node, interior, false},
+		{"interior", interior, interior, true},
+		{"same node", node, node, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, path := range []string{"adjacent", "retry", "narrow"} {
+				t.Run(path, func(t *testing.T) {
+					calls := 0
+					m := &tableFake{marked: map[int64]bool{6: true}, barriers: barrierOn(8), run: func([]Edge) (RunMeasure, error) {
+						calls++
+						if calls == 1 {
+							return tc.first, nil
+						}
+						return tc.next, nil
+					}}
+					req := Request{Origin: home, Destination: shops}
+					steps := [][]int64{{6, 8, 3}, {6, 2}}
+					switch path {
+					case "adjacent":
+						req.Origin = gateVia
+						req.Intermediates = []Point{home}
+						steps = [][]int64{{3, 6}, {6, 2}}
+					case "narrow":
+						steps = [][]int64{{6, 8, 3}, nil, {6, 2}}
+					}
+					routing := &stepped{table: m, steps: steps}
+					j, err := plannerOn(t, routing, m, AvoidUpTo(3), EndsWithin(1)).Plan(t.Context(), req)
+					if tc.allow {
+						if err != nil || len(j.Legs) == 0 || !slices.Equal(wayIDs(j.Legs[len(j.Legs)-1].Edges), []int64{6, 2}) {
+							t.Errorf("valid placement lost: %v (%v)", waysOf(j.Legs), err)
+						}
+					} else if err == nil || len(j.Legs) != 0 {
+						t.Errorf("inconsistent placement served %v (%v), want no leg", waysOf(j.Legs), err)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestEntranceAlternative(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -73,14 +128,18 @@ func TestEntranceAlternative(t *testing.T) {
 		{"same point and measured exit", []int64{6, 2}, false, true},
 		{"same point but separate node", []int64{5, 2}, false, false},
 		{"unknown node", []int64{4, 2}, false, false},
+		{"interior on different way", []int64{12, 2}, false, false},
 		{"no run", []int64{2}, false, false},
 		{"different snap", []int64{6, 2}, true, false},
 		{"shift on same way", []int64{7, 2}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			nodes := map[int64]int64{7: 100, 6: 100, 5: 101}
-			table := &tableFake{marked: map[int64]bool{4: true, 5: true, 6: true, 7: true}, barriers: barrierOn(8), run: func(run []Edge) (RunMeasure, error) {
+			table := &tableFake{marked: map[int64]bool{12: true, 4: true, 5: true, 6: true, 7: true}, barriers: barrierOn(8), run: func(run []Edge) (RunMeasure, error) {
 				w := run[0].WayID
+				if w == 12 {
+					return RunMeasure{Marked: 1, Least: 1, LeastWays: []int64{w}, EntrySegment: 1}, nil
+				}
 				return RunMeasure{Marked: 1, Least: 1, LeastWays: []int64{w}, Entry: nodes[w]}, nil
 			}}
 			n := &network{table: table, connections: [][]int64{{7, 8, 3}, tc.next}}

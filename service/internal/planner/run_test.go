@@ -115,14 +115,14 @@ func plannerOn(t *testing.T, routing RoutingProvider, table *tableFake, opts ...
 
 func admitted(least float64, ways ...int64) func([]Edge) (RunMeasure, error) {
 	return func(run []Edge) (RunMeasure, error) {
-		return RunMeasure{Marked: least, Least: least, LeastWays: ways}, nil
+		return RunMeasure{EntrySegment: 1, Marked: least, Least: least, LeastWays: ways}, nil
 	}
 }
 
 // exitingAt is admitted, the run ending at the exit node given.
 func exitingAt(exit int64, least float64, ways ...int64) func([]Edge) (RunMeasure, error) {
 	return func(run []Edge) (RunMeasure, error) {
-		return RunMeasure{Marked: least, Least: least, LeastWays: ways, Exit: exit}, nil
+		return RunMeasure{EntrySegment: 1, Marked: least, Least: least, LeastWays: ways, Exit: exit}, nil
 	}
 }
 
@@ -319,10 +319,10 @@ func TestARunLongerThanTheLeastIsAvoidedOffItsOtherWays(t *testing.T) {
 	routing := &stepped{steps: [][]int64{{8, 7, 2}, {8, 1, 2}}}
 	table := &tableFake{marked: map[int64]bool{8: true, 7: true}, run: func(run []Edge) (RunMeasure, error) {
 		if wayIDs(run)[len(run)-1] == 7 {
-			return RunMeasure{Marked: 300, Least: 100, LeastWays: []int64{8}}, nil
+			return RunMeasure{Marked: 300, Least: 100, EntrySegment: 1, LeastWays: []int64{8}}, nil
 		}
 
-		return RunMeasure{Marked: 100, Least: 100, LeastWays: []int64{8}}, nil
+		return RunMeasure{Marked: 100, Least: 100, EntrySegment: 1, LeastWays: []int64{8}}, nil
 	}}
 
 	journey, err := plannerOn(t, routing, table, AvoidUpTo(2)).Plan(t.Context(), Request{Origin: home, Destination: shops})

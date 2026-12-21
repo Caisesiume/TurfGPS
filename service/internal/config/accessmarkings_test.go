@@ -79,7 +79,7 @@ func TestABarrierToleranceAtOrAboveTheFloorIsTakenUnchanged(t *testing.T) {
 // every latitude, measured with the spheroid's own radii rather than the bound
 // the derivation uses for them; and at least the farthest the whole chain of
 // roundings can, steps 1 to 4 summed per axis from their quanta here rather
-// than read from nodeDisplacementDegrees, so a step dropped from that sum
+// than read from NodeDisplacementDegrees, so a step dropped from that sum
 // fails here. The derivation is on the constant.
 func TestTheFloorCoversTheShapeEncodingAtEveryLatitude(t *testing.T) {
 	t.Parallel()

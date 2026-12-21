@@ -47,8 +47,9 @@ type legEnds struct {
 // established, where the driver can take another way out. The first
 // way is always the one the provider placed the entered end on.
 type accessRun struct {
-	entry int64
-	ways  []int64
+	entry   int64
+	segment int
+	ways    []int64
 }
 
 // checkRuns records which crossings refuse the answer, what to avoid
@@ -102,7 +103,11 @@ func (p *Planner) checkRuns(ctx context.Context, a *answer, ends legEnds) error 
 			continue
 		}
 
-		access.entry = measure.Entry
+		// Require exactly one positive placement, even on the same way.
+		if measure.Entry < 0 || measure.EntrySegment < 0 || (measure.Entry == 0) == (measure.EntrySegment == 0) {
+			continue
+		}
+		access.entry, access.segment = measure.Entry, measure.EntrySegment
 		if measure.Marked > measure.Least {
 			// Ask again keeping off the ways of the run the least does not
 			// use; never the location's own way, where every run starts.
@@ -184,6 +189,7 @@ type entrances map[Point]entrance
 type entrance struct {
 	point     Point
 	way, node int64
+	segment   int
 	ways      map[int64]bool
 }
 
@@ -198,7 +204,7 @@ func (e entrances) observe(locations [2]Point, a *answer, retry bool) error {
 		known, seen := e[loc]
 		switch {
 		case !seen:
-			known = entrance{point: point, way: way, node: run.entry}
+			known = entrance{point: point, way: way, node: run.entry, segment: run.segment}
 		case known.way == 0 && way == 0:
 			// Without a marked run the existing end tolerance governs.
 			continue
@@ -208,13 +214,11 @@ func (e entrances) observe(locations [2]Point, a *answer, retry bool) error {
 			// or replace the driveway that retry must protect.
 			a.runRefused = true
 			continue
-		case point != known.point:
+		case point != known.point || run.entry != known.node || run.segment != known.segment:
 			return errUnproven
-		case known.way != way:
-			// Switching marked ways requires a shared, proven junction.
-			if way == 0 || known.way == 0 || run.entry <= 0 || run.entry != known.node {
-				return errUnproven
-			}
+		case known.way != way && run.entry == 0:
+			// Segment numbers are local to a way. Only nodes can be shared.
+			return errUnproven
 		}
 
 		if way != 0 && known.ways == nil {

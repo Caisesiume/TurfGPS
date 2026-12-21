@@ -24,7 +24,7 @@ func network() map[int64]runWay {
 	}
 }
 
-var start = runPoint{segment: 0, back: 0.1, ahead: 0.7}
+var start = runPoint{segment: 0, back: 0.1, ahead: 0.7, segments: []int32{1}}
 
 // edges is a run along the ways given, two points each; only the way ids and
 // the edge count matter to measure, which reads the points' placement.
@@ -75,15 +75,75 @@ func TestRunEntryRequiresOneSegmentEndpoint(t *testing.T) {
 		want  int64
 	}{
 		{start, 0},
-		{runPoint{ahead: 0.8, uniqueVertex: true}, 1},
-		{runPoint{vertex: 1, back: 0.8, uniqueVertex: true}, 2},
-		{runPoint{vertex: 1, ahead: 0.8, uniqueVertex: true}, 0},
-		{runPoint{}, 0},
+		{runPoint{ahead: 0.8, exactVertex: true, segments: []int32{1}, vertices: []int32{1}}, 1},
+		{runPoint{vertex: 1, back: 0.8, exactVertex: true, segments: []int32{1, 2}, vertices: []int32{2}}, 2},
 	} {
 		got, err := measure(edges(1, 2), []runPoint{tc.first, at(2), at(0), at(1)}, network())
 		if err != nil || got.Entry != tc.want {
 			t.Errorf("start %+v gave entry %d (%v), want node %d", tc.first, got.Entry, err, tc.want)
 		}
+	}
+}
+
+func TestRunEntryOrderedTrace(t *testing.T) {
+	t.Parallel()
+	n := map[int64]runWay{6: {nodes: []int64{100, 20, 30, 101}, segments: []float64{61, 111, 127}, exits: []int64{20}}}
+	direct := runPoint{ahead: 61, exactVertex: true, segments: []int32{1}, vertices: []int32{1}}
+	bent := runPoint{segment: 2, vertex: 3, back: 127, exactVertex: true, segments: []int32{3}, vertices: []int32{4}}
+	for _, tc := range []struct {
+		start  runPoint
+		steps  int
+		node   int64
+		length float64
+	}{
+		{direct, 1, 100, 61},
+		{bent, 2, 101, 238},
+	} {
+		got, err := measure(edges(6), []runPoint{tc.start, at(1)}, n)
+		if err != nil || got.Entry != tc.node || got.Marked != tc.length || got.Least != tc.length {
+			t.Errorf("measured %+v (%v), want node %d and %v m", got, err, tc.node, tc.length)
+		}
+		if !tc.start.spans(1, tc.steps) || tc.start.spans(1, 3-tc.steps) {
+			t.Errorf("node %d must be exactly %d trace steps from exit 20", tc.node, tc.steps)
+		}
+	}
+	trim := runPoint{segment: 1}
+	if !trim.spans(0, 2) || !trim.spans(3, 2) || trim.spans(0, 1) {
+		t.Error("trimmed trace must include both vertices in either direction")
+	}
+}
+
+// Candidate indices are one-based as returned by PostGIS. A segment
+// may enter the rounding envelope even if both vertices are outside.
+func TestRunEntryCollision(t *testing.T) {
+	t.Parallel()
+	n := map[int64]runWay{6: {nodes: []int64{100, 20, 30, 101}, segments: []float64{10, 6, 8}, exits: []int64{20}}}
+	for _, tc := range []struct {
+		name    string
+		first   runPoint
+		node    int64
+		segment int
+	}{
+		{"near vertex", runPoint{ahead: 10, exactVertex: true, segments: []int32{1, 3}, vertices: []int32{1, 4}}, 0, 0},
+		{"near segment", runPoint{ahead: 10, exactVertex: true, segments: []int32{1, 3}, vertices: []int32{1}}, 0, 0},
+		{"interior collision", runPoint{back: 5, ahead: 5, segments: []int32{1, 3}}, 0, 0},
+		{"collapsed neighbour", runPoint{ahead: 10, exactVertex: true, segments: []int32{1}, vertices: []int32{1, 2}}, 0, 0},
+		{"missing placement", runPoint{}, 0, 0},
+		{"inconsistent endpoint", runPoint{vertex: 1, ahead: 10, exactVertex: true, segments: []int32{1, 2}, vertices: []int32{2}}, 0, 0},
+		{"wrong nearest", runPoint{back: 5, ahead: 5, segments: []int32{3}}, 0, 0},
+		{"isolated interior", runPoint{back: 5, ahead: 5, segments: []int32{1}}, 0, 1},
+		{"isolated vertex", runPoint{ahead: 10, exactVertex: true, segments: []int32{1}, vertices: []int32{1}}, 100, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := measure(edges(6), []runPoint{tc.first, at(1)}, n)
+			if tc.node == 0 && tc.segment == 0 {
+				if !errors.Is(err, planner.ErrNoLeastRun) {
+					t.Errorf("ambiguous snap gave entry %d, segment %d (%v), want ErrNoLeastRun", got.Entry, got.EntrySegment, err)
+				}
+			} else if err != nil || got.Entry != tc.node || got.EntrySegment != tc.segment {
+				t.Errorf("valid placement got node %d segment %d (%v), want %d/%d", got.Entry, got.EntrySegment, err, tc.node, tc.segment)
+			}
+		})
 	}
 }
 
@@ -97,7 +157,7 @@ func TestRunEntryNeedsMoreThanTheNearestSegment(t *testing.T) {
 	}
 	for _, s := range []runPoint{{ahead: 10}, {segment: 2, back: 8}} {
 		got, err := measure(edges(6), []runPoint{s, at(1)}, n)
-		if err != nil || got.Entry != 0 {
+		if !errors.Is(err, planner.ErrNoLeastRun) || got.Entry != 0 {
 			t.Fatalf("nearest segment alone identified entry %d (%v), want no junction proof", got.Entry, err)
 		}
 	}
