@@ -247,7 +247,17 @@ func measure(run []planner.Edge, points []runPoint, network map[int64]runWay) (p
 		return planner.RunMeasure{}, err
 	}
 
-	return planner.RunMeasure{Marked: marked, Least: least, LeastWays: leastWays, Exit: exit}, nil
+	// The first point can fall anywhere on the segment. Only an exact
+	// endpoint identifies a junction. A zero-length segment is ambiguous.
+	var entry int64
+	switch {
+	case first.back == 0 && first.ahead > 0:
+		entry = start.nodes[first.segment]
+	case first.ahead == 0 && first.back > 0:
+		entry = start.nodes[first.segment+1]
+	}
+
+	return planner.RunMeasure{Marked: marked, Least: least, LeastWays: leastWays, Entry: entry, Exit: exit}, nil
 }
 
 // travelled is the run's own marked length: the segments it travels, in its

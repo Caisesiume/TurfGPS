@@ -316,7 +316,7 @@ func (r *routeEach) Route(_ context.Context, from, to Point, _ []Point) (Route, 
 func TestARunLongerThanTheLeastIsAvoidedOffItsOtherWays(t *testing.T) {
 	t.Parallel()
 
-	routing := &scripted{answers: [][]int64{{8, 7, 2}, {8, 1, 2}}}
+	routing := &stepped{steps: [][]int64{{8, 7, 2}, {8, 1, 2}}}
 	table := &tableFake{marked: map[int64]bool{8: true, 7: true}, run: func(run []Edge) (RunMeasure, error) {
 		if wayIDs(run)[len(run)-1] == 7 {
 			return RunMeasure{Marked: 300, Least: 100, LeastWays: []int64{8}}, nil
@@ -417,8 +417,8 @@ func TestBeyondTheRunALegIsInTransit(t *testing.T) {
 	t.Run("a barrier further on", func(t *testing.T) {
 		t.Parallel()
 
-		routing := &scripted{answers: [][]int64{{8, 1, 3, 2}, {8, 1, 4, 2}}}
 		table := &tableFake{marked: map[int64]bool{8: true}, barriers: map[int64][]int64{3: {55}}, run: admitted(10, 8)}
+		routing := &stepped{table: table, steps: [][]int64{{8, 1, 3, 2}, {8, 1, 4, 2}}}
 
 		journey, err := plannerOn(t, routing, table, AvoidUpTo(1)).Plan(t.Context(), Request{Origin: home, Destination: shops})
 		if err != nil {

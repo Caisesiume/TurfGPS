@@ -157,37 +157,49 @@ func barrierWays(edges []Edge, crossings []Crossing, node int64) []int64 {
 	return out
 }
 
+// excludedWays checks that the provider can account for every place.
+// Before routing this protects entrances. After a no-route answer the
+// same mapping must also support the stronger claim in noRouteShown.
+func excludedWays(ctx context.Context, routing RoutingProvider, points []Point) ([][]int64, error) {
+	ex, ok := routing.(Exclusions)
+	if !ok {
+		return nil, fmt.Errorf("%w: the routing provider cannot say what it keeps a route off", errUnproven)
+	}
+	got, err := ex.Excluded(ctx, points)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: the provider could not say what it keeps a route off: %w", errUnproven, err)
+	}
+	if len(got) != len(points) {
+		return nil, fmt.Errorf("%w: the provider named the roads at %d places, and was sent %d", errUnproven, len(got), len(points))
+	}
+	for k, ways := range got {
+		if len(ways) == 0 || slices.ContainsFunc(ways, func(w int64) bool { return w <= 0 }) {
+			return nil, fmt.Errorf("%w: invalid exclusion mapping at place %d", errUnproven, k)
+		}
+	}
+	return got, nil
+}
+
 // noRouteShown returns nil where routing's no-route answer to a request
 // keeping off av may be read as no connection keeping off the markings: the
 // provider names, for every place sent, the ways it keeps a route off there,
 // and each is one the place was found on. An error wrapping errUnproven means
 // it may not be; any other error, that the plan ended. checkedLeg alone calls
 // it, as shown, with the provider the leg is routed through.
-func noRouteShown(ctx context.Context, routing RoutingProvider, av avoidance) error {
-	ex, ok := routing.(Exclusions)
-	if !ok {
-		return fmt.Errorf("%w: the routing provider cannot say what it keeps a route off", errUnproven)
-	}
-
-	got, err := ex.Excluded(ctx, av.points)
-	if err != nil {
-		if ctx.Err() != nil {
+func noRouteShown(ctx context.Context, routing RoutingProvider, av avoidance, got [][]int64) error {
+	if got == nil {
+		var err error
+		got, err = excludedWays(ctx, routing, av.points)
+		if err != nil {
 			return err
 		}
-
-		return fmt.Errorf("%w: the provider could not say what it keeps a route off: %w", errUnproven, err)
-	}
-
-	if len(got) != len(av.points) {
-		return fmt.Errorf("%w: the provider named the roads at %d places, and was sent %d", errUnproven, len(got), len(av.points))
 	}
 
 	for k, ways := range got {
 		found := av.ways[av.points[k]]
-
-		if len(ways) == 0 {
-			return fmt.Errorf("%w: the provider keeps a route off no road at place %d", errUnproven, k)
-		}
 
 		for _, w := range ways {
 			if !slices.Contains(found, w) {
@@ -275,7 +287,7 @@ func (p *Planner) keepingOff(ctx context.Context, via provider, avoid avoidance,
 			}
 
 			if errors.Is(failed.err, ErrNoRoute) {
-				if err := via.shown(avoid); err != nil {
+				if err := via.shown(avoid, failed); err != nil {
 					return nil, err
 				}
 

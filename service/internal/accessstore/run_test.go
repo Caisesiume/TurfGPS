@@ -68,6 +68,24 @@ func TestALegAlongTheLeastRunMeasuresExactlyTheLeast(t *testing.T) {
 	}
 }
 
+func TestRunEntryRequiresOneSegmentEndpoint(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		first runPoint
+		want  int64
+	}{
+		{start, 0},
+		{runPoint{ahead: 0.8}, 1},
+		{runPoint{back: 0.8}, 2},
+		{runPoint{}, 0},
+	} {
+		got, err := measure(edges(1, 2), []runPoint{tc.first, at(2), at(0), at(1)}, network())
+		if err != nil || got.Entry != tc.want {
+			t.Errorf("start %+v gave entry %d (%v), want node %d", tc.first, got.Entry, err, tc.want)
+		}
+	}
+}
+
 // TestTheRunsExitIsTheNodeItEndsAt: a way that meets unmarked ways at both its
 // ends, nodes 1 and 3, gives as the run's exit the one the run ends at, never
 // the other (#270's S1).

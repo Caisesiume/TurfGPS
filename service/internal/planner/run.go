@@ -43,14 +43,20 @@ type legEnds struct {
 	toEntered   bool
 }
 
-// refusing returns the crossings that refuse the leg, the places to ask the
-// provider to avoid in a new answer, and whether any refused crossing lies on
-// the run at a location the user entered, which was then not admitted. No
-// crossing refusing is a leg admitted. An error means the leg could not be
-// read and is not served.
-func (p *Planner) refusing(ctx context.Context, edges []Edge, crossings []Crossing, ends legEnds) ([]Crossing, []place, bool, error) {
+// accessRun holds the ways that must stay open and the node, if
+// established, where the driver can take another way out. The first
+// way is always the one the provider placed the entered end on.
+type accessRun struct {
+	entry int64
+	ways  []int64
+}
+
+// checkRuns records which crossings refuse the answer, what to avoid
+// and which ways a retry must leave open at each entered end (#336).
+func (p *Planner) checkRuns(ctx context.Context, a *answer, ends legEnds) error {
+	edges, crossings := a.edges, a.crossings
 	if len(crossings) == 0 {
-		return nil, nil, false, nil
+		return nil
 	}
 
 	admitted := make([]bool, len(crossings))
@@ -84,19 +90,26 @@ func (p *Planner) refusing(ctx context.Context, edges []Edge, crossings []Crossi
 			continue
 		}
 
+		access := &a.runs[side]
 		measure, err := p.markings.Run(ctx, travelled(edges, order[:k], side == 1))
-
 		switch {
 		case errors.Is(err, ErrNoLeastRun):
 			continue
 		case err != nil:
-			return nil, nil, false, err
+			return err
 		case !measurable(measure.Marked) || !measurable(measure.Least):
 			// A length that is not one is no bound.
 			continue
-		case measure.Marked > measure.Least:
+		}
+
+		access.entry = measure.Entry
+		if measure.Marked > measure.Least {
 			// Ask again keeping off the ways of the run the least does not
 			// use; never the location's own way, where every run starts.
+			if len(measure.LeastWays) == 0 || slices.ContainsFunc(measure.LeastWays, func(w int64) bool { return w <= 0 }) {
+				continue
+			}
+			access.ways = append([]int64{edges[order[0]].WayID}, measure.LeastWays...)
 			for _, e := range order[1:k] {
 				if w := edges[e].WayID; w != edges[order[0]].WayID && !slices.Contains(measure.LeastWays, w) {
 					places = append(places, place{at: onEdge(edges[e]), ways: []int64{w}})
@@ -104,6 +117,10 @@ func (p *Planner) refusing(ctx context.Context, edges []Edge, crossings []Crossi
 			}
 
 			continue
+		}
+
+		for _, e := range order[:k] {
+			access.ways = append(access.ways, edges[e].WayID)
 		}
 
 		last, after := order[k-1], order[k]
@@ -147,7 +164,54 @@ func (p *Planner) refusing(ctx context.Context, edges []Edge, crossings []Crossi
 		}
 	}
 
-	return refused, places, runRefused, nil
+	// If we cannot establish the required run, even avoiding a separate
+	// transit marking could close it. Leave no retry to send.
+	for side, indices := range run {
+		if len(indices) != 0 && len(a.runs[side].ways) == 0 {
+			places = nil
+		}
+	}
+	a.refused, a.places, a.runRefused = refused, places, runRefused
+	return nil
+}
+
+// A retry must reach the same point on the same marked way, or use
+// another measured exit at a shared node. Coordinates alone cannot
+// distinguish roads crossing at different levels.
+type entrance struct {
+	point     Point
+	way, node int64
+}
+
+// Keep all required ways across retries and warning searches.
+type entrances struct {
+	at   [2]entrance
+	ways map[int64]bool
+}
+
+func (e *entrances) observe(a answer) error {
+	for side, point := range [2]Point{a.shape[0], a.shape[len(a.shape)-1]} {
+		run, known := a.runs[side], e.at[side]
+		if len(run.ways) == 0 {
+			if known.way != 0 {
+				return errUnproven
+			}
+			continue
+		}
+		way := run.ways[0]
+		if known.way == 0 {
+			e.at[side] = entrance{point: point, way: way, node: run.entry}
+		} else if point != known.point || (way != known.way && (run.entry <= 0 || run.entry != known.node)) {
+			return errUnproven
+		}
+		if e.ways == nil {
+			e.ways = make(map[int64]bool)
+		}
+		for _, w := range run.ways {
+			e.ways[w] = true
+		}
+	}
+	return nil
 }
 
 // edgeOrder is the leg's edge indices from one end: from its start, or from
