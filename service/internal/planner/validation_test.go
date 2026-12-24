@@ -91,7 +91,7 @@ func TestValidationRegimes(t *testing.T) {
 				}
 				label, recorded := got[0].Confidence()
 				estimate, priced := got[0].Estimate()
-				if walking && tc.name == "radius only" {
+				if walking && (tc.name == "radius only" || tc.name == "wrong start") {
 					if recorded || priced || got[0].Class() != AccessExcluded {
 						t.Fatal("no walking path after identifying the stop")
 					}

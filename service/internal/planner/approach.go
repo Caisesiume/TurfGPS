@@ -27,14 +27,17 @@ func (l *AccessConnection) reachesTarget() bool {
 	if l.WalkEnd == nil || !validPoint(*l.WalkEnd) {
 		return false
 	}
-	if *l.WalkEnd == l.To {
+	return l.joinsTarget(l.To) && (!l.ProfileUnavailable || l.Unmapped == nil || len(l.Unmapped.Profile) == 0)
+}
+
+// Compare the physical endpoints of both parts with the actual zone.
+// A supplied continuation can itself start late or end short.
+func (l *AccessConnection) joinsTarget(target Point) bool {
+	if *l.WalkEnd == target {
 		return l.Unmapped == nil
 	}
 	a := l.Unmapped
-	if a == nil || a.From != *l.WalkEnd || a.To != l.To {
-		return false
-	}
-	return !l.ProfileUnavailable || len(a.Profile) == 0
+	return a != nil && a.From == *l.WalkEnd && a.To == target
 }
 
 func (m WalkingModel) measure(l *AccessConnection) WalkMeasurement {

@@ -63,7 +63,7 @@ func (c *ClassifiedCandidate) validateWalks(ctx context.Context, checks AccessCh
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if v.Connection.unreachable(target) || checks.Walking.Threshold.excludes(v.Connection) {
+		if v.Connection.unreachable(pos.At, target) || checks.Walking.Threshold.excludes(v.Connection) {
 			continue
 		}
 		trial := ClassifiedCandidate{zone: c.zone}
@@ -83,11 +83,11 @@ func (c *ClassifiedCandidate) validateWalks(ctx context.Context, checks AccessCh
 
 // A reported gap is a broken path. Unknown connectivity and missing
 // evidence alone cannot prove a break (FR-082).
-func (link *AccessConnection) unreachable(target Point) bool {
-	if link == nil || link.Disconnected {
+func (link *AccessConnection) unreachable(start, target Point) bool {
+	if link == nil || link.Disconnected || link.From.At != start {
 		return true
 	}
-	if link.WalkEnd != nil && *link.WalkEnd != target && link.Unmapped == nil {
+	if link.WalkEnd != nil && validPoint(*link.WalkEnd) && !link.joinsTarget(target) {
 		return true
 	}
 	for _, w := range link.Ways {
