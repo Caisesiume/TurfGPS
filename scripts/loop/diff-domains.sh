@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # diff-domains.sh — deterministic file-domain classification of a diff (Owner Directive 2 §6, §7; #210).
 #
-# Runs before any LLM in the review path. It names the domains a diff touches,
-# the critic lenses each domain offers (`docs/TEAM.md § The flow`; the lead
-# picks at most two), and the safety paths among the files. It assigns no risk
-# and judges nothing.
+# Classify changed files and identify potential review topics before review.
+# This reports paths only. It cannot determine the safety of a change.
 #
 # `safety_path_candidates` is a FLOOR, not a ceiling (#210). A listed path makes
-# @safety-sentinel mandatory, and scripts/team/post-review.sh refuses an
+# independent safety review mandatory, and scripts/team/post-review.sh refuses an
 # approval without a passing safety verdict at that head. An unlisted path
 # proves nothing: a safety rule can move through a constant in a file this list
-# has never heard of, so the lead still sends the sentinel on judgement. A PR
+# has never heard of, so also consider the behaviour being changed. A PR
 # that creates code implementing a safety path adds that path here.
 #
 # Usage: scripts/loop/diff-domains.sh [BASE] [HEAD]     (default: origin/main HEAD)
@@ -105,5 +103,5 @@ if [ -z "$candidates" ]; then
 else
   printf 'safety_path_candidates: [%s]\n' "$(printf '%s' "$candidates" | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
 fi
-printf 'note: a listed safety path makes safety-sentinel mandatory; an unlisted one proves nothing\n'
+printf 'note: a listed path requires independent safety review. Unlisted paths may also need review.\n'
 exit 0
