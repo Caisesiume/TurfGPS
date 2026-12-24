@@ -165,5 +165,5 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 		}
 		return c.checkPosition(ctx, checks, alternative, point, &road)
 	}
-	return c.validate(ctx, checks, pos, refused != nil)
+	return c.validate(ctx, checks, pos, road, refused != nil)
 }
