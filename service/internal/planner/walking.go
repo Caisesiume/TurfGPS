@@ -17,6 +17,8 @@ type WalkSegment struct {
 // WalkingModel uses the session's configured speed. The engine supplies
 // grade and surface adjustments (Architecture.md D6). No default curve.
 type WalkingModel struct {
+	// Threshold is enforcement configuration for this elevation provider.
+	Threshold     GradientThreshold
 	ConfiguredMPS float64
 	SegmentMPS    func(configuredMPS, grade float64, surface string) float64
 }

@@ -47,6 +47,16 @@ func TestWalkingToZoneCoordinate(t *testing.T) {
 	for _, change := range []func(*AccessValidation){
 		func(v *AccessValidation) { v.Connection.Unmapped = nil },
 		func(v *AccessValidation) { v.Connection.WalkEnd = nil },
+		func(v *AccessValidation) {
+			v.Connection.WalkEnd = nil
+			end := northBy(tol.metres * 3)(shops)
+			v.Connection.Unmapped.To = end
+			v.Connection.Unmapped.Profile = []WalkSegment{{Metres: endDistance(node, end), RiseMetres: new(float64)}}
+		},
+		func(v *AccessValidation) {
+			v.Connection.WalkEnd = &Point{Latitude: 91}
+			v.Connection.Unmapped.To = node
+		},
 		func(v *AccessValidation) { v.Connection.Unmapped.To = node },
 		func(v *AccessValidation) { v.Connection.Unmapped.From = shops },
 		func(v *AccessValidation) { v.Connection.Unmapped.Profile = nil },
@@ -58,8 +68,15 @@ func TestWalkingToZoneCoordinate(t *testing.T) {
 			v.Connection.ProfileUnavailable = true
 		},
 	} {
-		c := run(change)
-		if _, ok := c.MeasuredWalk(); ok || c.Class() != AccessUncertain || c.fallbackWalk != 0 {
+		want := AccessUncertain
+		c := run(func(v *AccessValidation) {
+			change(v)
+			link := v.Connection
+			if link.Unmapped == nil || link.Unmapped.From != node || link.Unmapped.To != target {
+				want = AccessExcluded
+			}
+		})
+		if _, ok := c.MeasuredWalk(); ok || c.Class() != want || c.fallbackWalk != 0 {
 			t.Fatal("accepted a partial path")
 		}
 	}
