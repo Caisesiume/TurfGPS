@@ -539,31 +539,37 @@ func TestGeneralRoutesGuardWarningSearch(t *testing.T) {
 
 func TestGeneralRoutesFinishWarningSearch(t *testing.T) {
 	t.Parallel()
-	for _, native := range []bool{false, true} {
-		table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: barrierOn(9, 8)}
-		n := &network{table: table, connections: [][]int64{{7, 1, 9, 3}, {7, 2, 8, 5, 3}, {7, 2, 9, 4}}}
-		var routing RoutingProvider = n
-		if native {
-			routing = routeBatchWithExclusions{n}
-		}
-		p, err := New(routing, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := p.GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
-		if err != nil || len(got) != 2 {
-			t.Fatalf("native=%v: %d routes, want two: %v", native, len(got), err)
-		}
-		seen := map[int64]bool{}
-		for _, j := range got {
-			leg := j.Legs[0]
-			if !leg.Warned || len(leg.Marked) != 2 || leg.Marked[0].OSMID != 7 {
-				t.Fatalf("native=%v: avoidable marking on %v: %v", native, wayIDs(leg.Edges), named(leg))
+	for _, connections := range [][][]int64{
+		{{7, 1, 9, 3}, {7, 2, 8, 5, 3}, {7, 2, 9, 4}},
+		// The second route must itself be probed to discover the third.
+		{{7, 2, 8, 3}, {7, 1, 9, 5, 3}, {7, 2, 9, 3}},
+	} {
+		for _, native := range []bool{false, true} {
+			table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: barrierOn(9, 8)}
+			n := &network{table: table, connections: connections}
+			var routing RoutingProvider = n
+			if native {
+				routing = routeBatchWithExclusions{n}
 			}
-			seen[leg.Marked[1].OSMID] = true
-		}
-		if !seen[50] || !seen[60] {
-			t.Fatalf("native=%v: gates %v, want 50 and 60", native, seen)
+			p, err := New(routing, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := p.GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+			if err != nil || len(got) != 2 {
+				t.Fatalf("native=%v: %d routes, want two: %v", native, len(got), err)
+			}
+			seen := map[int64]bool{}
+			for _, j := range got {
+				leg := j.Legs[0]
+				if !leg.Warned || len(leg.Marked) != 2 || leg.Marked[0].OSMID != 7 {
+					t.Fatalf("native=%v: avoidable marking on %v: %v", native, wayIDs(leg.Edges), named(leg))
+				}
+				seen[leg.Marked[1].OSMID] = true
+			}
+			if !seen[50] || !seen[60] {
+				t.Fatalf("native=%v: gates %v, want 50 and 60", native, seen)
+			}
 		}
 	}
 }

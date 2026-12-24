@@ -91,7 +91,7 @@ uses the optional `RouteOptions` port for each consecutive pair of entered
 locations. Repeated directed pairs share checked choices and warning
 evidence within a request. `internal/valhalla` requests an alternate
 and verifies the directed segments of each trace against its trip.
-`general.go` probes distinct edge midpoints on the initial checked paths
+`general.go` probes distinct edge midpoints on all checked paths, including new ones
 until two clean routes survive or those probes are exhausted. A second
 warning cannot end this search because a later exit may avoid a gate.
 Discovery exclusions are separate from warning proofs. Across legs,

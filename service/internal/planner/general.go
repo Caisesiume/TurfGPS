@@ -82,6 +82,7 @@ func (e *legEvidence) avoidable(leg Leg) bool {
 // road, and a checked clean connection rules out a warning between these ends.
 func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via provider, known *legEvidence, first []answer) ([]Leg, error) {
 	legs := known.choices
+	pending := slices.Clone(legs)
 	var refusal *CrossingError
 	consider := func(a answer) error {
 		if err := ctx.Err(); err != nil {
@@ -114,6 +115,7 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 			}
 		}
 		legs = append(legs, leg)
+		pending = append(pending, leg)
 		return nil
 	}
 
@@ -123,15 +125,16 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 		}
 	}
 
-	// Probe each original choice until two clean paths survive. Two
-	// warnings are not sufficient: a later exit may avoid a marking
-	// on an admitted run without adding another. Snapshot the initial
-	// choices because consider can delete a dominated warning in place.
+	// Every new path can expose an exit that avoids a marking on
+	// an admitted run. Keep searching while warnings remain. The
+	// queue is independent of legs, where consider removes dominated
+	// warnings in place. Each midpoint starts at most one probe chain.
 	enough := func() bool { return len(legs) > 1 && !legs[0].Warned }
 	probed := make(map[Point]bool)
-	for _, original := range slices.Clone(legs) {
-		if enough() {
-			break
+	for next := 0; next < len(pending) && !enough(); next++ {
+		original := pending[next]
+		if original.Warned && len(legs) > 0 && !legs[0].Warned {
+			continue
 		}
 		for _, edge := range original.Edges {
 			if !slices.ContainsFunc(edge.Shape, func(pt Point) bool { return pt != edge.Shape[0] }) {
