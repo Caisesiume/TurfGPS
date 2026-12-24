@@ -140,7 +140,7 @@ func measureTrace(run []planner.Edge, trace []runPoint, ends []int, network map[
 		start := edge[0]
 		if i > 0 {
 			start.vertex = slices.Index(nodes, node)
-			if start.vertex < 0 || !start.matchesVertex(start.vertex) {
+			if start.vertex < 0 || !start.hasVertex(start.vertex) || start.hasAdjacentVertex(start.vertex) {
 				return planner.RunMeasure{}, fmt.Errorf("%w: edge %d misses the preceding node", planner.ErrNoLeastRun, i)
 			}
 			start.exactVertex = true
@@ -155,13 +155,15 @@ func measureTrace(run []planner.Edge, trace []runPoint, ends []int, network map[
 	return measure(run, points, network)
 }
 
+func (p runPoint) hasVertex(v int) bool {
+	return slices.Contains(p.vertices, int32(v+1))
+}
+
 // A repeated trace point can mean a stationary end snap. If the
 // adjacent source vertex could decode there too, the trace cannot
 // distinguish staying put from crossing that segment.
-func (p runPoint) matchesVertex(v int) bool {
-	index := int32(v + 1)
-	return slices.Contains(p.vertices, index) &&
-		!slices.Contains(p.vertices, index-1) && !slices.Contains(p.vertices, index+1)
+func (p runPoint) hasAdjacentVertex(v int) bool {
+	return p.hasVertex(v-1) || p.hasVertex(v+1)
 }
 
 // A trimmed edge may start inside a segment. Its first step then
@@ -180,15 +182,19 @@ func (p runPoint) traceEnd(tail []runPoint) (int, bool) {
 				v++
 			}
 		}
+		// Only a missing vertex rules out this direction. An adjacent
+		// match leaves it unresolved if the rest of the trace fits.
+		unresolved := false
 		for _, step := range tail {
 			v += dir
-			if !step.matchesVertex(v) {
+			if !step.hasVertex(v) {
 				v = -1
 				break
 			}
+			unresolved = unresolved || step.hasAdjacentVertex(v)
 		}
 		if v >= 0 {
-			if end >= 0 {
+			if unresolved || end >= 0 {
 				return 0, false
 			}
 			end = v

@@ -130,6 +130,49 @@ func TestRunEntryOrderedTrace(t *testing.T) {
 
 func vertexMatches(indices ...int32) runPoint { return runPoint{vertices: indices} }
 
+func TestRunCompetingExits(t *testing.T) {
+	t.Parallel()
+	// Z,A,H,B,C in source order. The traces from H to Z and C can
+	// decode identically, even though C costs more than Z (#336).
+	for _, reverse := range []bool{false, true} {
+		nodes := []int64{1, 2, 3, 4, 5}
+		lengths := []float64{0.097235, 60.747893, 60.772201, 0.102691}
+		short, long := lengths[1]+lengths[0], lengths[2]+lengths[3]
+		a, z, b, c := int32(2), int32(1), int32(4), int32(5)
+		if reverse {
+			slices.Reverse(nodes)
+			slices.Reverse(lengths)
+			a, z, b, c = b, c, a, z
+		}
+		n := map[int64]runWay{6: {nodes: nodes, segments: lengths, exits: []int64{1, 5}}}
+		h := runPoint{vertex: 2, segment: 1, back: lengths[1], exactVertex: true, segments: []int32{2, 3}, vertices: []int32{3}}
+		for _, tc := range []struct {
+			name       string
+			bend, exit runPoint
+			want       int64
+			length     float64
+		}{
+			{"both ordered", vertexMatches(a, b), vertexMatches(z, c), 0, 0},
+			{"adjacent at both steps", vertexMatches(a, b, c), vertexMatches(z, b, c), 0, 0},
+			{"adjacent at bend", vertexMatches(a, b, c), vertexMatches(z, c), 0, 0},
+			{"adjacent at exit", vertexMatches(a, b), vertexMatches(z, b, c), 0, 0},
+			{"only unresolved", vertexMatches(b, c), vertexMatches(c), 0, 0},
+			{"ruled out at exit", vertexMatches(a, b, c), vertexMatches(z), 1, short},
+			{"unique Z", vertexMatches(a), vertexMatches(z), 1, short},
+			{"unique C", vertexMatches(b), vertexMatches(c), 5, long},
+		} {
+			got, err := measureTrace(edges(6), []runPoint{h, tc.bend, tc.exit}, []int{3}, n)
+			if tc.want == 0 {
+				if !errors.Is(err, planner.ErrNoLeastRun) {
+					t.Errorf("%s reverse=%t measured %+v (%v), want ErrNoLeastRun", tc.name, reverse, got, err)
+				}
+			} else if err != nil || got.Entry != 3 || got.Exit != tc.want || got.Marked != tc.length || got.Least != short {
+				t.Errorf("%s reverse=%t measured %+v (%v), want exit %d at %v m against %v m", tc.name, reverse, got, err, tc.want, tc.length, short)
+			}
+		}
+	}
+}
+
 func TestRunLaterEdgeEndsAtItsOwnExit(t *testing.T) {
 	t.Parallel()
 	n := map[int64]runWay{6: {nodes: []int64{100, 20, 30, 40, 101}, segments: []float64{61, 61, 111, 127}, exits: []int64{20, 101}}}

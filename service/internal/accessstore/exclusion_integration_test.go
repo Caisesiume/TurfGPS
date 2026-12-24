@@ -144,6 +144,13 @@ func TestRunEntryAtOverlappingNodes(t *testing.T) {
 			}
 		})
 	}
+	for i, tc := range []struct {
+		reversed, unique bool
+	}{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("paired exits reversed=%t unique=%t", tc.reversed, tc.unique), func(t *testing.T) {
+			checkPairedExits(t, fx, base+200+int64(i)*5, tc.reversed, tc.unique)
+		})
+	}
 	t.Run("later edge returns near its start", func(t *testing.T) {
 		const way = base + 100
 		add(t, way, "11 57,11.001 57,11.002 57,11.002 57.001,11.001 57.0000002", way, way+1, way+2, way+3, way+4)
@@ -152,6 +159,83 @@ func TestRunEntryAtOverlappingNodes(t *testing.T) {
 		}
 		checkLaterExit(t, fx, way)
 	})
+}
+
+// H→A→Z and H→B→C decode to the same trace (#336). Gate 45 on way 8
+// would prompt a retry via way 2 if the first trace were charged to Z.
+func checkPairedExits(t *testing.T, fx *fixture, way int64, reversed, unique bool) {
+	t.Helper()
+	points := []string{"0.0010012 56.9999996", "0.0009996 56.9999996", "0 57", "0.001 57.0000004", "0.0010011 56.9999997"}
+	nodes := []int64{way, way + 1, way + 2, way + 3, way + 4}
+	if unique {
+		// Move B and C clear of A and Z. Both exits are now identifiable.
+		points[3], points[4] = "0.00101 57", "0.00102 57"
+	}
+	if reversed {
+		slices.Reverse(points)
+		slices.Reverse(nodes)
+	}
+	if _, err := fx.pool.Exec(t.Context(), `
+		WITH w AS (
+			INSERT INTO public.access_way(way_id, access, geom, nodes)
+			VALUES ($1::bigint, 'private', ST_GeogFromText($2::text), $3::bigint[])
+			RETURNING way_id, nodes)
+		INSERT INTO public.access_way_exit(way_id,node_id)
+		SELECT way_id, unnest(ARRAY[nodes[1], nodes[5]]) FROM w`,
+		way, "SRID=4326;LINESTRING("+strings.Join(points, ",")+")", nodes); err != nil {
+		t.Fatal(err)
+	}
+
+	h := planner.Point{Latitude: 57}
+	a := planner.Point{Longitude: 0.001, Latitude: 57}
+	z := planner.Point{Longitude: 0.001001, Latitude: 57}
+	out := planner.Edge{WayID: way, Shape: []planner.Point{h, a, z}}
+	m, err := fx.store.Run(t.Context(), []planner.Edge{out})
+	if unique {
+		if err != nil || m.Entry != way+2 || m.Exit != way || m.Marked <= 0 || m.Marked != m.Least {
+			t.Fatalf("want Z at the least, got %+v (%v)", m, err)
+		}
+		b := planner.Point{Longitude: 0.00101, Latitude: 57}
+		c := planner.Point{Longitude: 0.00102, Latitude: 57}
+		other, err := fx.store.Run(t.Context(), []planner.Edge{{WayID: way, Shape: []planner.Point{h, b, c}}})
+		if err != nil || other.Entry != m.Entry || other.Exit != way+4 || other.Least != m.Least || other.Marked <= other.Least {
+			t.Fatalf("want longer run to C, got %+v (%v)", other, err)
+		}
+	} else if !errors.Is(err, planner.ErrNoLeastRun) {
+		t.Errorf("paired exits measured %+v (%v), want ErrNoLeastRun", m, err)
+	}
+
+	gate := planner.Point{Longitude: -0.001, Latitude: 57.001}
+	dest := planner.Point{Longitude: 0.002, Latitude: 57}
+	for _, arrival := range []bool{false, true} {
+		req := planner.Request{Origin: h, Destination: dest}
+		answers := [][]planner.Edge{
+			{out, {WayID: 8, Shape: []planner.Point{z, gate}}, {WayID: 3, Shape: []planner.Point{gate, dest}}},
+			{out, {WayID: 2, Shape: []planner.Point{z, dest}}},
+		}
+		if arrival {
+			req.Origin, req.Destination = dest, h
+			for _, edges := range answers {
+				slices.Reverse(edges)
+				for i := range edges {
+					edges[i].Shape = slices.Clone(edges[i].Shape)
+					slices.Reverse(edges[i].Shape)
+				}
+			}
+		}
+		for _, path := range []string{"Plan", "PlanLeg"} {
+			r := &entranceReplay{AccessMarkings: fx.store, tiles: fx.tiles, answers: answers}
+			leg, err := r.plan(t, path, req)
+			ok := errors.Is(err, planner.ErrCrossesMarking) && len(leg.Edges) == 0 && r.calls == 1
+			if unique {
+				ok = err == nil && !leg.Warned && r.calls == 2 && len(leg.Edges) == 2 &&
+					leg.Edges[0].WayID == answers[1][0].WayID && leg.Edges[1].WayID == answers[1][1].WayID
+			}
+			if !ok {
+				t.Errorf("%s arrival=%t returned %+v (%v) after %d requests, want clean retry only for unique Z", path, arrival, leg, err, r.calls)
+			}
+		}
+	}
 }
 
 func checkLaterExit(t *testing.T, fx *fixture, way int64) {
@@ -232,6 +316,22 @@ func (*entranceReplay) Excluded(context.Context, []planner.Point) ([][]int64, er
 	return [][]int64{{8}}, nil
 }
 
+func (r *entranceReplay) plan(t *testing.T, path string, req planner.Request) (planner.Leg, error) {
+	t.Helper()
+	p, err := planner.New(r, heldCopy{}, r, tilesFrom(r.tiles), planner.EndsWithin(1), planner.AvoidUpTo(testAvoidance))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path == "PlanLeg" {
+		return p.PlanLeg(t.Context(), planner.LegEnd{At: req.Origin, EnteredByUser: true}, planner.LegEnd{At: req.Destination, EnteredByUser: true})
+	}
+	j, err := p.Plan(t.Context(), req)
+	if len(j.Legs) == 0 {
+		return planner.Leg{}, err
+	}
+	return j.Legs[len(j.Legs)-1], err
+}
+
 func checkEntranceReplay(t *testing.T, fx *fixture, first int64, start planner.Point, allowed, interior bool) {
 	t.Helper()
 	exit := planner.Point{Longitude: 0.001, Latitude: 57}
@@ -264,20 +364,7 @@ func checkEntranceReplay(t *testing.T, fx *fixture, first int64, start planner.P
 			}
 		}
 		r := &entranceReplay{AccessMarkings: fx.store, tiles: fx.tiles, answers: [][]planner.Edge{initial, {out, edge(2, exit, dest)}}}
-		p, err := planner.New(r, heldCopy{}, r, tilesFrom(fx.tiles), planner.EndsWithin(1), planner.AvoidUpTo(testAvoidance))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var last planner.Leg
-		if path == "PlanLeg" {
-			last, err = p.PlanLeg(t.Context(), planner.LegEnd{At: start, EnteredByUser: true}, planner.LegEnd{At: dest, EnteredByUser: true})
-		} else {
-			var j planner.Journey
-			j, err = p.Plan(t.Context(), req)
-			if len(j.Legs) != 0 {
-				last = j.Legs[len(j.Legs)-1]
-			}
-		}
+		last, err := r.plan(t, path, req)
 		ok := errors.Is(err, planner.ErrCrossesMarking) && len(last.Edges) == 0
 		if allowed {
 			ok = err == nil && len(last.Edges) == 2 && last.Edges[0].WayID == first && !last.Warned
