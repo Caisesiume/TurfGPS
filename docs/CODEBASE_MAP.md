@@ -126,7 +126,7 @@ supplies the identified connection, applicable checks and terrain evidence.
 confidence level without a price. `directtolerance.go` reads an explicit
 distance and origin. Its embedded policy bound is extracted from
 *Direct-access tolerance* in the calculation specification and checked
-against that section by a test. Startup wiring belongs to #84.
+against that section by a test. Startup binds the direct tolerance to each promoted road (#84).
 
 **Access disclosure (#102).** `RecommendationView` in
 `internal/planner/presentation.go` attaches caller-supplied notices to

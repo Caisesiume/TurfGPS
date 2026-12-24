@@ -46,14 +46,14 @@ func TestValidationRegimes(t *testing.T) {
 			}
 			t.Run(branch+"/"+tc.name, func(t *testing.T) {
 				checks := fixtureChecks(t, nil)
-				dist := checks.Tolerance.metres / 2
+				dist := testDirectTolerance(t).metres / 2
 				want := AccessDirectRoad
 				if walking {
-					dist = checks.Tolerance.metres * 2
+					dist = testDirectTolerance(t).metres * 2
 					want = AccessParkAndWalk
 				}
 				target := northBy(dist)(shops)
-				p := Promotion{Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
+				p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
 				checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
 					point := shops
 					return StopFeature{Kind: MappedLayBy, OSMType: "n", OSMID: 42, Restriction: NoRestrictionRecorded}, &point, nil
@@ -109,13 +109,13 @@ func TestValidationRegimes(t *testing.T) {
 
 func TestValidationFailsClosed(t *testing.T) {
 	t.Parallel()
-	p := Promotion{Zones: []corridor.Zone{{ID: 7}}}
+	p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad})
-	checks.Tolerance = DirectTolerance{}
+	p.direct = DirectTolerance{}
 	if got, err := p.ClassifyAccess(t.Context(), checks); got != nil || err == nil {
 		t.Fatal("missing tolerance accepted")
 	}
-	checks.Tolerance = testDirectTolerance(t)
+	p.direct = testDirectTolerance(t)
 	checks.Direct = nil
 	if got, err := p.ClassifyAccess(t.Context(), checks); got != nil || err == nil {
 		t.Fatal("missing direct validation accepted")
@@ -138,7 +138,7 @@ func TestPriceCannotOverrideAccessEvidence(t *testing.T) {
 		stop.Uncertainty.UnmappedApproach = true
 		return stop, err
 	}
-	p := Promotion{Zones: []corridor.Zone{{ID: 7}}}
+	p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 	if got, err := p.ClassifyAccess(t.Context(), checks); got != nil || err == nil {
 		t.Fatal("price contradicted the evidence")
 	}

@@ -1,6 +1,8 @@
 package planner
 
 import (
+	"context"
+	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 	"math"
 	"math/big"
 	"os"
@@ -120,6 +122,48 @@ func TestDirectToleranceZeroAndInvalidPoints(t *testing.T) {
 		a, b := pair[0], pair[1]
 		if !d.within(a, a) || d.within(a, b) || d.within(b, a) {
 			t.Errorf("expected only %v to be valid alongside %v", a, b)
+		}
+	}
+}
+
+func TestPromotionEnforcesConfiguredDirectTolerance(t *testing.T) {
+	t.Parallel()
+	tight := testDirectTolerance(t)
+	max, err := ParseDirectTolerance(strings.TrimSpace(directMaximumText), "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := northBy(tight.metres * 1.5)(shops)
+	zones := []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}
+	for _, tc := range []struct {
+		policy DirectTolerance
+		want   AccessClass
+	}{{max, AccessDirectRoad}, {tight, AccessParkAndWalk}, {DirectTolerance{}, AccessUncertain}} {
+		p, req := promotionFixture(t, zones, nil, nil)
+		setTestCap(t, p, len(zones))
+		if tc.policy.valid() {
+			if err := WithDirectTolerance(tc.policy)(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		batch, err := p.Promote(t.Context(), req, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checks := fixtureChecks(t, map[int32]AccessClass{7: tc.want})
+		checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
+			at := shops
+			return StopFeature{Kind: MappedParking, OSMType: "n", OSMID: 42, Restriction: NoRestrictionRecorded}, &at, nil
+		}
+		got, err := batch[0].ClassifyAccess(t.Context(), checks)
+		if !tc.policy.valid() {
+			if got != nil || err == nil {
+				t.Fatal("classified without deployment policy")
+			}
+			continue
+		}
+		if err != nil || len(got) != 1 || got[0].Class() != tc.want {
+			t.Fatalf("expected %v, got %+v %v", tc.want, got, err)
 		}
 	}
 }

@@ -55,3 +55,14 @@ func (d DirectTolerance) valid() bool {
 func (d DirectTolerance) within(stop, zone Point) bool {
 	return d.valid() && validPoint(stop) && validPoint(zone) && endDistance(stop, zone) <= d.metres
 }
+
+// WithDirectTolerance binds the deployment policy to every promotion.
+func WithDirectTolerance(d DirectTolerance) Option {
+	return func(p *Planner) error {
+		if !d.valid() {
+			return errors.New("unconfigured direct tolerance")
+		}
+		p.direct = d
+		return nil
+	}
+}

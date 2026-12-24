@@ -32,7 +32,7 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 	if !validPoint(target) {
 		return errors.New("invalid zone coordinate")
 	}
-	walking := forceWalk || !checks.Tolerance.within(pos.At, target)
+	walking := forceWalk || !checks.tolerance.within(pos.At, target)
 	validate, required := checks.Direct, AccessDirectRoad
 	if walking {
 		validate, required = checks.Walk, AccessParkAndWalk

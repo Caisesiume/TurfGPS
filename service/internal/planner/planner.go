@@ -632,6 +632,7 @@ type Planner struct {
 
 	ceiling         CeilingMultiplier
 	corridor        CorridorPolicy
+	direct          DirectTolerance
 	promotionCap    int
 	promotionOrigin string
 }
