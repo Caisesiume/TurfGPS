@@ -198,8 +198,11 @@ func TestImageStartsAndServesFirstRequest(t *testing.T) {
 	assertNothingWrapsTheExecutable(t, runtime, tag)
 	assertNoShellInTheImage(t, runtime, tag)
 
-	out, err := exec.CommandContext(t.Context(), runtime,
-		"run", "--detach", "--publish", "127.0.0.1:0:"+containerPort, tag).Output()
+	args := []string{"run", "--detach", "--publish", "127.0.0.1:0:" + containerPort}
+	for name, value := range testEnforcement() {
+		args = append(args, "--env", name+"="+value)
+	}
+	out, err := exec.CommandContext(t.Context(), runtime, append(args, tag)...).Output()
 	if err != nil {
 		t.Fatalf("NFR-003 AC2 FAILED, OR A HARNESS FAULT — this run cannot tell which, and the\n"+
 			"runtime's own refusal below is what separates the two readings.\n\n"+

@@ -141,6 +141,13 @@ func main() {
 		return
 	}
 
+	// FR-091 applies to the service, including starts without an engine.
+	// The offline load command above does not serve journeys.
+	if err := config.ValidateEnforcement(os.LookupEnv); err != nil {
+		slog.Error("refusing to start", "error", err)
+		os.Exit(1)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
