@@ -54,6 +54,14 @@ func (e *legEvidence) observe(a answer) {
 	}
 }
 
+func routeMarks(leg Leg) map[feature]bool {
+	held := make(map[feature]bool)
+	for _, m := range leg.Marked {
+		held[feature{m.Kind, m.OSMType, m.OSMID}] = true
+	}
+	return held
+}
+
 // FR-130 compares whole sets, including admitted runs. A connection
 // with a strict subset rules out the warning even when the two exits
 // use the same road. Keep equal and incomparable sets.
@@ -61,10 +69,7 @@ func (e *legEvidence) avoidable(leg Leg) bool {
 	if !leg.Warned {
 		return false
 	}
-	held := make(map[feature]bool)
-	for _, m := range leg.Marked {
-		held[feature{m.Kind, m.OSMType, m.OSMID}] = true
-	}
+	held := routeMarks(leg)
 	return slices.ContainsFunc(e.markings, func(other map[feature]bool) bool {
 		if len(other) >= len(held) {
 			return false
@@ -130,11 +135,15 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 	// queue is independent of legs, where consider removes dominated
 	// warnings in place. Each midpoint starts at most one probe chain.
 	enough := func() bool { return len(legs) > 1 && !legs[0].Warned }
-	probed := make(map[Point]bool)
+	probed := make(map[Point][]probeStep)
 	for next := 0; next < len(pending) && !enough(); next++ {
 		original := pending[next]
 		if original.Warned && len(legs) > 0 && !legs[0].Warned {
 			continue
+		}
+		targets := []map[feature]bool{nil}
+		if original.Warned {
+			targets = append(targets, routeMarks(original))
 		}
 		for _, edge := range original.Edges {
 			if !slices.ContainsFunc(edge.Shape, func(pt Point) bool { return pt != edge.Shape[0] }) {
@@ -147,28 +156,13 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 			// encountered on the detour. Only consider's separate, ordinary
 			// access search can establish that a warning is justified.
 			point := onEdge(edge)
-			if probed[point] {
-				continue
-			}
-			probed[point] = true
-			avoid := avoidance{points: []Point{point}}
-			for attempt := 0; attempt <= p.avoidUpTo; attempt++ {
-				a, err := via.probe(avoid.points)
-				if errors.Is(err, errUnproven) {
+			for _, held := range targets {
+				if enough() {
 					break
 				}
-				var failure *routeFailure
-				if errors.As(err, &failure) && errors.Is(err, ErrNoRoute) {
-					break
-				}
+				err := p.probeExit(ctx, via, point, held, probed, consider, enough)
 				if err != nil {
 					return nil, fmt.Errorf("routing leg %d: %w", i, err)
-				}
-				if err := consider(a); err != nil {
-					return nil, err
-				}
-				if enough() || avoid.add(a.places) == 0 {
-					break
 				}
 			}
 			if enough() {
@@ -183,6 +177,76 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 		return nil, fmt.Errorf("leg %d: %w", i, ErrCrossesMarking)
 	}
 	return legs, nil
+}
+
+// Cache only the next exclusions for a discovery request. Different
+// warnings can share a midpoint and the first few detours but need
+// different exclusions later. Never cache route geometry or use a
+// discovery failure as evidence that a warning is justified.
+type probeStep struct {
+	points []Point
+	all    []place
+	marked []Crossing
+}
+
+func (s probeStep) exclusions(held map[feature]bool) []place {
+	if held == nil || len(s.marked) == 0 {
+		return s.all
+	}
+	var out []place
+	for _, c := range s.marked {
+		if !held[featureOf(c)] {
+			out = append(out, place{at: c.At})
+		}
+	}
+	return out
+}
+
+// Search once for a clean detour and once keeping the original
+// warning's markings available. Excluding a shared gate would hide a
+// route that avoids a different gate on the admitted driveway.
+func (p *Planner) probeExit(ctx context.Context, via provider, point Point, held map[feature]bool,
+	probed map[Point][]probeStep, consider func(answer) error, enough func() bool,
+) error {
+	avoid := avoidance{points: []Point{point}}
+	for attempt := 0; attempt <= p.avoidUpTo && !enough(); attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		steps := probed[point]
+		idx := slices.IndexFunc(steps, func(s probeStep) bool { return slices.Equal(s.points, avoid.points) })
+		if idx < 0 {
+			a, err := via.probe(avoid.points)
+			var failure *routeFailure
+			step := probeStep{points: slices.Clone(avoid.points)}
+			switch {
+			case errors.Is(err, errUnproven), errors.As(err, &failure) && errors.Is(err, ErrNoRoute):
+				// Neither gives evidence about whether access is possible.
+			case err != nil:
+				return err
+			default:
+				if err := consider(a); err != nil {
+					return err
+				}
+				step.all = a.places
+				if warnable(a) {
+					step.marked = slices.Clone(a.refused)
+					for k, c := range step.marked {
+						if c.Kind == "way" {
+							step.marked[k].At = onEdge(a.edges[c.Edge])
+						}
+					}
+				}
+			}
+			idx = len(steps)
+			steps = append(steps, step)
+			probed[point] = steps
+		}
+		if avoid.add(steps[idx].exclusions(held)) == 0 {
+			break
+		}
+	}
+	return nil
 }
 
 // PathComparison is the geometric part of road identity. SamePath

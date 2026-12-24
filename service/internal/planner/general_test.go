@@ -650,3 +650,28 @@ func TestGeneralRoutesRejectConflictingAdjacentEntrances(t *testing.T) {
 		t.Fatalf("got %d journeys with inconsistent entrances: %v", len(got), err)
 	}
 }
+
+func TestGeneralRoutesRetainCommonGate(t *testing.T) {
+	t.Parallel()
+	for _, native := range []bool{false, true} {
+		table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: barrierOn(9, 8)}
+		// All roads use gate 50. Excluding it along with gate 60
+		// hides the third route which also avoids driveway gate 70.
+		n := &network{table: table, connections: [][]int64{{7, 1, 9, 3}, {7, 2, 8, 9, 3}, {7, 2, 9, 3}}}
+		var routing RoutingProvider = n
+		if native {
+			routing = routeBatchWithExclusions{n}
+		}
+		p, err := New(routing, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := p.GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+		if err != nil || len(got) != 1 || !got[0].Legs[0].Warned {
+			t.Fatalf("native=%v: %d routes, want one warning: %v", native, len(got), err)
+		}
+		if marks := named(got[0].Legs[0]); !slices.Equal(marks, []string{"way 7 0-1", "barrier 50 2-3"}) {
+			t.Errorf("native=%v: %v, want only way 7 and gate 50", native, marks)
+		}
+	}
+}
