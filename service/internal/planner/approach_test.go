@@ -18,13 +18,13 @@ func TestWalkingToZoneCoordinate(t *testing.T) {
 	mapped := WalkSegment{Metres: endDistance(shops, node)}
 	final := WalkSegment{Metres: endDistance(node, target), RiseMetres: tol.metres}
 	run := func(change func(*AccessValidation)) ClassifiedCandidate {
-		checks.Walk = func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+		checks.Walk = func(_ context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
 			v := supportedAccess(z, pos, AccessParkAndWalk)
 			v.Connection.WalkEnd = &node
 			v.Connection.Profile = []WalkSegment{mapped}
 			v.Connection.Unmapped = &FinalApproach{From: node, To: target, Profile: []WalkSegment{final}}
 			change(&v)
-			return v, nil
+			return []AccessValidation{v}, nil
 		}
 		got, err := p.ClassifyAccess(t.Context(), checks)
 		if err != nil || len(got) != 1 {

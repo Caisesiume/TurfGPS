@@ -103,7 +103,7 @@ func fixtureChecks(t *testing.T, classes map[int32]AccessClass) AccessChecks {
 			return StopFeature{Kind: MappedParking, OSMType: "w", OSMID: 42, Restriction: NoRestrictionRecorded}, &at, nil
 		},
 		Excluded: func(context.Context, corridor.Zone, StoppingPosition) (bool, error) { return false, nil },
-		Direct:   validate, Walk: validate,
+		Direct:   validate, Walk: singleWalk(validate),
 		BasePrice: func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ AccessClass) (Stop, error) {
 			return Stop{Zone: z.ID, At: pos.At, Time: time.Minute}, nil
 		},
@@ -114,6 +114,7 @@ func supportedAccess(z corridor.Zone, pos StoppingPosition, class AccessClass) A
 	to := Point{Latitude: z.Latitude, Longitude: z.Longitude}
 	link := &AccessConnection{From: pos, To: to}
 	if class == AccessParkAndWalk {
+		link.Ways = []PedestrianWay{{WayID: 14, Checked: true}}
 		link.WalkEnd = &to
 		link.Profile = []WalkSegment{{Metres: endDistance(pos.At, shops) + endDistance(shops, to)}}
 	}
@@ -143,7 +144,7 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 			checks := AccessChecks{
 				Walking: fixtureWalking(t), Road: admittedRoad(t), WalkingPosition: noWalkAlternative,
 				Labels: ConfidenceLabels{Supported: "deployment label", Uncertain: "review"},
-				Direct: validate, Walk: validate,
+				Direct: validate, Walk: singleWalk(validate),
 				Identify: func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
 					order += "I"
 					return feature, &source, nil
@@ -294,5 +295,12 @@ func TestClassifyAccessDoesNotPublishIncompleteEstimate(t *testing.T) {
 	checks.Labels.Supported = ""
 	if got, err := p.ClassifyAccess(t.Context(), checks); got != nil || err == nil {
 		t.Fatalf("missing label: %+v %v", got, err)
+	}
+}
+
+func singleWalk(f ValidateAccess) ValidateWalk {
+	return func(ctx context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
+		v, err := f(ctx, z, pos)
+		return []AccessValidation{v}, err
 	}
 }

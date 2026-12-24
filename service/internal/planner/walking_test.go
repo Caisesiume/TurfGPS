@@ -39,11 +39,11 @@ func TestWalkingCost(t *testing.T) {
 		return model.SegmentMPS(speed, grade, s)
 	}
 	classify := func(mod func(*AccessValidation)) ClassifiedCandidate {
-		checks.Walk = func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+		checks.Walk = func(_ context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
 			v := supportedAccess(z, pos, AccessParkAndWalk)
 			v.Connection.Profile = []WalkSegment{{Metres: d}, {Metres: d}}
 			mod(&v)
-			return v, nil
+			return []AccessValidation{v}, nil
 		}
 		got, err := p.ClassifyAccess(t.Context(), checks)
 		if err != nil || len(got) != 1 {
