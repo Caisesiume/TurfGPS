@@ -17,6 +17,7 @@ type AccessConnection struct {
 	// WalkEnd is the actual endpoint returned by pedestrian routing.
 	// To remains the requested zone coordinate. Unmapped connects a
 	// short route to that target when the provider establishes the link.
+	Ways     []PedestrianWay
 	WalkEnd  *Point
 	Unmapped *FinalApproach
 	// Only a connected walk with an explicitly unavailable profile may use the fallback.
@@ -48,7 +49,7 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 	walking := forceWalk || !checks.tolerance.within(pos.At, target)
 	validate, required := checks.Direct, AccessDirectRoad
 	if walking {
-		validate, required = checks.Walk, AccessParkAndWalk
+		validate, required = checks.walkEvidence, AccessParkAndWalk
 	}
 	if validate == nil {
 		return errors.New("missing validator for selected access regime")

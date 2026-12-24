@@ -1,0 +1,61 @@
+package planner
+
+import (
+	"context"
+	"testing"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
+)
+
+func TestPedestrianWayAdmission(t *testing.T) {
+	t.Parallel()
+	tol := testDirectTolerance(t)
+	target := northBy(tol.metres * 3)(shops)
+	p := Promotion{stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
+	open := PedestrianWay{WayID: 14, Checked: true}
+	for _, tc := range []struct {
+		name string
+		ways []PedestrianWay
+	}{
+		{"pedestrians barred", []PedestrianWay{open, {WayID: 11, Checked: true, PedestriansBarred: true}, open}},
+		{"restricted", []PedestrianWay{{WayID: 12, Checked: true, AccessRestricted: true}, open}},
+		{"unchecked", []PedestrianWay{{WayID: 13}}},
+		{"unidentified", []PedestrianWay{{Checked: true}}},
+		{"missing", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, alternative := range []bool{false, true} {
+				checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
+				d := endDistance(shops, target)
+				checks.Walk = func(_ context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
+					short := supportedAccess(z, pos, AccessParkAndWalk)
+					short.Connection.Ways = tc.ways
+					short.Connection.Profile = []WalkSegment{{Metres: d}}
+					if !alternative {
+						fallback := supportedAccess(z, pos, AccessParkAndWalk)
+						fallback.Connection.Ways = tc.ways
+						fallback.Terrain.CompleteProfile = false
+						fallback.Connection.Profile = nil
+						fallback.Connection.ProfileUnavailable = true
+						return []AccessValidation{short, fallback}, nil
+					}
+					long := supportedAccess(z, pos, AccessParkAndWalk)
+					long.Connection.Ways = []PedestrianWay{open}
+					long.Connection.Profile = []WalkSegment{{Metres: d + d}}
+					return []AccessValidation{short, long}, nil
+				}
+				got, err := p.ClassifyAccess(t.Context(), checks)
+				if err != nil || len(got) != 1 {
+					t.Fatal(err)
+				}
+				c := got[0]
+				m, measured := c.MeasuredWalk()
+				_, priced := c.Estimate()
+				_, fallback := c.FallbackWalk()
+				if priced != alternative || measured != alternative || fallback || alternative && (m.OutboundMetres != d+d || c.Class() != AccessParkAndWalk) {
+					t.Fatalf("alternative %v, candidate %+v", alternative, c)
+				}
+			}
+		})
+	}
+}

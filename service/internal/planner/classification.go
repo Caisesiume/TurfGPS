@@ -87,7 +87,8 @@ type AccessChecks struct {
 	Labels          ConfidenceLabels
 	Identify        func(context.Context, corridor.Zone) (StopFeature, *Point, error)
 	Excluded        func(context.Context, corridor.Zone, StoppingPosition) (bool, error)
-	Direct, Walk    ValidateAccess
+	Direct          ValidateAccess
+	Walk            ValidateWalk
 	BasePrice       func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error)
 }
 

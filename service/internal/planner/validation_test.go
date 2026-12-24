@@ -72,7 +72,7 @@ func TestValidationRegimes(t *testing.T) {
 					return v, nil
 				}
 				if walking {
-					checks.Walk = check
+					checks.Walk = singleWalk(check)
 					checks.Direct = nil
 				} else {
 					checks.Direct = check
@@ -240,9 +240,9 @@ func TestAmbiguousDirectRelationshipStopsEvaluation(t *testing.T) {
 				t.Fatal("searched for an alternative stop")
 				return StopFeature{}, nil, nil
 			}
-			checks.Walk = func(context.Context, corridor.Zone, StoppingPosition) (AccessValidation, error) {
+			checks.Walk = func(context.Context, corridor.Zone, StoppingPosition) ([]AccessValidation, error) {
 				t.Fatal("sent ambiguous evidence to walking validation")
-				return AccessValidation{}, nil
+				return nil, nil
 			}
 			supported := tc.structure && tc.level
 			want, label := AccessUncertain, checks.Labels.Uncertain
