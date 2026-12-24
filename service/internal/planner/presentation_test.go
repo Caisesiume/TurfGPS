@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -53,14 +54,23 @@ func TestPresentRecommendations(t *testing.T) {
 					t.Fatal("unpromoted zone")
 				}
 				road.Route.Legs[0].Shape[0] = Point{}
-				return []Stop{{Zone: 7, At: shops, Time: time.Second}}, nil
+				// The filtered road's approach must not require copy or
+				// follow zone 7 onto another road.
+				s := Stop{Zone: 7, At: shops, Time: time.Second}
+				s.Uncertainty.UnmappedApproach = road.Route.Legs[0].Edges[0].WayID == 1
+				return []Stop{s}, nil
 			}
-			view := RecommendationView{CandidateLimitNotice: copyText, Show: func(_ context.Context, offers []Alternative, notice string) error {
+			view := RecommendationView{CandidateLimitNotice: copyText, Show: func(_ context.Context, offers []PresentedAlternative, notice string) error {
 				shown++
 				if notice != tc.want || len(offers) == 0 {
 					t.Fatalf("notice %q, offers %d", notice, len(offers))
 				}
 				for _, a := range offers {
+					for _, s := range a.Stops {
+						if len(s.AccessNotices) != 0 {
+							t.Fatalf("unexpected access notices for zone %d: %q", s.Zone, s.AccessNotices)
+						}
+					}
 					if a.Base.Legs[0].Shape[0] != home || a.Base.Legs[0].Edges[0].WayID == 1 {
 						t.Fatal("corrupt or over-budget road")
 					}
@@ -81,7 +91,7 @@ func TestPresentRecommendationsRejectsInvalidNotice(t *testing.T) {
 		p, req := presentationFixture(t, nil, nil, []corridor.Zone{{ID: 7}, {ID: 8}})
 		err := p.PresentRecommendations(t.Context(), req, firstZone, func(context.Context, Promotion) ([]Stop, error) { return nil, nil }, nil, RecommendationView{
 			CandidateLimitNotice: s,
-			Show: func(context.Context, []Alternative, string) error {
+			Show: func(context.Context, []PresentedAlternative, string) error {
 				t.Fatal("invalid disclosure presented")
 				return nil
 			},
@@ -116,7 +126,7 @@ func TestPresentRecommendationsNoPartialResult(t *testing.T) {
 			}
 			err := p.PresentRecommendations(t.Context(), req, firstZone, evaluate, func(int32) (float64, error) { return 1, nil }, RecommendationView{
 				CandidateLimitNotice: "fixture",
-				Show: func(context.Context, []Alternative, string) error {
+				Show: func(context.Context, []PresentedAlternative, string) error {
 					t.Fatal("presented partial recommendations")
 					return nil
 				},
@@ -125,5 +135,79 @@ func TestPresentRecommendationsNoPartialResult(t *testing.T) {
 				t.Fatalf("err %v", err)
 			}
 		})
+	}
+}
+
+// #102 AC1 and AC2. EvaluatePromoted supplies already admitted, priced
+// stops. This fixture never converts an uncertain reserve into an offer.
+func TestPresentRecommendationsAccessNotices(t *testing.T) {
+	t.Parallel()
+	const approach, profile, limit = " fixture A ", "fixture B", "fixture C"
+	admitted := []Stop{
+		{Zone: 7, At: shops, Time: time.Second, Uncertainty: AccessUncertainty{UnmappedApproach: true}},
+		{Zone: 8, At: shops, Time: time.Second},
+		{Zone: 9, At: shops, Time: time.Second, Uncertainty: AccessUncertainty{IncompleteProfile: true}},
+		{Zone: 10, At: shops, Time: time.Second, Uncertainty: AccessUncertainty{UnmappedApproach: true, IncompleteProfile: true}},
+	}
+	want := [][]string{{approach}, nil, {profile}, {approach, profile}}
+	zones := []corridor.Zone{{ID: 7}, {ID: 8}, {ID: 9}, {ID: 10}, {ID: 11}}
+	choose := func(context.Context, Journey, []corridor.Zone, int) ([]int32, error) {
+		return []int32{7, 8, 9, 10}, nil
+	}
+	p, req := presentationFixture(t, nil, zones, nil)
+	setTestCap(t, p, len(admitted))
+	evaluate := func(_ context.Context, road Promotion) ([]Stop, error) {
+		if len(road.Zones) == 0 {
+			return nil, nil
+		}
+		return admitted, nil
+	}
+	shown := 0
+	view := RecommendationView{
+		CandidateLimitNotice:    limit,
+		UnmappedApproachNotice:  approach,
+		IncompleteProfileNotice: profile,
+		Show: func(_ context.Context, offers []PresentedAlternative, notice string) error {
+			shown++
+			if notice != limit || len(offers) != 1 || len(offers[0].Stops) != len(admitted) {
+				t.Fatalf("notice %q, offers %+v", notice, offers)
+			}
+			for i, s := range offers[0].Stops {
+				if s.Stop != admitted[i] || !slices.Equal(s.AccessNotices, want[i]) {
+					t.Errorf("stop %d = %+v, want %+v with %q", i, s, admitted[i], want[i])
+				}
+			}
+			return nil
+		},
+	}
+	err := p.PresentRecommendations(t.Context(), req, choose, evaluate, func(int32) (float64, error) { return 1, nil }, view)
+	if err != nil || shown != 1 {
+		t.Fatalf("shown %d, err %v", shown, err)
+	}
+}
+
+func TestPresentRecommendationsMissingAccessNotice(t *testing.T) {
+	t.Parallel()
+	for _, view := range []RecommendationView{
+		{UnmappedApproachNotice: "fixture A", IncompleteProfileNotice: " \t"},
+		{IncompleteProfileNotice: "fixture B"},
+	} {
+		p, req := presentationFixture(t, nil, []corridor.Zone{{ID: 7}}, nil)
+		evaluate := func(_ context.Context, road Promotion) ([]Stop, error) {
+			if len(road.Zones) == 0 {
+				return nil, nil
+			}
+			return []Stop{{Zone: 7, At: shops, Time: time.Second, Uncertainty: AccessUncertainty{
+				UnmappedApproach: true, IncompleteProfile: true,
+			}}}, nil
+		}
+		view.Show = func(context.Context, []PresentedAlternative, string) error {
+			t.Fatal("presented a stop with incomplete disclosures")
+			return nil
+		}
+		err := p.PresentRecommendations(t.Context(), req, firstZone, evaluate, func(int32) (float64, error) { return 1, nil }, view)
+		if err == nil {
+			t.Error("accepted missing access disclosure")
+		}
 	}
 }

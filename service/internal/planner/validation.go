@@ -1,0 +1,86 @@
+package planner
+
+import (
+	"context"
+	"errors"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
+)
+
+// AccessConnection is an identified link, supplied by the access provider.
+// A distance calculation cannot produce one. The endpoints are the mapped
+// stop and the zone coordinate, never a point on a nearby road.
+type AccessConnection struct {
+	From StoppingPosition
+	To   Point
+}
+
+type ValidateAccess func(context.Context, corridor.Zone, StoppingPosition) (AccessValidation, error)
+
+// AccessValidation reports evidence for the selected regime. AccessExcluded
+// is reserved for an independent hard exclusion. A missing fact is unknown.
+type AccessValidation struct {
+	Class                         AccessClass
+	Connection                    *AccessConnection
+	Drivable                      bool
+	LevelsCompatible, BarrierFree bool // Required on the direct branch.
+	Terrain                       TerrainEvidence
+}
+
+func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks, pos StoppingPosition) error {
+	target := Point{Latitude: c.zone.Latitude, Longitude: c.zone.Longitude}
+	if !validPoint(target) {
+		return errors.New("invalid zone coordinate")
+	}
+	walking := !checks.Tolerance.within(pos.At, target)
+	validate, required := checks.Direct, AccessDirectRoad
+	if walking {
+		validate, required = checks.Walk, AccessParkAndWalk
+	}
+	if validate == nil {
+		return errors.New("missing validator for selected access regime")
+	}
+	v, err := validate(ctx, c.Zone(), pos)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if v.Class == AccessExcluded {
+		c.class = AccessExcluded
+		return nil
+	}
+	level, err := checks.Labels.level(v.Terrain, walking)
+	if err != nil {
+		return err
+	}
+	c.uncertainty = AccessUncertainty{UnmappedApproach: !v.Terrain.MappedTerrain, IncompleteProfile: walking && !v.Terrain.CompleteProfile}
+	c.confidence = checks.Labels.Uncertain
+	if v.Class != required || !v.Drivable || v.Connection == nil || v.Connection.From != pos || v.Connection.To != target {
+		return nil
+	}
+	if !walking && (!v.LevelsCompatible || !v.BarrierFree) {
+		return nil
+	}
+	if level == checks.Labels.Uncertain {
+		return nil
+	}
+
+	stop, err := checks.Price(ctx, c.Zone(), pos, required)
+	if err != nil {
+		return err
+	}
+	if stop.Zone != c.zone.ID || stop.At != pos.At {
+		return errors.New("access estimate inconsistent with the identified stop")
+	}
+	if stop.Uncertainty != (AccessUncertainty{}) {
+		return errors.New("priced stop contradicts supported terrain evidence")
+	}
+	estimate, err := NewAccessEstimate(stop, level)
+	if err != nil {
+		return err
+	}
+	c.class, c.position, c.estimate, c.confidence = required, pos, estimate, level
+	return nil
+}

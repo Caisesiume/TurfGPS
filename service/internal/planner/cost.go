@@ -66,6 +66,8 @@ type Stop struct {
 	// prices by the stop's access class, for this journey in its direction.
 	// It is priced before the Stop is built, never here.
 	Time time.Duration
+
+	Uncertainty AccessUncertainty
 }
 
 // Alternative is a journey alternative: the journey as it would be driven,

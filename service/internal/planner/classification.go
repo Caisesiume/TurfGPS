@@ -22,11 +22,13 @@ const (
 // ClassifiedCandidate pairs a promoted zone with its result on this road.
 // Only completed direct and walking estimates carry a priced stop.
 type ClassifiedCandidate struct {
-	zone       corridor.Zone
-	class      AccessClass
-	position   StoppingPosition
-	estimate   AccessEstimate
-	restricted bool
+	zone        corridor.Zone
+	class       AccessClass
+	position    StoppingPosition
+	estimate    AccessEstimate
+	restricted  bool
+	confidence  string
+	uncertainty AccessUncertainty
 }
 
 // Zone returns a copy so callers cannot change the promotion's type metadata.
@@ -53,15 +55,24 @@ func (c ClassifiedCandidate) Estimate() (AccessEstimate, bool) {
 // Restricted distinguishes a recorded restriction from missing evidence.
 func (c ClassifiedCandidate) Restricted() bool { return c.restricted }
 
-// AccessChecks supplies road-specific map evidence and checks. Identify
-// returns the feature and its mapped point, or nil for no point. Excluded
-// applies independent hard exclusions even for a restricted feature.
-// Estimate applies the remaining access rules and supplies a labelled
-// stop cost for either confident outcome. Errors abort the entire batch.
+// Confidence remains available for an assessed reserve without retaining
+// a price. A candidate with no assessment has no recorded level.
+func (c ClassifiedCandidate) Confidence() (string, bool) { return c.confidence, c.confidence != "" }
+
+func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertainty }
+
+// AccessChecks supplies road-specific evidence. Identify returns a mapped
+// feature and point, preferring an established direct stop when available.
+// Excluded applies independent hard exclusions even for restricted features.
+// Direct and Walk examine that same position. Only the applicable validator
+// runs. Price receives a validated class and cannot choose the regime.
 type AccessChecks struct {
-	Identify func(context.Context, corridor.Zone) (StopFeature, *Point, error)
-	Excluded func(context.Context, corridor.Zone, StoppingPosition) (bool, error)
-	Estimate func(context.Context, corridor.Zone, StoppingPosition) (AccessClass, AccessEstimate, error)
+	Tolerance    DirectTolerance
+	Labels       ConfidenceLabels
+	Identify     func(context.Context, corridor.Zone) (StopFeature, *Point, error)
+	Excluded     func(context.Context, corridor.Zone, StoppingPosition) (bool, error)
+	Direct, Walk ValidateAccess
+	Price        func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error)
 }
 
 // ClassifyAccess runs in promotion order. A bare class or coordinate
@@ -70,7 +81,7 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if checks.Identify == nil || checks.Excluded == nil || checks.Estimate == nil {
+	if checks.Identify == nil || checks.Excluded == nil || checks.Price == nil || !checks.Tolerance.valid() {
 		return nil, errors.New("incomplete access checks")
 	}
 	out := make([]ClassifiedCandidate, len(p.Zones))
@@ -114,18 +125,5 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks)
 	if feature.Restriction != NoRestrictionRecorded {
 		return nil
 	}
-	class, estimate, err := checks.Estimate(ctx, c.Zone(), pos)
-	if err != nil {
-		return err
-	}
-	switch class {
-	case AccessExcluded:
-		c.class = AccessExcluded
-	case AccessDirectRoad, AccessParkAndWalk:
-		if !estimate.valid() || estimate.Stop().Zone != c.zone.ID || estimate.Stop().At != pos.At {
-			return errors.New("access estimate missing or inconsistent with the identified stop")
-		}
-		c.class, c.position, c.estimate = class, pos, estimate
-	}
-	return nil
+	return c.validate(ctx, checks, pos)
 }
