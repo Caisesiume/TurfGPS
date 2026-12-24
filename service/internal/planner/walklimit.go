@@ -26,19 +26,19 @@ func (l WalkingLimit) allows(metres float64) bool {
 // The lower-level OnRouteStops API may receive previously priced stops.
 // A time alone cannot establish compliance with a distance bound.
 func (l WalkingLimit) admit(stops []Stop) ([]Stop, error) {
-	if !l.set {
-		return stops, nil
-	}
 	var admitted []Stop
 	for _, s := range stops {
 		switch s.access {
 		case AccessParkAndWalk:
-			if !l.allows(s.outbound) {
+			// Only classification records a measurement after pricing the profile.
+			if s.walk.RoundTrip <= 0 || !positiveFinite(s.walk.OutboundMetres) || !l.allows(s.walk.OutboundMetres) {
 				continue
 			}
 		case AccessDirectRoad:
 		default:
-			return nil, errors.New("walking limit requires classified stops")
+			if l.set {
+				return nil, errors.New("walking limit requires classified stops")
+			}
 		}
 		admitted = append(admitted, s)
 	}

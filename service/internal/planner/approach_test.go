@@ -15,8 +15,8 @@ func TestWalkingToZoneCoordinate(t *testing.T) {
 	z := corridor.Zone{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}
 	p := Promotion{stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{z}}
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
-	mapped := WalkSegment{Metres: endDistance(shops, node)}
-	final := WalkSegment{Metres: endDistance(node, target), RiseMetres: tol.metres}
+	mapped := WalkSegment{Metres: endDistance(shops, node), RiseMetres: new(float64)}
+	final := WalkSegment{Metres: endDistance(node, target), RiseMetres: new(tol.metres)}
 	run := func(change func(*AccessValidation)) ClassifiedCandidate {
 		checks.Walk = func(_ context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
 			v := supportedAccess(z, pos, AccessParkAndWalk)

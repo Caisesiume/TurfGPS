@@ -98,6 +98,10 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		if !v.Terrain.RoutedDistance {
 			return nil
 		}
+		if !v.Connection.profiled() {
+			c.uncertainty.IncompleteProfile = true
+			return nil
+		}
 		c.walk = checks.Walking.measure(v.Connection)
 		if c.walk.RoundTrip == 0 {
 			return nil
@@ -120,6 +124,9 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	if stop.Zone != c.zone.ID || stop.At != pos.At {
 		return errors.New("access estimate inconsistent with the identified stop")
 	}
+	if stop.access == AccessParkAndWalk {
+		return errors.New("base price already includes a walk")
+	}
 	if stop.Uncertainty != (AccessUncertainty{}) {
 		return errors.New("priced stop contradicts supported terrain evidence")
 	}
@@ -128,7 +135,7 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	}
 	stop.Time += walk
 	stop.access = required
-	stop.outbound = c.walk.OutboundMetres
+	stop.walk = c.walk
 	estimate, err := NewAccessEstimate(stop, level)
 	if err != nil {
 		return err

@@ -32,7 +32,7 @@ func TestWalkingBoundBeforeValue(t *testing.T) {
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk, 8: AccessParkAndWalk, 9: AccessParkAndWalk})
 	checks.Walk = singleWalk(func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
 		v := supportedAccess(z, pos, AccessParkAndWalk)
-		v.Connection.Profile = []WalkSegment{{Metres: lengths[z.ID]}}
+		v.Connection.Profile = []WalkSegment{{Metres: lengths[z.ID], RiseMetres: new(float64)}}
 		return v, nil
 	})
 	checks.BasePrice = func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ AccessClass) (Stop, error) {
@@ -91,7 +91,7 @@ func TestWalkingLimitRechecksOnRouteStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous := Stop{Zone: 8, At: shops, Time: time.Minute, access: AccessParkAndWalk, outbound: testDirectTolerance(t).metres}
+	previous := Stop{Zone: 8, At: shops, Time: time.Minute, access: AccessParkAndWalk, walk: WalkMeasurement{OutboundMetres: testDirectTolerance(t).metres, RoundTrip: time.Second}}
 	results, err := p.Alternatives(t.Context(), req, func(context.Context, Journey) ([]Stop, error) { return []Stop{direct, previous}, nil })
 	if err != nil || len(results) == 0 {
 		t.Fatal(err)

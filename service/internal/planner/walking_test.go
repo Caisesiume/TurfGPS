@@ -41,7 +41,7 @@ func TestWalkingCost(t *testing.T) {
 	classify := func(mod func(*AccessValidation)) ClassifiedCandidate {
 		checks.Walk = func(_ context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
 			v := supportedAccess(z, pos, AccessParkAndWalk)
-			v.Connection.Profile = []WalkSegment{{Metres: d}, {Metres: d}}
+			v.Connection.Profile = []WalkSegment{{Metres: d, RiseMetres: new(float64)}, {Metres: d, RiseMetres: new(float64)}}
 			mod(&v)
 			return []AccessValidation{v}, nil
 		}
@@ -65,7 +65,7 @@ func TestWalkingCost(t *testing.T) {
 	}
 	grades = nil
 	rise := testDirectTolerance(t).metres
-	climb := price(classify(func(v *AccessValidation) { v.Connection.Profile[0].RiseMetres = rise }))
+	climb := price(classify(func(v *AccessValidation) { v.Connection.Profile[0].RiseMetres = &rise }))
 	if climb <= flat || !slices.Equal(grades, []float64{rise / d, 0, 0, -rise / d}) {
 		t.Fatalf("flat %v, ascent %v, grades %v", flat, climb, grades)
 	}
@@ -83,7 +83,7 @@ func TestWalkingCost(t *testing.T) {
 		{"malformed", func(v *AccessValidation) {
 			v.Terrain.CompleteProfile = true
 			v.Connection.ProfileUnavailable = false
-			v.Connection.Profile = []WalkSegment{{Metres: math.NaN()}}
+			v.Connection.Profile = []WalkSegment{{Metres: math.NaN(), RiseMetres: new(float64)}}
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,15 +110,15 @@ func TestWalkingRejectsInvalidProfile(t *testing.T) {
 	m := fixtureWalking(t)
 	d := testDirectTolerance(t).metres
 	for _, v := range []float64{0, -d, math.NaN(), math.Inf(1), math.MaxFloat64} {
-		if _, ok := m.roundTrip([]WalkSegment{{Metres: v}}); ok {
+		if _, ok := m.roundTrip([]WalkSegment{{Metres: v, RiseMetres: new(float64)}}); ok {
 			t.Fatalf("accepted distance %v", v)
 		}
 	}
-	if _, ok := m.roundTrip([]WalkSegment{{Metres: d, RiseMetres: math.Inf(1)}}); ok {
+	if _, ok := m.roundTrip([]WalkSegment{{Metres: d, RiseMetres: new(math.Inf(1))}}); ok {
 		t.Fatal("infinite grade")
 	}
 	m.SegmentMPS = func(float64, float64, string) float64 { return math.NaN() }
-	if _, ok := m.roundTrip([]WalkSegment{{Metres: d}}); ok {
+	if _, ok := m.roundTrip([]WalkSegment{{Metres: d, RiseMetres: new(float64)}}); ok {
 		t.Fatal("NaN speed")
 	}
 }
