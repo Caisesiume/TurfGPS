@@ -23,8 +23,8 @@
 //   "a call to the service over HTTP": the service itself. Its binary is built
 //   from `service/` with the host's Go toolchain and started as an operator
 //   starts it, with TURFGPS_CORS_ALLOWED_ORIGINS naming the static host's
-//   origin (#224) and no other TURFGPS_ variable. It listens on :8080, the one
-//   address it has (`service/cmd/turfgps/main.go`), so this file waits for that
+//   origin (#224) and synthetic enforcement settings (#97). It listens on
+//   loopback at the default port 8080, so this file waits for that
 //   port to be free and is ready only once the service it started says it is
 //   listening. A missing Go toolchain or a port that stays taken fails the
 //   file; nothing here skips.
@@ -180,10 +180,16 @@ async function startService(origin: string): Promise<void> {
     await sleep(250)
   }
 
-  // Only the grant: an inherited TURFGPS_ variable would configure more than
-  // this file states, such as a zone sync reaching a database.
+  // Isolate this service from deployment settings, including database jobs.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TURFGPS_')))
   env.TURFGPS_CORS_ALLOWED_ORIGINS = origin
+  // Startup fixtures only. No routing engine or zone store is configured.
+  env.TURFGPS_UNCERTAIN_STOP_UPPER_BOUND = '1ns'
+  env.TURFGPS_UNCERTAIN_STOP_UPPER_BOUND_ORIGIN = 'static serving test'
+  env.TURFGPS_IMPLAUSIBLE_GRADIENT_THRESHOLD = '1'
+  env.TURFGPS_IMPLAUSIBLE_GRADIENT_THRESHOLD_ORIGIN = 'static serving test'
+  env.TURFGPS_LEG_END_TOLERANCE_METRES = '0'
+  env.TURFGPS_LEG_END_TOLERANCE_ORIGIN = 'static serving test'
   const child = spawn(binary, [], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   service = child
 
