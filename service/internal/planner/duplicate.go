@@ -2,9 +2,9 @@ package planner
 
 import "slices"
 
-// RemoveDuplicate is an Offer removal that keeps the first survivor for
+// RemoveDuplicate is a curation rule that keeps the first survivor for
 // each general route and captured zone set (FR-014, #13). Run other removals
-// such as #14 in a prior Offer pass. An earlier, beaten alternative must
+// such as #14 in a prior pass. An earlier, beaten alternative must
 // never suppress a later survivor.
 //
 // The general route is Base's ordered locations and exact path (leg shapes

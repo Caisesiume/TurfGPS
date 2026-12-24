@@ -14,7 +14,7 @@ import (
 func recommendedZones(t *testing.T, routes []Alternative, types map[int32]*int16, prefs AttributePreferences) map[int32]bool {
 	t.Helper()
 
-	offered, err := prefs.Offer(routes, types, math.Ln2)
+	offered, err := prefs.filterByPreference(routes, types, math.Ln2)
 	if err != nil || len(offered) == 0 {
 		t.Fatalf("expected recommendations, got %d, err %v", len(offered), err)
 	}
@@ -71,15 +71,15 @@ func TestPreferencesDistinguishOrdinaryFromMissing(t *testing.T) {
 	bridge := int16(8)
 	prefs := AttributePreferences{}
 	types := map[int32]*int16{1: nil}
-	if got, err := prefs.Offer(routes, types, math.Ln2); err != nil || len(got) != 1 {
+	if got, err := prefs.filterByPreference(routes, types, math.Ln2); err != nil || len(got) != 1 {
 		t.Fatalf("ordinary zone with supplied value: got %d routes, err %v", len(got), err)
 	}
-	if got, err := prefs.Offer(routes, types, math.NaN()); got != nil || !errors.Is(err, ErrInvalidZoneValue) {
+	if got, err := prefs.filterByPreference(routes, types, math.NaN()); got != nil || !errors.Is(err, ErrInvalidZoneValue) {
 		t.Fatalf("invalid ordinary value: got %v, err %v", got, err)
 	}
 
 	for _, missing := range []map[int32]*int16{nil, {1: &bridge}} {
-		if got, err := prefs.Offer(routes, missing, math.Ln2); err == nil || got != nil {
+		if got, err := prefs.filterByPreference(routes, missing, math.Ln2); err == nil || got != nil {
 			t.Fatalf("missing type information or preference: got %v, err %v", got, err)
 		}
 	}
@@ -100,7 +100,7 @@ func TestPreferencesCompareEqualBaselinesOnly(t *testing.T) {
 	bridge := int16(8)
 	types := map[int32]*int16{1: nil, 2: &bridge, 3: nil}
 	prefs := AttributePreferences{bridge: math.Pi}
-	got, err := prefs.Offer(routes, types, math.E)
+	got, err := prefs.filterByPreference(routes, types, math.E)
 	// The third alternative is beaten on the first one's baseline.
 	if err != nil || !reflect.DeepEqual(got, routes[:2]) {
 		t.Fatalf("want both baselines in production order, got %d routes, err %v", len(got), err)
@@ -127,7 +127,7 @@ func TestPreferencesRequirePositiveValues(t *testing.T) {
 				prefs[bridge] = v
 			}
 
-			got, err := prefs.Offer(routes, types, ordinary)
+			got, err := prefs.filterByPreference(routes, types, ordinary)
 			if v <= 0 {
 				if err == nil || got != nil {
 					t.Errorf("ordinary=%t value=%g: want rejection, got %d routes, err %v", id == nil, v, len(got), err)

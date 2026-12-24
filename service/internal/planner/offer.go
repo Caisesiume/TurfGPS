@@ -7,13 +7,13 @@ import "fmt"
 // treat the alternatives as read-only.
 type Removal func(produced []Alternative, i int) (bool, error)
 
-// Offer returns every survivor in production order (FR-013, #12). The caller
+// filterEligible returns every survivor in production order (FR-013, #12). The caller
 // supplies eligible alternatives already checked for the same journey.
 // A nil removal leaves them all eligible. Even a single survivor or an
 // empty set stands as it is. Curation can only subtract from the offer.
 //
 // The result has its own slice but shares the routes and stops it carries.
-func Offer(produced []Alternative, remove Removal) ([]Alternative, error) {
+func filterEligible(produced []Alternative, remove Removal) ([]Alternative, error) {
 	offered := make([]Alternative, 0, len(produced))
 	for i, alt := range produced {
 		if remove != nil {

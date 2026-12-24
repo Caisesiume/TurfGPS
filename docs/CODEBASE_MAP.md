@@ -103,6 +103,13 @@ bounds or an unrepresentable cost prevent assessment. The model lives in
 `CalculationSpecification.md` under *Additional journey time* and *The absolute
 additional-time ceiling*.
 
+**Recommendation ceiling (#50, FR-045).** `Planner.Recommend` in
+`internal/planner/recommend.go` takes the checked assessments as a set.
+Only alternatives within the absolute ceiling reach zone valuation and
+curation. The fastest road remains the reference throughout. Nothing
+surviving the ceiling check means an empty offer. HTTP currently serves
+the ordinary journey only.
+
 **General road routes (#68, FR-058).** `internal/planner.GeneralRoutes`
 uses the optional `RouteOptions` port for each consecutive pair of entered
 locations. Repeated directed pairs share checked choices and warning

@@ -150,8 +150,8 @@
 //     (`CalculationSpecification.md § Stop time`). AdditionalTime charges the
 //     time a Stop carries (`FR-009`, #8) and refuses one carrying none; what
 //     sets it is the stop model, which later stories own.
-//   - Recommendation filtering (#50). AssessAlternatives (#71) tests both
-//     time bounds on the checked legs, including any rerouted leg.
+//   - Recommendation delivery over HTTP. Recommend (#50) enforces the
+//     ceiling in the planner, before value comparisons or curation.
 package planner
 
 import (
