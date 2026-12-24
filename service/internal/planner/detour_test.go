@@ -278,3 +278,77 @@ func TestDetourAbortsWithoutPrice(t *testing.T) {
 		})
 	}
 }
+
+// FR-087. Use the same planner, zone, stop, way IDs and extract throughout.
+// The far exit is needed only in one direction. Later, even that same
+// directed pair has a new approach time.
+func TestDetourFreshForEachJourneyAndDirection(t *testing.T) {
+	t.Parallel()
+	end := Point{Latitude: 57, Longitude: 11.2}
+	exit := Point{Latitude: 57, Longitude: 11.18}
+	zone := corridor.Zone{ID: 7, Latitude: shops.Latitude, Longitude: shops.Longitude}
+	var calls [][2]Point
+	var eastApproach time.Duration
+	router := detourRouter(func(from, to Point, avoid []Point) (Route, error) {
+		if len(avoid) > 0 {
+			return Route{}, ErrNoRoute
+		}
+		pair := [2]Point{from, to}
+		calls = append(calls, pair)
+		switch pair {
+		case [2]Point{home, shops}:
+			return Route{Edges: []Edge{{WayID: 3, Shape: []Point{home, exit, shops}}}, Duration: eastApproach}, nil
+		case [2]Point{shops, end}:
+			return Route{Edges: lineOf(from, to, []int64{4}), Duration: 6 * time.Minute}, nil
+		case [2]Point{end, shops}:
+			return Route{Edges: lineOf(from, to, []int64{4}), Duration: 5 * time.Minute}, nil
+		case [2]Point{shops, home}:
+			return Route{Edges: lineOf(from, to, []int64{3}), Duration: 7 * time.Minute}, nil
+		default:
+			t.Fatalf("unplanned leg %v", pair)
+			return Route{}, ErrNoRoute
+		}
+	})
+	p, req := detourPlanner(t, routeBatch{router, func(from, to Point) []Route {
+		calls = append(calls, [2]Point{from, to})
+		return []Route{{Edges: lineOf(from, to, []int64{1}), Duration: 10 * time.Minute}}
+	}})
+	p.direct = testDirectTolerance(t)
+	p.zones = &promotionCopy{ZoneCopy: copyHeld, sets: [][]corridor.Zone{{zone}, {zone}, {zone}}}
+	checks := fixtureChecks(t, map[int32]AccessClass{zone.ID: AccessDirectRoad})
+	var first DetourCandidate
+	for i, trip := range []struct {
+		from, to       Point
+		approach, want time.Duration
+	}{
+		{home, end, 18 * time.Minute, 14 * time.Minute},
+		{end, home, 18 * time.Minute, 2 * time.Minute},
+		{home, end, 12 * time.Minute, 8 * time.Minute},
+	} {
+		calls = nil
+		eastApproach = trip.approach
+		req.Origin, req.Destination = trip.from, trip.to
+		bases, err := p.DetourBases(t.Context(), req, nil)
+		if err != nil || len(bases) != 1 {
+			t.Fatalf("trip %d: bases %d, %v", i, len(bases), err)
+		}
+		b := bases[0]
+		if i > 0 {
+			if got, err := b.DetourCost(t.Context(), 0, first); got != 0 || !errors.Is(err, ErrNotCorresponding) {
+				t.Fatalf("trip %d reused first classification: %v, %v", i, got, err)
+			}
+		}
+		candidates, err := b.ClassifyAccess(t.Context(), checks)
+		if err != nil || len(candidates) != 1 {
+			t.Fatalf("trip %d: candidates %d, %v", i, len(candidates), err)
+		}
+		if i == 0 {
+			first = candidates[0]
+		}
+		got, err := b.DetourCost(t.Context(), 0, candidates[0])
+		wantCalls := [][2]Point{{trip.from, trip.to}, {trip.from, shops}, {shops, trip.to}}
+		if err != nil || got != trip.want || !slices.Equal(calls, wantCalls) {
+			t.Fatalf("trip %d: cost %v, want %v, error %v, routed %v", i, got, trip.want, err, calls)
+		}
+	}
+}
