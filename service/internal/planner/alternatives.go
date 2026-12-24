@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
-	"time"
 )
 
 var (
@@ -56,7 +54,11 @@ func (p *Planner) Alternatives(ctx context.Context, req Request, selectStops OnR
 		if err := checkOnRoute(base, stops); err != nil {
 			return nil, fmt.Errorf("building on route %d: %w", i, err)
 		}
-		result = append(result, Alternative{Base: base, Journey: base, Stops: slices.Clone(stops)})
+		a := Alternative{Base: base, Journey: base, Stops: slices.Clone(stops)}
+		if _, err := a.AdditionalTime(); err != nil {
+			return nil, fmt.Errorf("building on route %d: %w", i, err)
+		}
+		result = append(result, a)
 	}
 
 	again, err := p.oneExtract(ctx)
@@ -91,23 +93,10 @@ func selectionCopy(j Journey) Journey {
 // Match stops in one forward walk. Several captures may share a place.
 // A geometric match alone never establishes eligibility.
 func checkOnRoute(base Journey, stops []Stop) error {
-	var total time.Duration
 	next := 0
 	for _, leg := range base.Legs {
-		if leg.Duration > math.MaxInt64-total {
-			return ErrDurationOverflow
-		}
-		total += leg.Duration
 		for _, point := range leg.Shape {
 			for next < len(stops) && stops[next].At == point {
-				stop := stops[next]
-				if stop.Time <= 0 {
-					return fmt.Errorf("%w at stop %d", ErrUnpricedStop, next)
-				}
-				if stop.Time > math.MaxInt64-total {
-					return ErrDurationOverflow
-				}
-				total += stop.Time
 				next++
 			}
 			if next == len(stops) {

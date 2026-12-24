@@ -3,6 +3,7 @@ package planner
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 )
@@ -137,6 +138,10 @@ func (a Alternative) AdditionalTime() (time.Duration, error) {
 		return 0, err
 	}
 
+	base, err := a.Base.checkedDrivingTime()
+	if err != nil {
+		return 0, err
+	}
 	if len(a.Stops) == 0 {
 		if !a.Journey.same(a.Base) {
 			return 0, fmt.Errorf("%w: it holds no Turf stop, so it is the general route as it is, and its journey is not that route", ErrNotCorresponding)
@@ -145,13 +150,36 @@ func (a Alternative) AdditionalTime() (time.Duration, error) {
 		return 0, nil
 	}
 
+	total, err := a.Journey.checkedDrivingTime()
+	if err != nil {
+		return 0, err
+	}
 	for i, s := range a.Stops {
 		if s.Time <= 0 {
 			return 0, fmt.Errorf("%w: stop %d of %d carries %v", ErrUnpricedStop, i+1, len(a.Stops), s.Time)
 		}
+		if s.Time > math.MaxInt64-total {
+			return 0, ErrDurationOverflow
+		}
+		total += s.Time
 	}
 
-	return a.Duration() - a.Base.DrivingTime(), nil
+	return total - base, nil
+}
+
+// Reject impossible aggregates before they can appear to save time (#44).
+func (j Journey) checkedDrivingTime() (time.Duration, error) {
+	var total time.Duration
+	for _, leg := range j.Legs {
+		if leg.Duration < 0 {
+			return 0, errors.New("negative driving duration")
+		}
+		if leg.Duration > math.MaxInt64-total {
+			return 0, ErrDurationOverflow
+		}
+		total += leg.Duration
+	}
+	return total, nil
 }
 
 // corresponds reports whether Base is a journey the alternative can be built
