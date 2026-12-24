@@ -33,13 +33,35 @@ func (c *Client) ResolveDrivingStop(ctx context.Context, pos planner.StoppingPos
 	return drivingStop(raw, pos)
 }
 
+// encoding/json normally overwrites repeated keys. An earlier null or
+// conflicting value must invalidate the entire correlation instead, even
+// when the repeated key uses case folding or a JSON escape.
+type stopField[T any] struct {
+	seen  bool
+	value T
+}
+
+func (f *stopField[T]) UnmarshalJSON(raw []byte) error {
+	if f.seen {
+		return errors.New("duplicate driving stop field")
+	}
+	f.seen = true
+	return json.Unmarshal(raw, &f.value)
+}
+
+type correlatedEdge struct {
+	ID  stopField[int64]    `json:"way_id"`
+	Lat stopField[*float64] `json:"correlated_lat"`
+	Lon stopField[*float64] `json:"correlated_lon"`
+}
+
 func drivingStop(raw []byte, pos planner.StoppingPosition) (*planner.DrivingStop, error) {
 	// Valhalla 3.9.1 src/tyr/locate_serializer.cc writes coordinates
 	// at six decimals and way_id as an integer in the nonverbose response.
 	var results []struct {
-		Lat   *float64        `json:"input_lat"`
-		Lon   *float64        `json:"input_lon"`
-		Edges json.RawMessage `json:"edges"`
+		Lat   stopField[*float64]         `json:"input_lat"`
+		Lon   stopField[*float64]         `json:"input_lon"`
+		Edges stopField[[]correlatedEdge] `json:"edges"`
 	}
 	if err := json.Unmarshal(raw, &results); err != nil {
 		return nil, fmt.Errorf("decoding stop location: %w", err)
@@ -48,31 +70,29 @@ func drivingStop(raw []byte, pos planner.StoppingPosition) (*planner.DrivingStop
 		return nil, errors.New("expected one stop location")
 	}
 	r := results[0]
-	if r.Lat == nil || r.Lon == nil || *r.Lat != math.Round(pos.At.Latitude*shapePrecision)/shapePrecision || *r.Lon != math.Round(pos.At.Longitude*shapePrecision)/shapePrecision {
+	if r.Lat.value == nil || r.Lon.value == nil ||
+		*r.Lat.value != math.Round(pos.At.Latitude*shapePrecision)/shapePrecision ||
+		*r.Lon.value != math.Round(pos.At.Longitude*shapePrecision)/shapePrecision {
 		return nil, errors.New("stop correlation did not echo the requested location")
 	}
 	// Explicit null means no road. A missing edges field is malformed.
-	var edges []struct {
-		ID  int64    `json:"way_id"`
-		Lat *float64 `json:"correlated_lat"`
-		Lon *float64 `json:"correlated_lon"`
-	}
-	if err := json.Unmarshal(r.Edges, &edges); err != nil {
-		return nil, fmt.Errorf("decoding correlated stop edges: %w", err)
+	if !r.Edges.seen {
+		return nil, errors.New("missing stop edges")
 	}
 	var at planner.Point
 	ambiguous := false
-	for i, e := range edges {
-		if e.ID <= 0 || e.Lat == nil || e.Lon == nil || math.Abs(*e.Lat) > 90 || math.Abs(*e.Lon) > 180 {
+	for i, e := range r.Edges.value {
+		lat, lon := e.Lat.value, e.Lon.value
+		if e.ID.value <= 0 || lat == nil || lon == nil || math.Abs(*lat) > 90 || math.Abs(*lon) > 180 {
 			return nil, errors.New("incomplete or invalid car stop edge")
 		}
-		point := planner.Point{Latitude: *e.Lat, Longitude: *e.Lon}
-		if e.ID != pos.Feature.OSMID || i > 0 && point != at {
+		point := planner.Point{Latitude: *lat, Longitude: *lon}
+		if e.ID.value != pos.Feature.OSMID || i > 0 && point != at {
 			ambiguous = true
 		}
 		at = point
 	}
-	if len(edges) == 0 || ambiguous {
+	if len(r.Edges.value) == 0 || ambiguous {
 		return nil, nil
 	}
 	return &planner.DrivingStop{At: at, WayID: pos.Feature.OSMID}, nil

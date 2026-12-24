@@ -98,3 +98,25 @@ func TestDrivingStopRequiresMatchingResponse(t *testing.T) {
 		t.Errorf("no road: %+v %v", got, err)
 	}
 }
+
+func TestDrivingStopRejectsDuplicateEvidence(t *testing.T) {
+	t.Parallel()
+	pos := planner.StoppingPosition{Feature: planner.StopFeature{OSMType: "w", OSMID: 7}}
+	const prefix = `[{"input_lat":0,"input_lon":0,"edges":[{`
+	const point = `"correlated_lat":0,"correlated_lon":0`
+	const end = `}]}]`
+	for _, raw := range []string{
+		prefix + `"way_id":8,"way_id":7,` + point + end,
+		prefix + `"way_id":7,"way_id":8,` + point + end,
+		prefix + `"way_id":null,"WAY_ID":7,` + point + end,
+		prefix + `"way_id":8,"way_\u0069d":7,` + point + end,
+		prefix + `"way_id":7,"correlated_lon":181,` + point + end,
+		prefix + `"way_id":7,"correlated_lat":1,` + point + end,
+		`[{"input_lat":5,"input_lat":0,"input_lon":0,"edges":null}]`,
+		`[{"input_lat":0,"input_lon":0,"edges":null,"edges":[{"way_id":7,` + point + end,
+	} {
+		if got, err := drivingStop([]byte(raw), pos); got != nil || err == nil {
+			t.Errorf("duplicate fields gave %+v, %v: %s", got, err, raw)
+		}
+	}
+}
