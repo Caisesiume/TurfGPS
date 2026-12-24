@@ -86,6 +86,15 @@ engine serves from that engine's verbose status and the tile record
 
 Four constraints across that set are not visible from the package names.
 
+**Turf alternatives (#70, FR-060).** `Planner.Alternatives` in
+`internal/planner/alternatives.go` builds on every checked general route.
+`assembleRoutes` includes the quickest combination of checked legs if the
+one-leg variations missed it. The caller supplies eligible, priced stops
+on the existing drive in visit order. No selection leaves that road as a
+plain alternative. Each alternative retains its own base, warnings and
+mandatory locations. This is the construction step before budget and offer
+checks. Automatic selection, detour routing and HTTP delivery remain separate.
+
 **General road routes (#68, FR-058).** `internal/planner.GeneralRoutes`
 uses the optional `RouteOptions` port for each consecutive pair of entered
 locations. Repeated directed pairs share checked choices and warning

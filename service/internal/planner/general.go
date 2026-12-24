@@ -8,8 +8,8 @@ import (
 	"slices"
 )
 
-// Each option changes just one leg of the first journey. This keeps the
-// number of journeys linear in the options, even on a trip with many stops.
+// Preserve provider order and one-leg variations. Also retain the quickest
+// combination of checked legs without enumerating every possible journey.
 // The locations and the checked geometry shared by journeys are read-only.
 func assembleRoutes(ctx context.Context, locations []Point, choices [][]Leg, stale bool) ([]Journey, error) {
 	base := Journey{Locations: locations, Legs: make([]Leg, len(choices)), ZoneDataStale: stale}
@@ -20,16 +20,30 @@ func assembleRoutes(ctx context.Context, locations []Point, choices [][]Leg, sta
 		base.Legs[i] = legs[0]
 	}
 	routes := []Journey{base}
+	fastest := base
+	fastest.Legs = slices.Clone(base.Legs)
+	changes := 0
 	for i, legs := range choices {
 		for _, leg := range legs[1:] {
 			if err := ctx.Err(); err != nil {
 				return nil, err
+			}
+			if leg.Duration < fastest.Legs[i].Duration {
+				if fastest.Legs[i].Duration == base.Legs[i].Duration {
+					changes++
+				}
+				fastest.Legs[i] = leg
 			}
 			other := base
 			other.Legs = slices.Clone(base.Legs)
 			other.Legs[i] = leg
 			routes = append(routes, other)
 		}
+	}
+	// With zero or one changed leg, that exact combination is already
+	// present. Retain the first checked leg on equal driving times.
+	if changes > 1 {
+		routes = append(routes, fastest)
 	}
 	return routes, nil
 }
