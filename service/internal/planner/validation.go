@@ -19,9 +19,12 @@ type AccessConnection struct {
 	// short route to that target when the provider establishes the link.
 	// Disconnected is a confirmed break, distinct from unresolved connectivity.
 	Disconnected bool
-	Ways         []PedestrianWay
-	WalkEnd      *Point
-	Unmapped     *FinalApproach
+	// The first way carries WalkStart, the actual pedestrian origin.
+	Ways      []PedestrianWay
+	WalkStart *Point
+	ToFootway *FootwayConnection
+	WalkEnd   *Point
+	Unmapped  *FinalApproach
 	// Only a connected walk with an explicitly unavailable profile may use the fallback.
 	Profile            []WalkSegment
 	ProfileUnavailable bool
@@ -90,7 +93,7 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		if v.Class != required && v.Class != AccessUncertain {
 			return nil
 		}
-		if !v.Connection.pedestrianAccess() || !v.Connection.reachesTarget() || !v.Terrain.ConnectedPath {
+		if !v.Connection.pedestrianAccess() || !v.Connection.linkedTo(checks.network) || !v.Connection.reachesTarget() || !v.Terrain.ConnectedPath {
 			return nil
 		}
 		if !v.Terrain.CompleteProfile {
@@ -108,7 +111,7 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		if c.walk.RoundTrip == 0 {
 			return nil
 		}
-	} else if v.DirectWayID != road.WayID || !v.LevelsCompatible || !v.BarrierFree {
+	} else if !v.directOn(road.WayID) {
 		return nil
 	}
 	if v.Class != required || level == checks.Labels.Uncertain {
@@ -117,6 +120,9 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	if walking && !checks.maximumWalk.allows(c.walk.OutboundMetres) {
 		c.class = AccessExcluded
 		return nil
+	}
+	if err := checks.network.checkJunction(ctx, c.Zone(), pos, checks, walking); err != nil {
+		return err
 	}
 	walk := c.walk.RoundTrip
 	stop, err := checks.BasePrice(ctx, c.Zone(), pos, required)
@@ -136,6 +142,7 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		return errors.New("invalid or overflowing stop time")
 	}
 	stop.Time += walk
+	stop.network = checks.network
 	stop.access = required
 	stop.walk = c.walk
 	estimate, err := NewAccessEstimate(stop, level)
@@ -144,4 +151,8 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	}
 	c.class, c.position, c.estimate, c.confidence = required, pos, estimate, level
 	return nil
+}
+
+func (v AccessValidation) directOn(way int64) bool {
+	return v.DirectWayID == way && v.LevelsCompatible && v.BarrierFree
 }

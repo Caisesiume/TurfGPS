@@ -27,7 +27,7 @@ func TestWalkingCost(t *testing.T) {
 	model := fixtureWalking(t)
 	target := northBy(testDirectTolerance(t).metres * 2)(shops)
 	d := endDistance(shops, target)
-	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
 	base := takeoverTime(nil, false)
 	checks.BasePrice = func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ AccessClass) (Stop, error) {

@@ -25,7 +25,7 @@ func TestWalkExclusionAfterIdentifyingStop(t *testing.T) {
 	tol := testDirectTolerance(t)
 	target := northBy(tol.metres * 3)(shops)
 	z := corridor.Zone{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}
-	p := Promotion{stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{z}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{z}}
 	d := endDistance(shops, target)
 	steep := math.Nextafter(d, math.Inf(1))
 	for _, tc := range []struct {
@@ -142,7 +142,7 @@ func TestNoImplicitGradientThreshold(t *testing.T) {
 	if _, err := ParseGradientThreshold(fixtureGradient(t).maximum.FloatString(0), " "); err == nil {
 		t.Fatal("missing origin")
 	}
-	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
 	checks.Walking.Threshold = GradientThreshold{}
 	if got, err := p.ClassifyAccess(t.Context(), checks); err == nil || got != nil {

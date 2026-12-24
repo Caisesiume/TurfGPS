@@ -106,9 +106,12 @@ func selectionCopy(j Journey) Journey {
 // A geometric match alone never establishes eligibility.
 func checkOnRoute(base Journey, stops []Stop) error {
 	next := 0
-	for _, leg := range base.Legs {
-		for _, point := range leg.Shape {
+	for i, leg := range base.Legs {
+		for j, point := range leg.Shape {
 			for next < len(stops) && stops[next].At == point {
+				if s := stops[next].network; s != nil && !s.onRoute(base, i, j) {
+					break
+				}
 				next++
 			}
 			if next == len(stops) {

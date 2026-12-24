@@ -14,7 +14,7 @@ import (
 func admittedRoad(t *testing.T) func(context.Context, StoppingPosition) (StoppingRoad, error) {
 	_, max := roadFixture(t)
 	return func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
-		return StoppingRoad{WayID: pos.Feature.OSMID, ClassAdmitted: true, EstablishedLimitKPH: max}, nil
+		return StoppingRoad{WayID: pos.DrivingWayID, ClassAdmitted: true, EstablishedLimitKPH: max}, nil
 	}
 }
 
@@ -45,7 +45,7 @@ func TestStoppingRoadRefusals(t *testing.T) {
 	} {
 		for _, class := range []AccessClass{AccessParkAndWalk, AccessDirectRoad} {
 			t.Run(tc.name, func(t *testing.T) {
-				p := Promotion{stopping: policy, direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+				p := Promotion{resolve: fixtureDrive, stopping: policy, direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 				checks := fixtureChecks(t, map[int32]AccessClass{7: class})
 
 				checks.Road = func(context.Context, StoppingPosition) (StoppingRoad, error) {
@@ -94,7 +94,7 @@ func TestStoppingRoadFallbackRechecksPosition(t *testing.T) {
 			}
 			return StoppingRoad{WayID: id, ClassAdmitted: pos.Feature.OSMID == 2, EstablishedLimitKPH: max}, nil
 		}
-		p := Promotion{stopping: policy, direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+		p := Promotion{resolve: fixtureDrive, stopping: policy, direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 		got, err := p.ClassifyAccess(t.Context(), checks)
 		if err != nil || len(got) != 1 || calls != 2 {
 			t.Fatalf("checks %d, err %v", calls, err)

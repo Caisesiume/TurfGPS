@@ -86,8 +86,8 @@ func (b DetourBase) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]
 // DetourCost returns the signed change in driving time for a candidate
 // classified on this road, inserted on the zero-based leg between two
 // required locations. Stop time is checked but charged separately (FR-009).
-// PlanLeg's end tolerance applies. Checking the gap from a snapped end
-// to the actual position remains #256.
+// The checked arrival and departure must agree with the driving
+// resolution used by walking. A tolerance alone cannot bind costs.
 func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCandidate) (time.Duration, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -124,6 +124,9 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 	out, err := p.PlanLeg(ctx, at, to)
 	if err != nil {
 		return 0, fmt.Errorf("leaving stop on leg %d: %w", leg, err)
+	}
+	if stop.network == nil || stop.network.At != pos.At || stop.network.WayID != pos.DrivingWayID || !stop.network.arrival(in) || !stop.network.departure(out) {
+		return 0, fmt.Errorf("%w: driving legs disagree with resolved stop", ErrNotCorresponding)
 	}
 	if err := p.checkDetourEntrances(ctx, base.Legs[leg], in, out, from, at, to); err != nil {
 		return 0, err

@@ -87,6 +87,12 @@ func (link *AccessConnection) unreachable(start, target Point) bool {
 	if link == nil || link.Disconnected || link.From.At != start {
 		return true
 	}
+	if a := link.ToFootway; a != nil && a.From != start {
+		return true
+	}
+	if link.WalkStart != nil && validPoint(*link.WalkStart) && !link.joinsCar() {
+		return true
+	}
 	// The last section's destination is independent of evidence about
 	// the join. A missing mapped endpoint cannot erase a known shortfall.
 	if a := link.Unmapped; a != nil && a.To != target {

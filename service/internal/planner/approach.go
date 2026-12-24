@@ -24,7 +24,7 @@ func (c ClassifiedCandidate) MeasuredWalk() (WalkMeasurement, bool) {
 }
 
 func (l *AccessConnection) reachesTarget() bool {
-	if l.WalkEnd == nil || !validPoint(*l.WalkEnd) {
+	if !l.startsAtCar() || l.WalkEnd == nil || !validPoint(*l.WalkEnd) {
 		return false
 	}
 	return l.joinsTarget(l.To) && (!l.ProfileUnavailable || l.Unmapped == nil || len(l.Unmapped.Profile) == 0)
@@ -45,6 +45,9 @@ func (m WalkingModel) measure(l *AccessConnection) WalkMeasurement {
 		return WalkMeasurement{}
 	}
 	path := l.Profile
+	if a := l.ToFootway; a != nil {
+		path = slices.Concat(a.Profile, path)
+	}
 	if a := l.Unmapped; a != nil {
 		if len(a.Profile) == 0 {
 			return WalkMeasurement{}
@@ -69,7 +72,7 @@ func (l *AccessConnection) profiled() bool {
 	if l.ProfileUnavailable || !hasElevations(l.Profile) {
 		return false
 	}
-	return l.Unmapped == nil || hasElevations(l.Unmapped.Profile)
+	return (l.ToFootway == nil || hasElevations(l.ToFootway.Profile)) && (l.Unmapped == nil || hasElevations(l.Unmapped.Profile))
 }
 
 func hasElevations(path []WalkSegment) bool {

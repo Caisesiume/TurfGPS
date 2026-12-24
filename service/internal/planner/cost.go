@@ -54,7 +54,8 @@ var ErrUnpricedStop = errors.New("a Turf stop carries no time spent at it")
 // capture a zone, the zone it captures, and the time spent there. How the
 // place is chosen is #256's.
 type Stop struct {
-	At Point
+	network *DrivingStop
+	At      Point
 
 	// Zone is the id of the zone the stop captures, as the local zone copy
 	// holds it. It is what the alternative's Turf value is derived from

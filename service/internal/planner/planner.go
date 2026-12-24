@@ -615,10 +615,12 @@ func (p *Planner) stale(s ZoneSnapshot) bool {
 // Planner plans journeys through a RoutingProvider, from the zone copy a
 // ZoneCopy reports, and checks every leg against AccessMarkings.
 type Planner struct {
-	routing  RoutingProvider
-	zones    ZoneCopy
-	markings AccessMarkings
-	data     RoutingData
+	routing RoutingProvider
+	// Correlation only. Every route still goes through checkedLeg.
+	resolveStop resolveStop
+	zones       ZoneCopy
+	markings    AccessMarkings
+	data        RoutingData
 
 	feedBound, fullSyncBound time.Duration
 
@@ -680,6 +682,9 @@ func New(routing RoutingProvider, zones ZoneCopy, markings AccessMarkings, data 
 	}
 
 	p := &Planner{routing: routing, zones: zones, markings: markings, data: data}
+	if resolver, ok := routing.(DrivingStopResolver); ok {
+		p.resolveStop = resolver.ResolveDrivingStop
+	}
 
 	for _, opt := range opts {
 		if err := opt(p); err != nil {
