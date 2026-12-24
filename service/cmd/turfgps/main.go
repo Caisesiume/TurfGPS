@@ -581,6 +581,7 @@ type planning struct {
 	corridor  *planner.CorridorPolicy
 	promotion *config.PromotionCap
 	direct    *planner.DirectTolerance
+	stopping  *planner.StoppingRoadPolicy
 }
 
 // loadPlanning reads the planner's configuration, nil where no engine is
@@ -617,6 +618,10 @@ func loadPlanning(lookup config.LookupFunc) (*planning, error) {
 		return nil, err
 	}
 
+	stopping, err := config.LoadStoppingMaximum(lookup)
+	if err != nil {
+		return nil, err
+	}
 	direct, err := config.LoadDirectTolerance(lookup)
 	if err != nil {
 		return nil, err
@@ -636,7 +641,7 @@ func loadPlanning(lookup config.LookupFunc) (*planning, error) {
 
 	return &planning{
 		engine: engine, access: access, avoidance: avoidance, ends: ends,
-		ceiling: ceiling, corridor: corridor, promotion: promotion, direct: direct,
+		ceiling: ceiling, corridor: corridor, promotion: promotion, direct: direct, stopping: stopping,
 	}, nil
 }
 
@@ -667,6 +672,9 @@ func (p *planning) build(zones planner.ZoneCopy, markings planner.AccessMarkings
 
 	opts := []planner.Option{planner.ZoneAgeBounds(bounds.Feed, bounds.FullSync)}
 
+	if p.stopping != nil {
+		opts = append(opts, planner.WithStoppingRoadPolicy(*p.stopping))
+	}
 	if p.direct != nil {
 		opts = append(opts, planner.WithDirectTolerance(*p.direct))
 	}

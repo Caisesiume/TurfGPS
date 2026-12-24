@@ -90,6 +90,8 @@ Use positive plain decimals without signs, exponents or redundant leading zeros.
 
 #### Candidate promotion (#74)
 
+For stopping-road checks, set `TURFGPS_STOPPING_MAX_KPH` to a positive decimal and `TURFGPS_STOPPING_MAX_ORIGIN` to the decision record. Provide the [calculation specification](CalculationSpecification.md#the-maximum-speed-limit-for-a-stopping-road) from the matching release read-only at `docs/CalculationSpecification.md` relative to the process working directory. For the service image mount it at `/docs/CalculationSpecification.md` with the working directory set to `/`. Startup refuses a missing or ambiguous bound, invalid or incomplete settings and any increase above the bound. Omitting both settings disables stop classification while ordinary routing remains available.
+
 Set `TURFGPS_DIRECT_TOLERANCE_METRES` and `TURFGPS_DIRECT_TOLERANCE_ORIGIN` together for access classification. Supply a nonnegative decimal and its decision record. Startup refuses missing partners, invalid values and any increase above the [direct-access tolerance](CalculationSpecification.md#direct-access-tolerance). Omitting both leaves access classification unavailable. Ordinary routing remains available.
 
 Set `TURFGPS_PROMOTION_CAP` to a positive whole number of zones per road alternative and `TURFGPS_PROMOTION_CAP_ORIGIN` to the record supporting that choice. See [Bounding the candidate set](CalculationSpecification.md#bounding-the-candidate-set). There is no default. An incomplete or invalid pair stops startup. Omitting both leaves ordinary routing and corridor lookup available without promotion.

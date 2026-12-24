@@ -141,6 +141,7 @@ func TestPromotionEnforcesConfiguredDirectTolerance(t *testing.T) {
 	}{{max, AccessDirectRoad}, {tight, AccessParkAndWalk}, {DirectTolerance{}, AccessUncertain}} {
 		p, req := promotionFixture(t, zones, nil, nil)
 		setTestCap(t, p, len(zones))
+		p.stopping = testRoadPolicy(t)
 		if tc.policy.valid() {
 			if err := WithDirectTolerance(tc.policy)(p); err != nil {
 				t.Fatal(err)

@@ -16,6 +16,7 @@ func TestClassifyAccessOnlyPromotedZones(t *testing.T) {
 	zones := []corridor.Zone{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}, {ID: 5, Name: "Fifth", TypeID: &kind}}
 	p, req := promotionFixture(t, zones, zones[:1], nil)
 	setTestCap(t, p, 4)
+	p.stopping = testRoadPolicy(t)
 	p.direct = testDirectTolerance(t)
 	roads, err := p.Promote(t.Context(), req, func(context.Context, Journey, []corridor.Zone, int) ([]int32, error) {
 		return []int32{5, 1, 4, 2}, nil
@@ -64,7 +65,7 @@ func TestClassifyAccessOnlyPromotedZones(t *testing.T) {
 
 func TestClassifyAccessMissingOrInvalid(t *testing.T) {
 	t.Parallel()
-	p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 1}, {ID: 2}}}
+	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 1}, {ID: 2}}}
 	// Exercise the entire uint8 range, including the zero value.
 	for raw := range 256 {
 		class := AccessClass(raw)
@@ -92,7 +93,7 @@ func fixtureChecks(t *testing.T, classes map[int32]AccessClass) AccessChecks {
 		return supportedAccess(z, pos, classes[z.ID]), nil
 	}
 	return AccessChecks{
-		Walking: fixtureWalking(t), RoadPolicy: testRoadPolicy(t), Road: admittedRoad(t), WalkingPosition: noWalkAlternative,
+		Walking: fixtureWalking(t), Road: admittedRoad(t), WalkingPosition: noWalkAlternative,
 		Labels: ConfidenceLabels{Supported: "deployment label", Uncertain: "review"},
 		Identify: func(_ context.Context, z corridor.Zone) (StopFeature, *Point, error) {
 			at := Point{Latitude: z.Latitude, Longitude: z.Longitude}
@@ -122,7 +123,7 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []StopFeatureKind{MappedParking, MappedLayBy, MappedRestArea, MappedServiceRoad, MappedPermission} {
 		for _, class := range []AccessClass{AccessDirectRoad, AccessParkAndWalk} {
-			p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+			p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 			if class == AccessDirectRoad {
 				p.Zones[0].Latitude = shops.Latitude
 				p.Zones[0].Longitude = shops.Longitude
@@ -139,7 +140,7 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 				return supportedAccess(z, pos, class), nil
 			}
 			checks := AccessChecks{
-				Walking: fixtureWalking(t), RoadPolicy: testRoadPolicy(t), Road: admittedRoad(t), WalkingPosition: noWalkAlternative,
+				Walking: fixtureWalking(t), Road: admittedRoad(t), WalkingPosition: noWalkAlternative,
 				Labels: ConfidenceLabels{Supported: "deployment label", Uncertain: "review"},
 				Direct: validate, Walk: validate,
 				Identify: func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
@@ -177,7 +178,7 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 
 func TestClassifyAccessNoEstablishment(t *testing.T) {
 	t.Parallel()
-	p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 	at := shops
 	feature := StopFeature{Kind: MappedParking, OSMType: "w", OSMID: 42, Restriction: NoRestrictionRecorded}
 	for _, tc := range []struct {
@@ -203,7 +204,7 @@ func TestClassifyAccessNoEstablishment(t *testing.T) {
 			f.Kind = tc.kind
 			f.Restriction = tc.restriction
 			checks := AccessChecks{
-				Walking: fixtureWalking(t), RoadPolicy: testRoadPolicy(t), Road: admittedRoad(t), WalkingPosition: noWalkAlternative,
+				Walking: fixtureWalking(t), Road: admittedRoad(t), WalkingPosition: noWalkAlternative,
 				Labels:   ConfidenceLabels{Supported: "deployment label", Uncertain: "review"},
 				Identify: func(context.Context, corridor.Zone) (StopFeature, *Point, error) { return f, tc.point, nil },
 				Excluded: func(context.Context, corridor.Zone, StoppingPosition) (bool, error) {
@@ -236,7 +237,7 @@ func TestClassifyAccessNoEstablishment(t *testing.T) {
 
 func TestClassifyAccessRejectsMismatchedEstimates(t *testing.T) {
 	t.Parallel()
-	p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}, {ID: 8}}}
+	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}, {ID: 8}}}
 	for _, s := range []Stop{{}, {Zone: 7, At: Point{}, Time: time.Minute}, {Zone: 8, At: home, Time: time.Minute}} {
 		checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad, 8: AccessDirectRoad})
 		original := checks.BasePrice
@@ -259,7 +260,7 @@ func TestClassifyAccessRejectsMismatchedEstimates(t *testing.T) {
 
 func TestClassifyAccessRequiresIdentifiedObject(t *testing.T) {
 	t.Parallel()
-	p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 	for _, f := range []StopFeature{
 		{Kind: MappedParking, OSMType: "w", Restriction: NoRestrictionRecorded},
 		{Kind: MappedLayBy, OSMType: "?", OSMID: 42, Restriction: NoRestrictionRecorded},
@@ -275,7 +276,7 @@ func TestClassifyAccessRequiresIdentifiedObject(t *testing.T) {
 
 func TestClassifyAccessDoesNotPublishIncompleteEstimate(t *testing.T) {
 	t.Parallel()
-	p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}, {ID: 8}}}
+	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}, {ID: 8}}}
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad, 8: AccessParkAndWalk})
 	failure := errors.New("source unavailable")
 	original := checks.BasePrice
