@@ -12,7 +12,7 @@ This folder is the front door to the TurfGPS documentation set. Each document an
 | `Architecture.md` | How will the system feasibly satisfy those requirements? |
 | `DESIGN.md` | What design qualities are required to satisfy those requirements? |
 | `DEPLOYMENT.md` | How should this system operate with as little complexity as possible? |
-| `TEAM.md` | Who builds it, and how does work get planned, reviewed, and merged? |
+| `TEAM.md` | How do I work independently, look up evidence and ship a reviewed change? |
 | `adr/` | Which consequential engineering decisions were made, and why? |
 | `CODEBASE_MAP.md` | What is actually on disk, and where does the boundary between two directories or packages lie? |
 
@@ -32,7 +32,7 @@ A **folder rather than a single file**, because the expected volume — on the o
 
 Every requirement carries an explicit **verification method**. Much of this product's quality bar is human judgement rather than anything machine-checkable — whether a recommended route is a *good* Turf route cannot be asserted by a test — and the requirement must say so, or review will claim to have verified something it did not.
 
-Traceability IDs matter beyond tidiness: issues on the project board cite the requirements they satisfy, and review agents check against them. See `TEAM.md`. The corpus also carries `DECISIONS.md` — the log of ordinary-ambiguity resolutions decided under the precedence ladder rather than carried to the Owner, per `ADR-0001 § D6`.
+Traceability IDs matter beyond tidiness: issues on the project board cite the requirements they satisfy, and reviewers check against them. See `TEAM.md`. The corpus also carries `DECISIONS.md` — the log of ordinary-ambiguity resolutions decided under the precedence ladder rather than carried to the Owner, per `ADR-0001 § D6`.
 
 ### CalculationSpecification.md
 
@@ -54,7 +54,7 @@ Operational detail: how to deploy, target OS, hosting options with price and com
 
 ### adr/
 
-Architecture Decision Records — the durable home for consequential engineering decisions, with the convention in `adr/README.md`. `ADR-0001` ratified how the agent organization ran, and the Owner directive it executes is preserved verbatim beside it; `ADR-0005` replaced that organization with the lean team in `TEAM.md`. A decision that lives only in a conversation is lost; this folder is where it lives instead.
+Architecture Decision Records preserve consequential decisions and their rationale. `ADR-0010` records the standalone workflow. See [the operating guide](TEAM.md) for lookup and delivery.
 
 ## Current state
 
@@ -66,7 +66,7 @@ Every document named in `§ The documents` above exists.
 - **`CalculationSpecification.md`** is complete for the first release, less a domain glossary it still owes.
 - **`Architecture.md`** carries binding technology decisions and the Turf API facts. What it still owes is listed in `Architecture.md § Still owed by this document` and is deliberately not restated here: this line read *failure handling, observability, security, and schema* for the eight days between the schema leaving that list on 6 August 2026 and this repair, which is the drift `§ Conventions` below exists to prevent and which an uncited restatement hides from every grep that would have caught a citation.
 - **`DESIGN.md`** carries the full interaction flow. It still owes the visual layer.
-- **`adr/`** exists as of 10 August 2026. `ADR-0001` governed the delivery and review model until `ADR-0005` replaced it on 8 October 2026, when `TEAM.md` took over from `DELIVERY.md`.
+- **`adr/`** preserves earlier decisions alongside the current workflow in `ADR-0010`.
 - **`Requirements/`** exists and is being authored — on 4 August 2026 its records were filed across ten categories, with the live count in its own `INDEX.md`. It is **no longer the bottleneck** for the project board described in `TEAM.md`: its signed-off records have been cut into Epics and stories, and the board is stocked. Authoring continues alongside the work the board now carries, still far short of the volume anticipated in `§ Requirements/` above.
 - **`DEPLOYMENT.md`** carries the deployment model `Architecture.md § Still owed by this document` had owed it — the runtime target, the single-host shape, and where the deployment configuration lives. What it still owes is listed in `DEPLOYMENT.md § Still owed by this document` and, for the same reason as the `Architecture.md` line above, is not enumerated here.
 

@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # gates.sh — every mechanical gate a change owes, in one pass, as one typed result (#210).
 #
-# It replaces the validation agent: machine evidence before any opinion. The
-# developer runs it in its worktree and pastes the YAML into the PR body; the
-# critic re-runs it in the review worktree at the head it reviews.
+# Run directly in a working tree or in CI.
 #
 # WHAT RUNS is decided by what the change touches — the committed diff against
 # BASE plus anything uncommitted — and a gate not run is printed as `skip` with
@@ -11,7 +9,8 @@
 #   go       service/ or any .go file     fmt, vet, lint, test (-race), build — each from service/
 #   web      web/, once web/package.json   build, lint (no warnings), test — each from web/
 #   docs     any .md, or the Makefile      d8-claims: its recall corpus first, then the checker
-#   agents   always                        size-ratchet: per-file baselines and the total cap
+#   startup  always                        size-ratchet: per-file baselines and the total cap
+#   lookup   tools/knowledge or MCP config test document lookup, stdio and SpannerCG
 #   scripts  always                        bash -n over every .sh; scripts/team/tests/*.sh;
 #                                          any other suite whose script or test changed
 # --all runs everything. --ci runs the same gates except the mutation demo
@@ -152,9 +151,26 @@ if touched '\.md$|^Makefile$'; then
   docs_line="{d8_claims: $r_d8}"
 else docs_line='skip — no .md or Makefile touched'; fi
 
-# ── agents ──
+# ── startup instructions and local lookup ──
 r_size="$(gate size-ratchet bash scripts/gates/size-ratchet.sh)"; note "$r_size"
-agents_line="{size_ratchet: $r_size}"
+lookup=skip
+lookup_paths=(tools/knowledge .mcp.json)
+if [ -f tools/knowledge/lookup.test.cjs ] && {
+  if [ "$CI_MODE" -eq 1 ]; then
+    ! git diff --quiet "$BASE" "$tested" -- "${lookup_paths[@]}" 2>/dev/null
+  else
+    touched '^(tools/knowledge/|\.mcp\.json$)'
+  fi
+}; then
+  lookup_tests() {
+    if [ "$CI_MODE" -eq 1 ]; then
+      npm ci --prefix tools/knowledge --ignore-scripts --no-audit --no-fund || return 1
+    fi
+    node --test tools/knowledge/lookup.test.cjs
+  }
+  lookup="$(gate knowledge lookup_tests)"; note "$lookup"
+fi
+agents_line="{size_ratchet: $r_size, lookup: $lookup}"
 
 # ── scripts ──
 syntax_check() {

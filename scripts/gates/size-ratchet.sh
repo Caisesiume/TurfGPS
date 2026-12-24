@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# size-ratchet.sh — has an agent definition or a skill grown past its baseline? (#207)
+# size-ratchet.sh — has a startup file grown past its baseline? (#207)
 #
 # #205 step 1.2: these files may shrink freely and grow only through a visible
 # edit to the baseline beside this script, so growth is reviewed like any
 # other change.
 #
-# THE MEASURED SET is every `.claude/agents/*.md` and `.claude/skills/*/SKILL.md`
+# THE MEASURED SET includes AGENTS.md and CLAUDE.md plus any `.claude/agents/*.md` and `.claude/skills/*/SKILL.md`
 # under the root this script resolves from its own path, never from the
 # caller's directory. It is a glob and not `git ls-files`, so a file nobody
 # added is measured too.
@@ -32,8 +32,7 @@
 # passing it would let a broken glob report half a tree clean. Both fail.
 #
 # AND THE SET HAS A TOTAL CAP (#210): one row whose path is `(total)` holds the
-# most the measured files may weigh together — 102400 bytes, the Owner's
-# "agents + skills ≤ 100 KB". Per-file rows stop each file growing; the cap
+# most the measured files may weigh together. Per-file rows stop each file growing; the cap
 # stops the set growing by adding files. The row is mandatory, and raising it
 # is a baseline edit like any other, so it is reviewed like one.
 #
@@ -125,12 +124,8 @@ if ! printf '%s\n' "$ROWS" | grep -q '^C'; then
 fi
 
 shopt -s nullglob
-set -- "$ROOT"/.claude/agents/*.md "$ROOT"/.claude/skills/*/SKILL.md
+set -- "$ROOT"/AGENTS.md "$ROOT"/CLAUDE.md "$ROOT"/.claude/agents/*.md "$ROOT"/.claude/skills/*/SKILL.md "$ROOT"/.codex/agents/*.toml "$ROOT"/.agents/skills/*/SKILL.md
 shopt -u nullglob
-if [ "$#" -eq 0 ]; then
-  printf 'size-ratchet: cannot run — nothing under %s matches the measured set, and zero files is not a clean set\n' "$ROOT" >&2
-  cannot=1; finish
-fi
 
 # One tagged stream for the comparison: M <bytes> <path> for a measurement, U
 # <path> for a file that could not be measured — already reported here, and

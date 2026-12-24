@@ -1,11 +1,6 @@
----
-name: requirements-authoring
-description: Read before authoring, reviewing or filing any TurfGPS FR or NFR.
----
-
 # Requirements authoring
 
-The `analyst` owns this skill and the corpus. Review every record against these rules.
+Review every record against these rules.
 
 ## The record
 

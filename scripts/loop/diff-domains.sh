@@ -45,7 +45,7 @@ while IFS= read -r f; do
   total=$((total + 1))
   case "$f" in
     .github/*)                             ci=$((ci + 1)) ;;
-    .claude/*)                             agent_system=$((agent_system + 1)) ;;
+    AGENTS.md|CLAUDE.md|.codex/*|.agents/*|.claude/*) agent_system=$((agent_system + 1)) ;;
     scripts/*|*.sh|Makefile|*Dockerfile|*.dockerignore) scripts=$((scripts + 1)) ;;
     *.sql|migrations/*|*/migrations/*)     schema=$((schema + 1)) ;;
     *.go|go.mod|go.sum|*/go.mod|*/go.sum)  go=$((go + 1)) ;;
@@ -93,7 +93,7 @@ add $((scripts + ci))        scripts 'correctness, supply chain'
 # planner, and runs the loader that fills the tables (#268, from PR #279).
 # Pinned by
 # scripts/loop/tests/diff-domains-safety-floor.sh.
-candidates="$(printf '%s\n' "$files" | grep -E '^(docs/CalculationSpecification\.md|docs/SPECIFICATION\.md|docs/Requirements/(safety-exclusions|access-classification)\.md|\.claude/skills/safety-path-checklist/SKILL\.md|\.claude/agents/safety-sentinel\.md|service/internal/config/.+|service/internal/ownership/.+|service/internal/valhalla/.+|service/internal/(planner|accessstore|accessload|osmpbf)/.+|service/cmd/turfgps/.+|migrations/0003_access_markings\.[a-z.]+|migrations/0004_access_run\.[a-z.]+|migrations/.+\.sql)$' 2>/dev/null)"
+candidates="$(printf '%s\n' "$files" | grep -E '^(docs/guides/safety\.md|docs/CalculationSpecification\.md|docs/SPECIFICATION\.md|docs/Requirements/(safety-exclusions|access-classification)\.md|\.claude/skills/safety-path-checklist/SKILL\.md|\.claude/agents/safety-sentinel\.md|service/internal/config/.+|service/internal/ownership/.+|service/internal/valhalla/.+|service/internal/(planner|accessstore|accessload|osmpbf)/.+|service/cmd/turfgps/.+|migrations/0003_access_markings\.[a-z.]+|migrations/0004_access_run\.[a-z.]+|migrations/.+\.sql)$' 2>/dev/null)"
 
 printf 'total_files: %s\n' "$total"
 printf 'domains: {go: %s, frontend: %s, docs: %s, agent_system: %s, scripts: %s, schema: %s, ci: %s, data: %s, other: %s}\n' \
