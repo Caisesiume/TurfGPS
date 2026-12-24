@@ -199,3 +199,72 @@ func TestDirectEvidenceOnStoppingWay(t *testing.T) {
 		})
 	}
 }
+
+// FR-072. Unlike a known mismatch, an unresolved level cannot be
+// remedied by looking for a walk from another position.
+func TestAmbiguousDirectRelationshipStopsEvaluation(t *testing.T) {
+	t.Parallel()
+	tolerance := testDirectTolerance(t)
+	target := northBy(tolerance.metres / 2)(shops)
+	p := Promotion{stopping: testRoadPolicy(t), direct: tolerance, Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
+	for _, tc := range []struct {
+		name             string
+		structure, level bool
+	}{
+		{"bridge or tunnel unresolved", false, true},
+		{"layer unresolved", true, false},
+		{"both unresolved", false, false},
+		{"compatible", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad})
+			identify := checks.Identify
+			checks.Identify = func(ctx context.Context, z corridor.Zone) (StopFeature, *Point, error) {
+				feature, _, err := identify(ctx, z)
+				at := shops
+				return feature, &at, err
+			}
+			direct := checks.Direct
+			calls := 0
+			checks.Direct = func(ctx context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+				calls++
+				if pos.At != shops {
+					t.Fatal("checked a different position")
+				}
+				v, err := direct(ctx, z, pos)
+				v.Terrain.ClearStructures = tc.structure
+				v.Terrain.KnownLevels = tc.level
+				return v, err
+			}
+			checks.WalkingPosition = func(context.Context, corridor.Zone, StoppingPosition) (StopFeature, *Point, error) {
+				t.Fatal("searched for an alternative stop")
+				return StopFeature{}, nil, nil
+			}
+			checks.Walk = func(context.Context, corridor.Zone, StoppingPosition) (AccessValidation, error) {
+				t.Fatal("sent ambiguous evidence to walking validation")
+				return AccessValidation{}, nil
+			}
+			supported := tc.structure && tc.level
+			want, label := AccessUncertain, checks.Labels.Uncertain
+			if supported {
+				want, label = AccessDirectRoad, checks.Labels.Supported
+			}
+			price := checks.BasePrice
+			checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
+				if !supported {
+					t.Fatal("priced unresolved relationship")
+				}
+				return price(ctx, z, pos, class)
+			}
+			got, err := p.ClassifyAccess(t.Context(), checks)
+			if err != nil || len(got) != 1 || calls != 1 {
+				t.Fatalf("direct calls %d, err %v", calls, err)
+			}
+			confidence, recorded := got[0].Confidence()
+			_, priced := got[0].Estimate()
+			if !recorded || confidence != label || priced != supported || got[0].Class() != want {
+				t.Fatalf("unexpected classification %+v", got[0])
+			}
+		})
+	}
+}
