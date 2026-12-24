@@ -38,9 +38,9 @@ type RecommendationView struct {
 	Show                    func(ctx context.Context, offers []PresentedAlternative, notice string) error
 }
 
-// EvaluatePromoted has the same eligibility and pricing responsibilities
-// as OnRouteStops, restricted to this road's promoted candidates.
-type EvaluatePromoted func(context.Context, Promotion) ([]Stop, error)
+// EvaluatePromoted returns classifications from this base in visit order.
+// The planner checks admission before any cost, value or ranking work.
+type EvaluatePromoted func(context.Context, DetourBase) ([]DetourCandidate, error)
 
 // PresentRecommendations runs one search from promotion through display.
 // Any binding shaped this journey, even on a road removed by curation.
@@ -75,25 +75,13 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 			}
 		}
 	}
-	alternatives, err := p.buildAlternatives(ctx, load, bases, func(ctx context.Context, i int, route Journey) ([]Stop, error) {
-		road := batch[i]
-		allowed := make(map[int32]bool, len(road.Zones))
-		for _, z := range road.Zones {
-			allowed[z.ID] = true
-		}
-		road.Route = route
-		road.Zones = zoneCopyForSelection(road.Zones)
-		stops, err := evaluate(ctx, road)
+	alternatives, err := p.buildAlternatives(ctx, load, bases, func(ctx context.Context, i int, _ Journey) ([]Stop, error) {
+		base := DetourBase{planner: p, load: load, road: &batch[i]}
+		candidates, err := evaluate(ctx, base)
 		if err != nil {
 			return nil, err
 		}
-		for _, s := range stops {
-			if !allowed[s.Zone] {
-				return nil, errors.New("stop outside promotion or repeated")
-			}
-			delete(allowed, s.Zone)
-		}
-		return stops, nil
+		return base.admittedStops(candidates)
 	})
 	if err != nil {
 		return err
@@ -137,4 +125,32 @@ func (view RecommendationView) showOffers(ctx context.Context, result []Alternat
 		return err
 	}
 	return view.Show(ctx, presented, notice)
+}
+
+// FR-084. Only positive access classifications from this exact road
+// participate. Uncertainty notices are disclosure data, not a class.
+func (b DetourBase) admittedStops(candidates []DetourCandidate) ([]Stop, error) {
+	allowed := make(map[int32]bool, len(b.road.Zones))
+	for _, z := range b.road.Zones {
+		allowed[z.ID] = true
+	}
+	var stops []Stop
+	for _, classified := range candidates {
+		if classified.road != b.road {
+			return nil, ErrNotCorresponding
+		}
+		c := classified.Candidate()
+		if c.Class() != AccessDirectRoad && c.Class() != AccessParkAndWalk {
+			continue
+		}
+		estimate, priced := c.Estimate()
+		pos, identified := c.Position()
+		s := estimate.Stop()
+		if !priced || !identified || c.Restricted() || s.At != pos.At || s.Zone != c.zone.ID || !allowed[s.Zone] {
+			return nil, errors.New("invalid, repeated or unpromoted classified stop")
+		}
+		delete(allowed, s.Zone)
+		stops = append(stops, s)
+	}
+	return stops, nil
 }
