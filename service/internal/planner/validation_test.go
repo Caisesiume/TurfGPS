@@ -78,8 +78,8 @@ func TestValidationRegimes(t *testing.T) {
 					checks.Direct = check
 					checks.Walk = nil
 				}
-				price := checks.Price
-				checks.Price = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
+				price := checks.BasePrice
+				checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
 					if tc.weak || class != want || calls != 1 {
 						t.Fatal("unvalidated price")
 					}
@@ -132,8 +132,8 @@ func TestValidationFailsClosed(t *testing.T) {
 func TestPriceCannotOverrideAccessEvidence(t *testing.T) {
 	t.Parallel()
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad})
-	original := checks.Price
-	checks.Price = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
+	original := checks.BasePrice
+	checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
 		stop, err := original(ctx, z, pos, class)
 		stop.Uncertainty.UnmappedApproach = true
 		return stop, err
@@ -178,8 +178,8 @@ func TestDirectEvidenceOnStoppingWay(t *testing.T) {
 				v.BarrierFree = tc.clear
 				return v, nil
 			}
-			price := checks.Price
-			checks.Price = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, a AccessClass) (Stop, error) {
+			price := checks.BasePrice
+			checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, a AccessClass) (Stop, error) {
 				if !tc.direct {
 					t.Fatal("priced without compatible levels and clear barriers on the stopping way")
 				}

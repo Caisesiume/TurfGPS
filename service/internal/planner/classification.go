@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
@@ -22,13 +23,14 @@ const (
 // ClassifiedCandidate pairs a promoted zone with its result on this road.
 // Only completed direct and walking estimates carry a priced stop.
 type ClassifiedCandidate struct {
-	zone        corridor.Zone
-	class       AccessClass
-	position    StoppingPosition
-	estimate    AccessEstimate
-	restricted  bool
-	confidence  string
-	uncertainty AccessUncertainty
+	zone         corridor.Zone
+	class        AccessClass
+	position     StoppingPosition
+	estimate     AccessEstimate
+	fallbackWalk time.Duration
+	restricted   bool
+	confidence   string
+	uncertainty  AccessUncertainty
 }
 
 // Zone returns a copy so callers cannot change the promotion's type metadata.
@@ -52,6 +54,12 @@ func (c ClassifiedCandidate) Estimate() (AccessEstimate, bool) {
 	return c.estimate, c.estimate.valid()
 }
 
+// FallbackWalk returns only a degraded walking time for an uncertain
+// candidate. It is never a priced stop.
+func (c ClassifiedCandidate) FallbackWalk() (time.Duration, bool) {
+	return c.fallbackWalk, c.class == AccessUncertain && c.fallbackWalk > 0
+}
+
 // Restricted distinguishes a recorded restriction from missing evidence.
 func (c ClassifiedCandidate) Restricted() bool { return c.restricted }
 
@@ -65,8 +73,10 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // feature and point, preferring an established direct stop when available.
 // Excluded applies independent hard exclusions even for restricted features.
 // Direct and Walk examine that same position. Only the applicable validator
-// runs. Price receives a validated class and cannot choose the regime.
+// runs. BasePrice supplies all stop time except walking, including car
+// exit and entry for park-and-walk. The planner adds walking exactly once.
 type AccessChecks struct {
+	Walking    WalkingModel
 	RoadPolicy StoppingRoadPolicy
 	Road       func(context.Context, StoppingPosition) (StoppingRoad, error)
 	// WalkingPosition searches for a different established place to stop.
@@ -77,7 +87,7 @@ type AccessChecks struct {
 	Identify        func(context.Context, corridor.Zone) (StopFeature, *Point, error)
 	Excluded        func(context.Context, corridor.Zone, StoppingPosition) (bool, error)
 	Direct, Walk    ValidateAccess
-	Price           func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error)
+	BasePrice       func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error)
 }
 
 // ClassifyAccess runs in promotion order. A bare class or coordinate
@@ -87,7 +97,7 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 		return nil, err
 	}
 	checks.tolerance = p.direct
-	if checks.RoadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.Price == nil || !checks.tolerance.valid() {
+	if checks.RoadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
 		return nil, errors.New("incomplete access checks")
 	}
 	out := make([]ClassifiedCandidate, len(p.Zones))
