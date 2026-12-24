@@ -27,6 +27,7 @@ type ClassifiedCandidate struct {
 	class        AccessClass
 	position     StoppingPosition
 	estimate     AccessEstimate
+	walk         WalkMeasurement
 	fallbackWalk time.Duration
 	restricted   bool
 	confidence   string

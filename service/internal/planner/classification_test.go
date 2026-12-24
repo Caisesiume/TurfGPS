@@ -114,6 +114,7 @@ func supportedAccess(z corridor.Zone, pos StoppingPosition, class AccessClass) A
 	to := Point{Latitude: z.Latitude, Longitude: z.Longitude}
 	link := &AccessConnection{From: pos, To: to}
 	if class == AccessParkAndWalk {
+		link.WalkEnd = &to
 		link.Profile = []WalkSegment{{Metres: endDistance(pos.At, shops) + endDistance(shops, to)}}
 	}
 	return AccessValidation{Class: class, Drivable: true, DirectWayID: pos.Feature.OSMID, LevelsCompatible: true, BarrierFree: true, Connection: link, Terrain: fullTerrain()}

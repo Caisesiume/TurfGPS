@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
@@ -15,6 +14,11 @@ import (
 type AccessConnection struct {
 	From StoppingPosition
 	To   Point
+	// WalkEnd is the actual endpoint returned by pedestrian routing.
+	// To remains the requested zone coordinate. Unmapped connects a
+	// short route to that target when the provider establishes the link.
+	WalkEnd  *Point
+	Unmapped *FinalApproach
 	// Only a connected walk with an explicitly unavailable profile may use the fallback.
 	Profile            []WalkSegment
 	ProfileUnavailable bool
@@ -60,6 +64,9 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 		c.class = AccessExcluded
 		return nil
 	}
+	if walking && v.Connection != nil && v.Connection.Unmapped != nil {
+		v.Terrain.MappedTerrain = false
+	}
 	level, err := checks.Labels.level(v.Terrain, walking)
 	if err != nil {
 		return err
@@ -69,28 +76,31 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 	if !v.Drivable || v.Connection == nil || v.Connection.From != pos || v.Connection.To != target {
 		return nil
 	}
-	if walking && (v.Class == required || v.Class == AccessUncertain) && !v.Terrain.CompleteProfile {
-		c.fallbackWalk = checks.Walking.fallback(v.Connection, v.Terrain)
-		return nil
-	}
-	if v.Class != required {
-		return nil
-	}
-	if !walking && (v.DirectWayID != road.WayID || !v.LevelsCompatible || !v.BarrierFree) {
-		return nil
-	}
-	if level == checks.Labels.Uncertain {
-		return nil
-	}
-
-	var walk time.Duration
 	if walking {
-		var ok bool
-		walk, ok = checks.Walking.roundTrip(v.Connection.Profile)
-		if !ok || v.Connection.ProfileUnavailable {
+		if v.Class != required && v.Class != AccessUncertain {
 			return nil
 		}
+		if !v.Connection.reachesTarget() || !v.Terrain.ConnectedPath {
+			return nil
+		}
+		if !v.Terrain.CompleteProfile {
+			c.fallbackWalk = checks.Walking.fallback(v.Connection, v.Terrain)
+			return nil
+		}
+		if !v.Terrain.RoutedDistance {
+			return nil
+		}
+		c.walk = checks.Walking.measure(v.Connection)
+		if c.walk.RoundTrip == 0 {
+			return nil
+		}
+	} else if v.DirectWayID != road.WayID || !v.LevelsCompatible || !v.BarrierFree {
+		return nil
 	}
+	if v.Class != required || level == checks.Labels.Uncertain {
+		return nil
+	}
+	walk := c.walk.RoundTrip
 	stop, err := checks.BasePrice(ctx, c.Zone(), pos, required)
 	if err != nil {
 		return err
