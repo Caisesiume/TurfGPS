@@ -47,6 +47,16 @@ func TestWalkingToZoneCoordinate(t *testing.T) {
 	for _, change := range []func(*AccessValidation){
 		func(v *AccessValidation) { v.Connection.Unmapped = nil },
 		func(v *AccessValidation) { v.Connection.WalkEnd = nil },
+		func(v *AccessValidation) {
+			v.Connection.WalkEnd = nil
+			end := northBy(tol.metres * 3)(shops)
+			v.Connection.Unmapped.To = end
+			v.Connection.Unmapped.Profile = []WalkSegment{{Metres: endDistance(node, end), RiseMetres: new(float64)}}
+		},
+		func(v *AccessValidation) {
+			v.Connection.WalkEnd = &Point{Latitude: 91}
+			v.Connection.Unmapped.To = node
+		},
 		func(v *AccessValidation) { v.Connection.Unmapped.To = node },
 		func(v *AccessValidation) { v.Connection.Unmapped.From = shops },
 		func(v *AccessValidation) { v.Connection.Unmapped.Profile = nil },
