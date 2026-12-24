@@ -52,3 +52,14 @@ func (p StoppingRoadPolicy) admits(r StoppingRoad) bool {
 	speed := positiveDecimal(r.EstablishedLimitKPH)
 	return p.maximum != nil && r.WayID > 0 && r.ClassAdmitted && speed != nil && speed.Cmp(p.maximum) <= 0
 }
+
+// WithStoppingRoadPolicy binds the validated deployment setting to each road.
+func WithStoppingRoadPolicy(policy StoppingRoadPolicy) Option {
+	return func(p *Planner) error {
+		if policy.maximum == nil || policy.origin == "" {
+			return errors.New("unconfigured stopping road maximum")
+		}
+		p.stopping = policy
+		return nil
+	}
+}

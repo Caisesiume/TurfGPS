@@ -77,7 +77,7 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // exit and entry for park-and-walk. The planner adds walking exactly once.
 type AccessChecks struct {
 	Walking    WalkingModel
-	RoadPolicy StoppingRoadPolicy
+	roadPolicy StoppingRoadPolicy
 	Road       func(context.Context, StoppingPosition) (StoppingRoad, error)
 	// WalkingPosition searches for a different established place to stop.
 	// Return no point when there is no alternative.
@@ -97,7 +97,8 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 		return nil, err
 	}
 	checks.tolerance = p.direct
-	if checks.RoadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
+	checks.roadPolicy = p.stopping
+	if checks.roadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
 		return nil, errors.New("incomplete access checks")
 	}
 	out := make([]ClassifiedCandidate, len(p.Zones))
@@ -159,7 +160,7 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 	if refused != nil && refused.WayID == road.WayID {
 		return nil
 	}
-	if !checks.RoadPolicy.admits(road) {
+	if !checks.roadPolicy.admits(road) {
 		if refused != nil || !checks.tolerance.within(pos.At, target) {
 			return nil
 		}

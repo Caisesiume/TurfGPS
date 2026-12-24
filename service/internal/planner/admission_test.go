@@ -29,6 +29,7 @@ func TestUncertainCandidateNeverCompetes(t *testing.T) {
 		}
 		p, req := presentationFixture(t, set(7), set(8), set(9))
 		setTestCap(t, p, 2)
+		p.stopping = testRoadPolicy(t)
 		p.direct = testDirectTolerance(t)
 		var result outcome
 		var assessed int
@@ -89,6 +90,7 @@ func TestRefuseForeignClassification(t *testing.T) {
 	t.Parallel()
 	zones := []corridor.Zone{{ID: 7, Latitude: shops.Latitude, Longitude: shops.Longitude}}
 	p, req := presentationFixture(t, zones, zones, zones)
+	p.stopping = testRoadPolicy(t)
 	p.direct = testDirectTolerance(t)
 	var saved []DetourCandidate
 	evaluate := func(ctx context.Context, b DetourBase) ([]DetourCandidate, error) {

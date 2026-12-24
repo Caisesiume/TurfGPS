@@ -313,6 +313,7 @@ func TestDetourFreshForEachJourneyAndDirection(t *testing.T) {
 		calls = append(calls, [2]Point{from, to})
 		return []Route{{Edges: lineOf(from, to, []int64{1}), Duration: 10 * time.Minute}}
 	}})
+	p.stopping = testRoadPolicy(t)
 	p.direct = testDirectTolerance(t)
 	p.zones = &promotionCopy{ZoneCopy: copyHeld, sets: [][]corridor.Zone{{zone}, {zone}, {zone}}}
 	checks := fixtureChecks(t, map[int32]AccessClass{zone.ID: AccessDirectRoad})

@@ -53,7 +53,7 @@ func TestValidationRegimes(t *testing.T) {
 					want = AccessParkAndWalk
 				}
 				target := northBy(dist)(shops)
-				p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
+				p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
 				checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
 					point := shops
 					return StopFeature{Kind: MappedLayBy, OSMType: "n", OSMID: 42, Restriction: NoRestrictionRecorded}, &point, nil
@@ -109,7 +109,7 @@ func TestValidationRegimes(t *testing.T) {
 
 func TestValidationFailsClosed(t *testing.T) {
 	t.Parallel()
-	p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad})
 	p.direct = DirectTolerance{}
 	if got, err := p.ClassifyAccess(t.Context(), checks); got != nil || err == nil {
@@ -138,7 +138,7 @@ func TestPriceCannotOverrideAccessEvidence(t *testing.T) {
 		stop.Uncertainty.UnmappedApproach = true
 		return stop, err
 	}
-	p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 	if got, err := p.ClassifyAccess(t.Context(), checks); got != nil || err == nil {
 		t.Fatal("price contradicted the evidence")
 	}
@@ -160,7 +160,7 @@ func TestDirectEvidenceOnStoppingWay(t *testing.T) {
 		{"compatible and clear", 103, true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+			p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 			checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad})
 			road := checks.Road
 			checks.Road = func(ctx context.Context, pos StoppingPosition) (StoppingRoad, error) {
