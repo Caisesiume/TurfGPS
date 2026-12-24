@@ -632,6 +632,8 @@ type Planner struct {
 	// leg's locations; nil unless EndsWithin sets it, which refuses every
 	// leg (ends.go).
 	endTolerance *float64
+
+	ceiling CeilingMultiplier
 }
 
 // Option configures a Planner beyond what New requires.
