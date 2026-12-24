@@ -120,3 +120,26 @@ func TestDrivingStopRejectsDuplicateEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestStopEchoUsesSerializedCoordinate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		point       planner.Point
+		echo, wrong string
+	}{
+		{planner.Point{Latitude: 57.1400109, Longitude: -11.7045009}, `"input_lat":57.140010,"input_lon":-11.704500`, `"input_lat":57.140011,"input_lon":-11.704501`},
+		{planner.Point{Latitude: -57.1400109, Longitude: 11.7045009}, `"input_lat":-57.140010,"input_lon":11.704500`, `"input_lat":-57.140010,"input_lon":11.704501`},
+		{planner.Point{Latitude: 1.000001, Longitude: -1.000001}, `"input_lat":1.000001,"input_lon":-1.000001`, `"input_lat":1,"input_lon":-1`},
+	} {
+		pos := planner.StoppingPosition{At: tc.point, Feature: planner.StopFeature{OSMType: "w", OSMID: 7}}
+		decode := func(fields string) (*planner.DrivingStop, error) {
+			return drivingStop([]byte(`[{`+fields+`,"edges":[{"way_id":7,"correlated_lat":0,"correlated_lon":0}]}]`), pos)
+		}
+		if got, err := decode(tc.echo); err != nil || got == nil {
+			t.Errorf("valid echo %s: %v", tc.echo, err)
+		}
+		if got, err := decode(tc.wrong); err == nil || got != nil {
+			t.Errorf("accepted wrong echo %s", tc.wrong)
+		}
+	}
+}

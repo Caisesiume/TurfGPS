@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
+	"strings"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
@@ -71,8 +73,8 @@ func drivingStop(raw []byte, pos planner.StoppingPosition) (*planner.DrivingStop
 	}
 	r := results[0]
 	if r.Lat.value == nil || r.Lon.value == nil ||
-		*r.Lat.value != math.Round(pos.At.Latitude*shapePrecision)/shapePrecision ||
-		*r.Lon.value != math.Round(pos.At.Longitude*shapePrecision)/shapePrecision {
+		*r.Lat.value != locateEcho(pos.At.Latitude) ||
+		*r.Lon.value != locateEcho(pos.At.Longitude) {
 		return nil, errors.New("stop correlation did not echo the requested location")
 	}
 	// Explicit null means no road. A missing edges field is malformed.
@@ -96,4 +98,25 @@ func drivingStop(raw []byte, pos planner.StoppingPosition) (*planner.DrivingStop
 		return nil, nil
 	}
 	return &planner.DrivingStop{At: at, WayID: pos.Feature.OSMID}, nil
+}
+
+// Valhalla 3.9.1 sets RapidJSON's maximum decimal places to six for
+// locate (baldr/rapidjson_utils.h, internal/dtoa.h Prettify). Truncate
+// the decimal digits, not a scaled float: 1.000001 * 1e6 can fall below
+// the integer. Scientific notation at exponent -7 is preserved.
+func locateEcho(coord float64) float64 {
+	if math.Abs(coord) < 1e-7 {
+		return 0
+	}
+	if math.Abs(coord) < 1e-6 {
+		return coord
+	}
+	const places = 6
+	decimal := strconv.FormatFloat(coord, 'f', -1, 64)
+	dot := strings.IndexByte(decimal, '.')
+	if dot < 0 || len(decimal) <= dot+1+places {
+		return coord
+	}
+	truncated, _ := strconv.ParseFloat(decimal[:dot+1+places], 64)
+	return truncated
 }

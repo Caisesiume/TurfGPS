@@ -19,7 +19,7 @@ func TestDrivingStopOnPinnedTiles(t *testing.T) {
 	const way = 9000000000000001302
 	pos := planner.StoppingPosition{
 		Feature: planner.StopFeature{Kind: planner.MappedPermission, OSMType: "w", OSMID: way, Restriction: planner.NoRestrictionRecorded},
-		At:      planner.Point{Latitude: 57.14001, Longitude: 11.7045},
+		At:      planner.Point{Latitude: 57.1400109, Longitude: 11.7045},
 	}
 	stop, err := client.ResolveDrivingStop(t.Context(), pos)
 	if err != nil || stop == nil || stop.WayID != way || stop.At == pos.At {
