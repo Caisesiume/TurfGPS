@@ -58,8 +58,14 @@ func TestWalkingToZoneCoordinate(t *testing.T) {
 			v.Connection.ProfileUnavailable = true
 		},
 	} {
-		c := run(change)
-		if _, ok := c.MeasuredWalk(); ok || c.Class() != AccessUncertain || c.fallbackWalk != 0 {
+		want := AccessUncertain
+		c := run(func(v *AccessValidation) {
+			change(v)
+			if v.Connection.Unmapped == nil {
+				want = AccessExcluded
+			} // confirmed gap without any continuation
+		})
+		if _, ok := c.MeasuredWalk(); ok || c.Class() != want || c.fallbackWalk != 0 {
 			t.Fatal("accepted a partial path")
 		}
 	}

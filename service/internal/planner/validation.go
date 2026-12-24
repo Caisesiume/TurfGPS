@@ -17,9 +17,11 @@ type AccessConnection struct {
 	// WalkEnd is the actual endpoint returned by pedestrian routing.
 	// To remains the requested zone coordinate. Unmapped connects a
 	// short route to that target when the provider establishes the link.
-	Ways     []PedestrianWay
-	WalkEnd  *Point
-	Unmapped *FinalApproach
+	// Disconnected is a confirmed break, distinct from unresolved connectivity.
+	Disconnected bool
+	Ways         []PedestrianWay
+	WalkEnd      *Point
+	Unmapped     *FinalApproach
 	// Only a connected walk with an explicitly unavailable profile may use the fallback.
 	Profile            []WalkSegment
 	ProfileUnavailable bool

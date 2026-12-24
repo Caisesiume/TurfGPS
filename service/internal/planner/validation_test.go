@@ -91,6 +91,12 @@ func TestValidationRegimes(t *testing.T) {
 				}
 				label, recorded := got[0].Confidence()
 				estimate, priced := got[0].Estimate()
+				if walking && tc.name == "radius only" {
+					if recorded || priced || got[0].Class() != AccessExcluded {
+						t.Fatal("no walking path after identifying the stop")
+					}
+					return
+				}
 				if tc.weak {
 					if !recorded || label != checks.Labels.Uncertain || priced || got[0].Class() != AccessUncertain {
 						t.Fatalf("expected unpriced reserve: %+v", got[0])

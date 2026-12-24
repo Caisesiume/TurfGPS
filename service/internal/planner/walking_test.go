@@ -13,7 +13,7 @@ import (
 // Dimension the fake engine from the fixture, independent of production settings.
 func fixtureWalking(t *testing.T) WalkingModel {
 	t.Helper()
-	return WalkingModel{ConfiguredMPS: testDirectTolerance(t).metres / takeoverTime(nil, false).Seconds(),
+	return WalkingModel{Threshold: fixtureGradient(t), ConfiguredMPS: testDirectTolerance(t).metres / takeoverTime(nil, false).Seconds(),
 		SegmentMPS: func(base, grade float64, _ string) float64 {
 			if grade > 0 {
 				return base / (1 + grade)
