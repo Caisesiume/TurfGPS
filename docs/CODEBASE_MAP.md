@@ -86,6 +86,27 @@ engine serves from that engine's verbose status and the tile record
 
 Four constraints across that set are not visible from the package names.
 
+**General road routes (#68, FR-058).** `internal/planner.GeneralRoutes`
+uses the optional `RouteOptions` port for each consecutive pair of entered
+locations. Repeated directed pairs share checked choices and warning
+evidence within a request. `internal/valhalla` requests an alternate
+and verifies the directed segments of each trace against its trip.
+`general.go` retains public branch exclusions when a detour still uses
+an unproven private approach. The configured `AvoidUpTo` bounds retries
+per midpoint search and the number of additional warned paths explored
+per leg. Two clean paths end discovery. Only ordinary checked avoidance
+can justify a warning. A marking on an admitted approach must also be
+required by the entrance evidence. Unproven warnings can guide probes
+but never enter a journey, even when no alternative remains
+([Owner decision](https://github.com/Caisesiume/TurfGPS/pull/335#issuecomment-8033650841)).
+Across legs,
+native alternatives and retries, the planner checks reported exclusions
+against protected access ways and verifies the mapped entrance at each end. The planner compares directed stretches of OSM
+ways after access checks. The `PathComparison` port uses PostGIS in
+`internal/accessstore` to distinguish bends from different samplings
+or snaps along the same straight end segments.
+`Plan` and `POST /journeys` keep their single-route contract.
+
 **`internal/config` deliberately has no default for the refresh schedule or the
 all-zones endpoint** — the monthly instant's time of day and time zone (#233),
 and the endpoint. They arrive from the environment or the sync does not run, so

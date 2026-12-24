@@ -251,3 +251,46 @@ func (s *Store) Crossings(ctx context.Context, edges []planner.Edge) ([]planner.
 
 	return out, nil
 }
+
+// Simplification at zero removes only redundant collinear vertices.
+// Compare the remaining segments in order. All bends must match;
+// the outer points may slide only along their own directed segment.
+// ST_SharedPaths returns travel in the same direction in its first
+// component. A point contact, reversal or disjoint segment cannot match.
+const samePathQuery = `
+WITH paths AS (
+    SELECT side, ST_Simplify(ST_MakeLine(ST_SetSRID(ST_MakePoint(lon,lat),4326) ORDER BY seq), 0) AS path
+      FROM unnest($1::integer[], $2::double precision[], $3::double precision[])
+           WITH ORDINALITY AS p(side, lon, lat, seq)
+     GROUP BY side
+)
+SELECT ST_NPoints(a.path) = ST_NPoints(b.path)
+   AND NOT EXISTS (
+       SELECT 1
+         FROM ST_DumpSegments(a.path) x
+         JOIN ST_DumpSegments(b.path) y ON y.path = x.path
+        WHERE (x.path[1] > 1 AND NOT ST_OrderingEquals(ST_StartPoint(x.geom), ST_StartPoint(y.geom)))
+           OR ST_IsEmpty(ST_GeometryN(ST_SharedPaths(x.geom, y.geom), 1)) IS DISTINCT FROM false
+   )
+  FROM paths a CROSS JOIN paths b
+ WHERE a.side = 0 AND b.side = 1`
+
+var _ planner.PathComparison = (*Store)(nil)
+
+// SamePath compares two directed traversals of a single OSM way (#68).
+func (s *Store) SamePath(ctx context.Context, a, b []planner.Point) (bool, error) {
+	var sides []int32
+	var lons, lats []float64
+	for side, path := range [][]planner.Point{a, b} {
+		for _, pt := range path {
+			sides = append(sides, int32(side))
+			lons = append(lons, pt.Longitude)
+			lats = append(lats, pt.Latitude)
+		}
+	}
+	var same bool
+	if err := s.pool.QueryRow(ctx, samePathQuery, sides, lons, lats).Scan(&same); err != nil {
+		return false, fmt.Errorf("comparing directed way traversals: %w", err)
+	}
+	return same, nil
+}

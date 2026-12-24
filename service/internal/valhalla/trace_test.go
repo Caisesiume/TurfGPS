@@ -104,7 +104,7 @@ func TestALegIsItsTracedEdges(t *testing.T) {
 
 	matched := []planner.Point{traceA, traceB, traceC, traceD}
 
-	c := startFake(t, &fakeEngine{respond: routeOf([]planner.Point{traceA, traceD}), trace: func(map[string]any) (int, string) {
+	c := startFake(t, &fakeEngine{respond: routeOf(matched), trace: func(map[string]any) (int, string) {
 		return http.StatusOK, traceAnswer(encodeShape(matched),
 			traceEdge{WayID: 11, BeginShapeIndex: 0, EndShapeIndex: 2},
 			traceEdge{WayID: 22, BeginShapeIndex: 2, EndShapeIndex: 2},
@@ -184,11 +184,65 @@ func TestALegWhoseWaysAreNotNamedIsRefused(t *testing.T) {
 			return http.StatusOK, traceAnswer(matched, traceEdge{WayID: 1, BeginShapeIndex: 0, EndShapeIndex: 4})
 		},
 	} {
-		c := startFake(t, &fakeEngine{respond: routeOf([]planner.Point{traceA, traceD}), trace: respond})
+		c := startFake(t, &fakeEngine{respond: routeOf([]planner.Point{traceA, traceB, traceC, traceD}), trace: respond})
 
 		got, err := c.Route(t.Context(), traceA, traceD, nil)
 		if !errors.Is(err, ErrWaysUnnamed) || got.Edges != nil {
 			t.Errorf("%s: Route gave %v, %v; want no route and an error wrapping ErrWaysUnnamed", name, got, err)
+		}
+	}
+}
+
+// Valhalla 3.9.1 on the #255 Frönäs sjöväg lift gate fixture. Both
+// polylines have 49 points. The route repeats its first vertex and
+// edge_walk repeats its last. The trace indices still refer to all 49.
+func TestFronasTracePreservesGateEdges(t *testing.T) {
+	t.Parallel()
+	const start = "grwioBkjg}`@"
+	const rest = "jBeTlCqUjGkZ`I}OdD_H`LuUfPkZdQwPhPsMxBRnFd@lOIlXaBvQc@pFq@lEuDlUe`@pDgGlGkElLyK|Y{a@jXu\\zc@qe@bV}UrHgGdH}GpIcKxSiZvEyFjEaD`Q_I`CwAbBsBzAyCjl@rOpTbHjQzEvTbL~K`HhExCrCfCzD|EvSp_@dGdKhG~FdDpEdKlK"
+	const route = start + "??" + rest
+	const trace = start + rest + "??"
+	edges := []traceEdge{
+		{590450309, 0, 10}, {444469850, 10, 17}, {444469850, 17, 18},
+		{444469850, 18, 22}, {444469850, 22, 34}, {431248825, 34, 48},
+	}
+	matched, err := decodeShape(trace)
+	if err != nil || len(matched) != 49 {
+		t.Fatalf("trace fixture has %d vertices: %v", len(matched), err)
+	}
+	from := planner.Point{Latitude: 58.8966924, Longitude: 17.7973019}
+	to := planner.Point{Latitude: 58.8866392, Longitude: 17.8024903}
+	client := startFake(t, &fakeEngine{
+		respond: func(map[string]any) (int, string) {
+			return http.StatusOK, answer(leg{Shape: route, Summary: &legSummary{Time: 216.779}, Maneuvers: []maneuver{byCar}})
+		},
+		trace: func(map[string]any) (int, string) { return http.StatusOK, traceAnswer(trace, edges...) },
+	})
+	got, err := client.Route(t.Context(), from, to, nil)
+	if err != nil || len(got.Edges) != len(edges) {
+		t.Fatalf("Frönäs returned %d edges, want six including the lift gate: %v", len(got.Edges), err)
+	}
+	for i, e := range edges {
+		if got.Edges[i].WayID != e.WayID || !slices.Equal(got.Edges[i].Shape, matched[e.BeginShapeIndex:e.EndShapeIndex+1]) {
+			t.Errorf("edge %d lost its original way or trace stretch", i)
+		}
+	}
+}
+
+func TestTraceRejectsChangedTravelWithRepeatedPoints(t *testing.T) {
+	t.Parallel()
+	moved := traceB
+	moved.Longitude += 1 / shapePrecision
+	for name, points := range map[string][]planner.Point{
+		"one encoding unit":       {traceA, moved, traceC, traceC},
+		"return to earlier point": {traceA, traceB, traceA, traceC, traceC},
+		"different end":           {traceA, traceB, traceD, traceD},
+	} {
+		c := startFake(t, &fakeEngine{respond: routeOf([]planner.Point{traceA, traceA, traceB, traceC}), trace: func(map[string]any) (int, string) {
+			return http.StatusOK, traceAnswer(encodeShape(points), traceEdge{WayID: 1, EndShapeIndex: len(points) - 1})
+		}})
+		if got, err := c.Route(t.Context(), traceA, traceC, nil); !errors.Is(err, ErrWaysUnnamed) || got.Edges != nil {
+			t.Errorf("%s: got %d edges and %v, want none and ErrWaysUnnamed", name, len(got.Edges), err)
 		}
 	}
 }

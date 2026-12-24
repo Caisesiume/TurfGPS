@@ -66,10 +66,10 @@ var errUnproven = errors.New("whether the marking can be avoided was not shown")
 
 // warnedLeg produces the warned leg from the answers checkedLeg refused, seen,
 // or returns refusal where it cannot vouch for one.
-func (p *Planner) warnedLeg(ctx context.Context, via provider, seen []answer, refusal *CrossingError) (Leg, error) {
+func (p *Planner) warnedLeg(ctx context.Context, via provider, seen []answer, refusal *CrossingError) (answer, error) {
 	i := slices.IndexFunc(seen, warnable)
 	if i < 0 {
-		return Leg{}, refusal
+		return answer{}, refusal
 	}
 
 	best := seen[i]
@@ -79,21 +79,17 @@ func (p *Planner) warnedLeg(ctx context.Context, via provider, seen []answer, re
 
 		switch {
 		case errors.Is(err, errUnproven):
-			return Leg{}, refusal
+			return answer{}, refusal
 		case err != nil:
-			return Leg{}, err
+			return answer{}, err
 		case smaller == nil:
-			leg := best.leg()
-			leg.Warned = true
-			leg.Marked = stretches(best)
-
-			return leg, nil
+			return best, nil
 		}
 
 		best = *smaller
 
 		if len(best.refused) == 0 {
-			return best.leg(), nil
+			return best, nil
 		}
 	}
 }
@@ -102,8 +98,11 @@ func (p *Planner) warnedLeg(ctx context.Context, via provider, seen []answer, re
 // found it on: those a route may be kept off for it without the answer saying
 // more than the marking (noRouteShown).
 type place struct {
-	at   Point
-	ways []int64
+	// Only transit places may be held open during discovery.
+	// A zero value keeps a measured excess mandatory on every retry.
+	transit feature
+	at      Point
+	ways    []int64
 }
 
 // avoidance is what one request asks the provider to keep off: the points,
@@ -190,6 +189,8 @@ func excludedWays(ctx context.Context, routing RoutingProvider, points []Point) 
 // it may not be; any other error, that the plan ended. checkedLeg alone calls
 // it, as shown, with the provider the leg is routed through.
 func noRouteShown(ctx context.Context, routing RoutingProvider, av avoidance, got [][]int64) error {
+	// Use a preflight lookup only for the ordinary request that
+	// produced this failure. Discovery failures never reach shown.
 	if got == nil {
 		var err error
 		got, err = excludedWays(ctx, routing, av.points)

@@ -28,12 +28,8 @@
 // THE ENTERED WAYPOINTS ARE NEVER DROPPED OR REPLACED EITHER (`FR-004`, #3). A
 // waypoint that makes the journey costlier is still visited, and a nearby
 // location that would score better is never visited in its place. Every journey
-// alternative leaves Plan through requireEnteredWaypoints, which refuses one
-// whose mandatory-waypoint set is not the set entered — compared as sets, so a
-// substitute added beside an entered waypoint is refused as well. Plan builds
-// its one alternative from the request and cannot fail the check today; the
-// check is there for whatever later produces several, each of which must pass
-// it on the way out.
+// alternative leaves Plan or GeneralRoutes through requireEnteredWaypoints,
+// including each general road route produced for FR-058.
 //
 // A RETURN TO THE ORIGIN NEEDS A *THERE* TO DRIVE OUT TO (`FR-012`, #5). A
 // request whose destination is its origin is refused unless it names an
@@ -302,6 +298,21 @@ type Marked struct {
 	// At is a barrier's position, the point the leg passes it at. It is the
 	// zero Point for a way.
 	At Point
+}
+
+// RouteOptions is a RoutingProvider that can return several car routes
+// between two locations in one call. Each must meet Route's full contract.
+// An error or an empty answer yields no routes.
+type RouteOptions interface {
+	RoutingProvider
+	Routes(ctx context.Context, from, to Point) ([]Route, error)
+}
+
+// DiscoveryProvider can isolate the edge at the first exclusion point
+// more precisely than ordinary routing. Use it only to discover paths.
+// Access avoidance and all warning proofs use the ordinary provider.
+type DiscoveryProvider interface {
+	Discovery() RoutingProvider
 }
 
 // Route is a routing provider's answer for one car leg.
@@ -689,6 +700,41 @@ func New(routing RoutingProvider, zones ZoneCopy, markings AccessMarkings, data 
 // waypoints are not the ones entered is never returned, and the error wraps
 // ErrWaypointsNotPreserved.
 func (p *Planner) Plan(ctx context.Context, req Request) (Journey, error) {
+	journeys, err := p.plan(ctx, req, false)
+	if err != nil {
+		return Journey{}, err
+	}
+	journey := journeys[0]
+	if err := requireEnteredWaypoints(req, []Journey{journey}); err != nil {
+		return Journey{}, err
+	}
+	return journey, nil
+}
+
+// GeneralRoutes generates the checked road baselines for a journey (FR-058).
+// Comparing different shapes on the same roads requires the markings
+// store to implement PathComparison. Plan and the HTTP endpoint still
+// request just the ordinary route.
+func (p *Planner) GeneralRoutes(ctx context.Context, req Request) ([]Journey, error) {
+	journeys, err := p.plan(ctx, req, true)
+	if err != nil {
+		return nil, err
+	}
+	for i := range journeys {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := requireEnteredWaypoints(req, journeys[i:i+1]); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return journeys, nil
+}
+
+func (p *Planner) plan(ctx context.Context, req Request, general bool) ([]Journey, error) {
 	locations := make([]Point, 0, len(req.Intermediates)+2)
 	locations = append(locations, req.Origin)
 	locations = append(locations, req.Intermediates...)
@@ -696,35 +742,59 @@ func (p *Planner) Plan(ctx context.Context, req Request) (Journey, error) {
 
 	for i, loc := range locations {
 		if !validPoint(loc) {
-			return Journey{}, fmt.Errorf("location %d of the request: %w", i, ErrNotACoordinate)
+			return nil, fmt.Errorf("location %d of the request: %w", i, ErrNotACoordinate)
 		}
 	}
 
 	if returnsWithNowhereBetween(req) {
-		return Journey{}, ErrReturnToOrigin
+		return nil, ErrReturnToOrigin
 	}
 
 	snapshot, err := p.requireZoneCopy(ctx)
 	if err != nil {
-		return Journey{}, err
+		return nil, err
 	}
 
 	load, err := p.oneExtract(ctx)
 	if err != nil {
-		return Journey{}, err
+		return nil, err
 	}
 
-	known := make(entrances)
-	legs := make([]Leg, 0, len(locations)-1)
-
-	for i := range len(locations) - 1 {
-		// Every location of a request is one the user entered (`RD-056`).
-		leg, err := p.checkedLeg(ctx, i, locations[i], locations[i+1], legEnds{fromEntered: true, toEntered: true}, known)
-		if err != nil {
-			return Journey{}, err
+	choices := make([][]Leg, len(locations)-1)
+	access := make(entrances)
+	pairs := make(map[[2]Point]*legEvidence)
+	for i := range choices {
+		pair := [2]Point{locations[i], locations[i+1]}
+		var known *legEvidence
+		if general {
+			known = pairs[pair]
+			if known == nil {
+				known = &legEvidence{}
+				pairs[pair] = known
+			}
 		}
 
-		legs = append(legs, leg)
+		// Every location of a request is one the user entered (`RD-056`).
+		legs, err := p.checkedLeg(ctx, i, pair[0], pair[1], legEnds{fromEntered: true, toEntered: true}, access, known)
+		if err != nil {
+			return nil, err
+		}
+		if general {
+			known.choices = legs
+		} else {
+			choices[i] = legs
+		}
+	}
+
+	// A later visit may reveal a cleaner connection after an earlier
+	// lookup failed. Use the final choices at every visit, in order.
+	if general {
+		for i := range choices {
+			choices[i] = pairs[[2]Point{locations[i], locations[i+1]}].choices
+			if len(choices[i]) == 0 {
+				return nil, fmt.Errorf("leg %d: %w", i, ErrCrossesMarking)
+			}
+		}
 	}
 
 	// Read again before returning: a load or a tile build between the two
@@ -732,22 +802,17 @@ func (p *Planner) Plan(ctx context.Context, req Request) (Journey, error) {
 	// match the routing data.
 	again, err := p.oneExtract(ctx)
 	if err != nil {
-		return Journey{}, err
+		return nil, err
 	}
 
 	if again != load {
-		return Journey{}, fmt.Errorf("%w: the access load changed while the journey was planned", ErrExtractMismatch)
+		return nil, fmt.Errorf("%w: the access load changed while the journey was planned", ErrExtractMismatch)
 	}
 
-	journey := Journey{Locations: locations, Legs: legs, ZoneDataStale: p.stale(snapshot)}
-
-	// The one alternative Plan produces today is held to `FR-004` here, where
-	// every alternative leaves the planner; see requireEnteredWaypoints.
-	if err := requireEnteredWaypoints(req, []Journey{journey}); err != nil {
-		return Journey{}, err
+	if general && ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
-
-	return journey, nil
+	return assembleRoutes(ctx, locations, choices, p.stale(snapshot))
 }
 
 // LegEnd is one end of a leg told to the planner directly (PlanLeg).
@@ -786,7 +851,7 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 		return Leg{}, err
 	}
 
-	leg, err := p.checkedLeg(ctx, 0, from.At, to.At, legEnds{fromEntered: from.EnteredByUser, toEntered: to.EnteredByUser}, make(entrances))
+	legs, err := p.checkedLeg(ctx, 0, from.At, to.At, legEnds{fromEntered: from.EnteredByUser, toEntered: to.EnteredByUser}, make(entrances), nil)
 	if err != nil {
 		return Leg{}, err
 	}
@@ -800,15 +865,14 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 		return Leg{}, fmt.Errorf("%w: the access load changed while the leg was planned", ErrExtractMismatch)
 	}
 
-	return leg, nil
+	return legs[0], nil
 }
 
 // checkedLeg routes one leg and checks it against the access markings. It is
 // the only caller of the routing provider, so every route the planner obtains
 // is checked before it is used (#255 AC4), each answer to avoidance included:
-// ask, below, is the one way to the provider for a route, and it hands back
-// only answers the check has read. A no-route answer must also pass
-// noRouteShown, using the mapping checked before the request if available.
+// Both single and batched answers pass through read. Only an access
+// avoidance request can supply evidence for a warned leg.
 //
 // An answer that crosses a marking in transit, or runs a run it is not
 // admitted along, is asked for again up to avoidUpTo times, each time avoiding
@@ -819,14 +883,34 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 // found no route (ErrNoRoute) between two locations the user entered, and
 // said that it kept off no road but the ones the places were found on
 // (noRouteShown), where the leg is warned instead (warnedLeg).
-func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends legEnds, known entrances) (Leg, error) {
-	locations := [2]Point{from, to}
-	ask := func(avoid []Point) (answer, error) {
+func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends legEnds, access entrances, known *legEvidence) ([]Leg, error) {
+	general := known != nil
+	read := func(route Route, excluding bool) (answer, error) {
+		if general && ctx.Err() != nil {
+			return answer{}, ctx.Err()
+		}
+		a, err := p.read(ctx, i, route, from, to, ends)
+		if err == nil {
+			err = access.observe([2]Point{from, to}, &a, excluding)
+		}
+		if general && err == nil {
+			known.observe(a)
+		}
+		return a, err
+	}
+
+	ask := func(routing RoutingProvider, avoid []Point) (answer, error) {
+		if general && ctx.Err() != nil {
+			return answer{}, ctx.Err()
+		}
 		var excluded [][]int64
-		start, end := known[from].ways, known[to].ways
-		if len(avoid) != 0 && (len(start) != 0 || len(end) != 0) {
+		start, end := access[from].ways, access[to].ways
+		if len(avoid) > 0 && (len(start) != 0 || len(end) != 0) {
 			var err error
-			excluded, err = excludedWays(ctx, p.routing, avoid)
+			excluded, err = excludedWays(ctx, routing, avoid)
+			if ctx.Err() != nil {
+				return answer{}, ctx.Err()
+			}
 			if err != nil {
 				return answer{}, err
 			}
@@ -836,25 +920,77 @@ func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends le
 				}
 			}
 		}
-
-		route, err := p.routing.Route(ctx, from, to, avoid)
+		route, err := routing.Route(ctx, from, to, avoid)
+		if general && ctx.Err() != nil {
+			return answer{}, ctx.Err()
+		}
 		if err != nil {
 			return answer{}, &routeFailure{err: err, excluded: excluded}
 		}
 
-		a, err := p.read(ctx, i, route, from, to, ends)
-		if err != nil {
-			return answer{}, err
-		}
-		err = known.observe(locations, &a, len(avoid) != 0)
-		return a, err
+		return read(route, len(avoid) > 0)
 	}
 
 	shown := func(av avoidance, failure *routeFailure) error {
 		return noRouteShown(ctx, p.routing, av, failure.excluded)
 	}
-	via := provider{ask: ask, shown: shown}
+	via := provider{ask: func(avoid []Point) (answer, error) { return ask(p.routing, avoid) }, shown: shown}
+	if !general {
+		resolved, err := p.resolveLeg(ctx, i, ends, via, nil)
+		if err != nil {
+			return nil, err
+		}
+		return []Leg{resolved.leg()}, nil
+	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	discovery := p.routing
+	if d, ok := p.routing.(DiscoveryProvider); ok {
+		discovery = d.Discovery()
+	}
+	via.probe = func(points []Point) (answer, error) { return ask(discovery, points) }
+
+	if options, ok := p.routing.(RouteOptions); ok {
+		routes, err := options.Routes(ctx, from, to)
+		if err != nil {
+			return nil, fmt.Errorf("routing leg %d: %w", i, err)
+		}
+		if len(routes) == 0 {
+			return nil, fmt.Errorf("leg %d is %w: provider returned no routes", i, ErrAccessUnchecked)
+		}
+		first := make([]answer, 0, len(routes))
+		for n, route := range routes {
+			// Native alternatives must preserve the same entrance as retries.
+			a, err := read(route, n > 0)
+			if errors.Is(err, errUnproven) {
+				if n == 0 {
+					return nil, fmt.Errorf("leg %d is %w: inconsistent entrance", i, ErrAccessUnchecked)
+				}
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			first = append(first, a)
+		}
+		return p.generalLegs(ctx, i, ends, via, known, first)
+	}
+
+	a, err := via.ask(nil)
+	if errors.Is(err, errUnproven) {
+		return nil, fmt.Errorf("leg %d is %w: inconsistent entrance", i, ErrAccessUnchecked)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("routing leg %d: %w", i, err)
+	}
+	return p.generalLegs(ctx, i, ends, via, known, []answer{a})
+}
+
+// Start avoidance afresh for each answer. Discovery exclusions must never
+// count toward the proof that a marked crossing cannot be avoided.
+func (p *Planner) resolveLeg(ctx context.Context, i int, ends legEnds, via provider, first *answer) (answer, error) {
 	var (
 		avoid   avoidance
 		refusal *CrossingError
@@ -862,41 +998,47 @@ func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends le
 	)
 
 	for attempt := 0; ; attempt++ {
-		a, err := ask(avoid.points)
+		var a answer
+		var err error
+		if attempt == 0 && first != nil {
+			a = *first
+		} else {
+			a, err = via.ask(avoid.points)
+		}
 
 		var failed *routeFailure
 
 		switch {
 		case errors.As(err, &failed):
 			if refusal == nil || ctx.Err() != nil {
-				return Leg{}, fmt.Errorf("routing leg %d: %w", i, failed.err)
+				return answer{}, fmt.Errorf("routing leg %d: %w", i, failed.err)
 			}
 
 			refusal.Avoided = attempt
 
 			if errors.Is(failed.err, ErrNoRoute) && ends.fromEntered && ends.toEntered {
-				switch err := shown(avoid, failed); {
+				switch err := via.shown(avoid, failed); {
 				case errors.Is(err, errUnproven):
-					return Leg{}, refusal
+					return answer{}, refusal
 				case err != nil:
-					return Leg{}, fmt.Errorf("routing leg %d: %w", i, err)
+					return answer{}, fmt.Errorf("routing leg %d: %w", i, err)
 				}
 
 				return p.warnedLeg(ctx, via, seen, refusal)
 			}
 
-			return Leg{}, refusal
+			return answer{}, refusal
 		case errors.Is(err, errUnproven):
 			if refusal == nil {
 				// This leg's first answer conflicts with a previous leg.
-				return Leg{}, fmt.Errorf("leg %d is %w: inconsistent entrance", i, ErrAccessUnchecked)
+				return answer{}, fmt.Errorf("leg %d is %w: inconsistent entrance", i, ErrAccessUnchecked)
 			}
 			if len(a.edges) != 0 { // the retry was sent, but lost an entrance
 				refusal.Avoided = attempt
 			}
-			return Leg{}, refusal
+			return answer{}, refusal
 		case err != nil:
-			return Leg{}, err
+			return answer{}, err
 		}
 
 		// The leg carries this answer's estimate and no earlier one's: an
@@ -904,7 +1046,7 @@ func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends le
 		// and the ceiling read the leg that passed (`§ Avoiding, not only
 		// refusing`).
 		if len(a.refused) == 0 {
-			return a.leg(), nil
+			return a, nil
 		}
 
 		seen = append(seen, a)
@@ -913,7 +1055,7 @@ func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends le
 		more := avoid.add(a.places)
 
 		if attempt >= p.avoidUpTo || more == 0 {
-			return Leg{}, refusal
+			return answer{}, refusal
 		}
 	}
 }
@@ -921,16 +1063,18 @@ func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends le
 // provider is checkedLeg's way to the routing provider for one leg, handed to
 // the search for a warned leg: ask for an answer the check has read, and
 // shown for whether a no-route answer to a request may be believed.
+// Only general routing sets probe, whose failures never reach shown.
 type provider struct {
 	ask   func(avoid []Point) (answer, error)
 	shown func(av avoidance, failure *routeFailure) error
+	probe func(avoid []Point) (answer, error)
 }
 
 // routeFailure is an error the routing provider returned, told apart from one
 // the check returned, which never warns a leg.
 type routeFailure struct {
 	err      error
-	excluded [][]int64 // mapping already checked before this request
+	excluded [][]int64 // actual exclusions checked before this request, if any
 }
 
 func (f *routeFailure) Error() string { return f.err.Error() }
@@ -955,9 +1099,14 @@ type answer struct {
 	runRefused bool
 }
 
-// leg is the answer as a leg not warned.
+// leg converts only a resolved answer. Remaining crossings require a warning.
 func (a answer) leg() Leg {
-	return Leg{Shape: a.shape, Edges: a.edges, Duration: a.duration}
+	leg := Leg{Shape: a.shape, Edges: a.edges, Duration: a.duration}
+	if len(a.refused) != 0 {
+		leg.Warned = true
+		leg.Marked = stretches(a)
+	}
+	return leg
 }
 
 // read checks one routing answer for the leg from one location to another.
