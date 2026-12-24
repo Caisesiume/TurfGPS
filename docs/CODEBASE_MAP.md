@@ -95,6 +95,13 @@ plain alternative. Each alternative retains its own base, warnings and
 mandatory locations. This is the construction step before budget and offer
 checks. Automatic selection, detour routing and HTTP delivery remain separate.
 
+**Routed detours (#103).** `Planner.DetourBases` in
+`internal/planner/detour.go` retains each checked general route and
+promotion. `DetourBase.ClassifyAccess` binds a result to that road.
+`DetourCost` routes both parts of the chosen leg through the identified
+stop and reports the change in driving time. The stop cost stays separate.
+The snap gap check remains #256.
+
 **Time assessments (#44, #51, #71, #72).** In `internal/planner/budget.go`,
 `Planner.AssessAlternatives` compares the complete set of checked alternatives
 before curation. It uses the entered limit and a documented deployment
