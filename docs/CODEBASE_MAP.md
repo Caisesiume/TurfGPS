@@ -110,6 +110,12 @@ curation. The fastest road remains the reference throughout. Nothing
 surviving the ceiling check means an empty offer. HTTP currently serves
 the ordinary journey only.
 
+**Access classification (#77).** `Promotion.ClassifyAccess` in
+`internal/planner/classification.go` pairs each promoted zone with a
+single access class on that road. The caller supplies the classifications.
+Missing or unrecognized results stay uncertain. This step does not
+establish a stopping position or price a stop.
+
 **Candidate promotion (#74, #75).** `Planner.Promote` in
 `internal/planner/promotion.go` takes each route's deduplicated corridor set
 from `Planner.Corridors`. A caller supplies the selection rule for sets that
