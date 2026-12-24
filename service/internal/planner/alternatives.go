@@ -39,12 +39,20 @@ func (p *Planner) Alternatives(ctx context.Context, req Request, selectStops OnR
 	if err != nil {
 		return nil, err
 	}
+	return p.buildAlternatives(ctx, load, bases, func(ctx context.Context, _ int, road Journey) ([]Stop, error) {
+		return selectStops(ctx, road)
+	})
+}
+
+// Keep the checked route and its evaluation paired by index, even when
+// several routes have the same endpoints or share geometry.
+func (p *Planner) buildAlternatives(ctx context.Context, load AccessLoad, bases []Journey, selectStops func(context.Context, int, Journey) ([]Stop, error)) ([]Alternative, error) {
 	result := make([]Alternative, 0, len(bases))
 	for i, base := range bases {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		stops, err := selectStops(ctx, selectionCopy(base))
+		stops, err := selectStops(ctx, i, selectionCopy(base))
 		if err != nil {
 			return nil, fmt.Errorf("selecting stops for route %d: %w", i, err)
 		}
