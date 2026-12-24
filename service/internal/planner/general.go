@@ -186,17 +186,16 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 type probeStep struct {
 	points []Point
 	all    []place
-	marked []Crossing
 }
 
 func (s probeStep) exclusions(held map[feature]bool) []place {
-	if held == nil || len(s.marked) == 0 {
+	if held == nil {
 		return s.all
 	}
 	var out []place
-	for _, c := range s.marked {
-		if !held[featureOf(c)] {
-			out = append(out, place{at: c.At})
+	for _, pl := range s.all {
+		if !held[pl.transit] {
+			out = append(out, pl)
 		}
 	}
 	return out
@@ -229,14 +228,6 @@ func (p *Planner) probeExit(ctx context.Context, via provider, point Point, held
 					return err
 				}
 				step.all = a.places
-				if warnable(a) {
-					step.marked = slices.Clone(a.refused)
-					for k, c := range step.marked {
-						if c.Kind == "way" {
-							step.marked[k].At = onEdge(a.edges[c.Edge])
-						}
-					}
-				}
 			}
 			idx = len(steps)
 			steps = append(steps, step)

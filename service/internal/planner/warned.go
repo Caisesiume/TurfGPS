@@ -102,8 +102,11 @@ func (p *Planner) warnedLeg(ctx context.Context, via provider, seen []answer, re
 // found it on: those a route may be kept off for it without the answer saying
 // more than the marking (noRouteShown).
 type place struct {
-	at   Point
-	ways []int64
+	// Only transit places may be held open during discovery.
+	// A zero value keeps a measured excess mandatory on every retry.
+	transit feature
+	at      Point
+	ways    []int64
 }
 
 // avoidance is what one request asks the provider to keep off: the points,

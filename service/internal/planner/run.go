@@ -163,9 +163,9 @@ func (p *Planner) checkRuns(ctx context.Context, a *answer, ends legEnds) error 
 
 		switch c.Kind {
 		case "way":
-			places = append(places, place{at: onEdge(edges[c.Edge]), ways: []int64{edges[c.Edge].WayID}})
+			places = append(places, place{transit: featureOf(c), at: onEdge(edges[c.Edge]), ways: []int64{edges[c.Edge].WayID}})
 		case "barrier":
-			places = append(places, place{at: c.At, ways: barrierWays(edges, crossings, c.OSMID)})
+			places = append(places, place{transit: featureOf(c), at: c.At, ways: barrierWays(edges, crossings, c.OSMID)})
 		}
 	}
 

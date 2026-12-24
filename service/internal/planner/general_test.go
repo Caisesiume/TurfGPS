@@ -579,6 +579,17 @@ type routeBatchWithExclusions struct{ *network }
 
 func (b routeBatchWithExclusions) Routes(ctx context.Context, from, to Point) ([]Route, error) {
 	all, err := knownExits(b).Routes(ctx, from, to)
+	// Like network.Route, expose the midpoints of returned roads to
+	// Excluded. A batch that only returns geometry leaves the fake
+	// unable to locate any of these roads for the first retry.
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.at = make(map[Point]int64)
+	for _, route := range all[:2] {
+		for _, edge := range route.Edges {
+			b.at[onEdge(edge)] = edge.WayID
+		}
+	}
 	return all[:2], err
 }
 
@@ -653,25 +664,41 @@ func TestGeneralRoutesRejectConflictingAdjacentEntrances(t *testing.T) {
 
 func TestGeneralRoutesRetainCommonGate(t *testing.T) {
 	t.Parallel()
-	for _, native := range []bool{false, true} {
-		table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: barrierOn(9, 8)}
-		// All roads use gate 50. Excluding it along with gate 60
-		// hides the third route which also avoids driveway gate 70.
-		n := &network{table: table, connections: [][]int64{{7, 1, 9, 3}, {7, 2, 8, 9, 3}, {7, 2, 9, 3}}}
-		var routing RoutingProvider = n
-		if native {
-			routing = routeBatchWithExclusions{n}
-		}
-		p, err := New(routing, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := p.GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
-		if err != nil || len(got) != 1 || !got[0].Legs[0].Warned {
-			t.Fatalf("native=%v: %d routes, want one warning: %v", native, len(got), err)
-		}
-		if marks := named(got[0].Legs[0]); !slices.Equal(marks, []string{"way 7 0-1", "barrier 50 2-3"}) {
-			t.Errorf("native=%v: %v, want only way 7 and gate 50", native, marks)
+	for _, overlong := range []bool{false, true} {
+		for _, native := range []bool{false, true} {
+			table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: barrierOn(9, 8)}
+			// All roads use gate 50. Excluding it along with gate 60
+			// hides the third route which also avoids driveway gate 70.
+			n := &network{table: table, connections: [][]int64{{7, 1, 9, 3}, {7, 2, 8, 9, 3}, {7, 2, 9, 3}}}
+			if overlong {
+				// A refused driveway still has an actionable excess on way 6.
+				// The retry must exclude 6 while leaving the common gate open.
+				n.connections[1] = []int64{7, 6, 2, 9, 3}
+				table.marked[6] = true
+				table.barriers = barrierOn(9)
+				table.run = func(edges []Edge) (RunMeasure, error) {
+					m := RunMeasure{EntrySegment: 1, Marked: 100, Least: 100, LeastWays: []int64{7}}
+					if edges[len(edges)-1].WayID == 6 {
+						m.Marked = 300
+					}
+					return m, nil
+				}
+			}
+			var routing RoutingProvider = n
+			if native {
+				routing = routeBatchWithExclusions{n}
+			}
+			p, err := New(routing, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := p.GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+			if err != nil || len(got) != 1 || !got[0].Legs[0].Warned {
+				t.Fatalf("overlong=%v native=%v: %d routes, want one warning: %v", overlong, native, len(got), err)
+			}
+			if marks := named(got[0].Legs[0]); !slices.Equal(marks, []string{"way 7 0-1", "barrier 50 2-3"}) {
+				t.Errorf("overlong=%v native=%v: %v, want only way 7 and gate 50", overlong, native, marks)
+			}
 		}
 	}
 }
