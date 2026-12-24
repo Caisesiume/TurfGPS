@@ -144,12 +144,12 @@ func TestRunEntryAtOverlappingNodes(t *testing.T) {
 			}
 		})
 	}
-	for i, tc := range []struct {
-		reversed, unique bool
-	}{{false, false}, {true, false}, {false, true}, {true, true}} {
-		t.Run(fmt.Sprintf("paired exits reversed=%t unique=%t", tc.reversed, tc.unique), func(t *testing.T) {
-			checkPairedExits(t, fx, base+200+int64(i)*5, tc.reversed, tc.unique)
-		})
+	for i, layout := range []string{"ambiguous", "unique", "repeated"} {
+		for j, reversed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("paired exits %s reversed=%t", layout, reversed), func(t *testing.T) {
+				checkPairedExits(t, fx, base+200+int64(2*i+j)*6, reversed, layout)
+			})
+		}
 	}
 	t.Run("later edge returns near its start", func(t *testing.T) {
 		const way = base + 100
@@ -161,15 +161,21 @@ func TestRunEntryAtOverlappingNodes(t *testing.T) {
 	})
 }
 
-// H→A→Z and H→B→C decode to the same trace (#336). Gate 45 on way 8
-// would prompt a retry via way 2 if the first trace were charged to Z.
-func checkPairedExits(t *testing.T, fx *fixture, way int64, reversed, unique bool) {
+// Gate 45 on way 8 prompts a retry via way 2 if the first trace is
+// proven to take the least exit Z. The retry can hide a longer run (#336).
+func checkPairedExits(t *testing.T, fx *fixture, way int64, reversed bool, layout string) {
 	t.Helper()
 	points := []string{"0.0010012 56.9999996", "0.0009996 56.9999996", "0 57", "0.001 57.0000004", "0.0010011 56.9999997"}
 	nodes := []int64{way, way + 1, way + 2, way + 3, way + 4}
-	if unique {
-		// Move B and C clear of A and Z. Both exits are now identifiable.
+	z := planner.Point{Longitude: 0.001001, Latitude: 57}
+	switch layout {
+	case "unique":
 		points[3], points[4] = "0.00101 57", "0.00102 57"
+	case "repeated":
+		// Z,A,H,B,D,C. B and D both decode to A, C decodes to Z.
+		points = []string{"0.0019996 56.9999996", "0.001 56.9999996", "0 57", "0.001 57.0000004", "0.0010001 57", "0.0020004 57.0000004"}
+		nodes = append(nodes, way+5)
+		z.Longitude = 0.002
 	}
 	if reversed {
 		slices.Reverse(points)
@@ -181,37 +187,56 @@ func checkPairedExits(t *testing.T, fx *fixture, way int64, reversed, unique boo
 			VALUES ($1::bigint, 'private', ST_GeogFromText($2::text), $3::bigint[])
 			RETURNING way_id, nodes)
 		INSERT INTO public.access_way_exit(way_id,node_id)
-		SELECT way_id, unnest(ARRAY[nodes[1], nodes[5]]) FROM w`,
+		SELECT way_id, unnest(ARRAY[nodes[1], nodes[cardinality(nodes)]]) FROM w`,
 		way, "SRID=4326;LINESTRING("+strings.Join(points, ",")+")", nodes); err != nil {
 		t.Fatal(err)
 	}
 
 	h := planner.Point{Latitude: 57}
 	a := planner.Point{Longitude: 0.001, Latitude: 57}
-	z := planner.Point{Longitude: 0.001001, Latitude: 57}
 	out := planner.Edge{WayID: way, Shape: []planner.Point{h, a, z}}
+	retry := out
 	m, err := fx.store.Run(t.Context(), []planner.Edge{out})
-	if unique {
-		if err != nil || m.Entry != way+2 || m.Exit != way || m.Marked <= 0 || m.Marked != m.Least {
-			t.Fatalf("want Z at the least, got %+v (%v)", m, err)
+	if layout == "ambiguous" {
+		if !errors.Is(err, planner.ErrNoLeastRun) {
+			t.Errorf("paired exits measured %+v (%v), want ErrNoLeastRun", m, err)
 		}
+	} else if err != nil || m.Entry != way+2 || m.Exit != way || m.Marked <= 0 || m.Marked != m.Least {
+		t.Fatalf("want Z at the least, got %+v (%v)", m, err)
+	}
+	switch layout {
+	case "unique":
 		b := planner.Point{Longitude: 0.00101, Latitude: 57}
 		c := planner.Point{Longitude: 0.00102, Latitude: 57}
 		other, err := fx.store.Run(t.Context(), []planner.Edge{{WayID: way, Shape: []planner.Point{h, b, c}}})
 		if err != nil || other.Entry != m.Entry || other.Exit != way+4 || other.Least != m.Least || other.Marked <= other.Least {
 			t.Fatalf("want longer run to C, got %+v (%v)", other, err)
 		}
-	} else if !errors.Is(err, planner.ErrNoLeastRun) {
-		t.Errorf("paired exits measured %+v (%v), want ErrNoLeastRun", m, err)
+	case "repeated":
+		retry.Shape = []planner.Point{h, a, a, z}
+		for _, shape := range [][]planner.Point{retry.Shape, {h, h, a, a, a, z, z}} {
+			got, err := fx.store.Run(t.Context(), []planner.Edge{{WayID: way, Shape: shape}})
+			if !errors.Is(err, planner.ErrNoLeastRun) {
+				t.Errorf("repeated bend %v measured %+v (%v), want ErrNoLeastRun", shape, got, err)
+			}
+		}
+		// Repeats at the ends and a stationary subsequent edge still prove Z.
+		control := []planner.Edge{
+			{WayID: way, Shape: []planner.Point{h, h, a, z, z}},
+			{WayID: way, Shape: []planner.Point{z, z}},
+		}
+		if got, err := fx.store.Run(t.Context(), control); err != nil || got.Exit != m.Exit || got.Marked != m.Marked || got.Least != m.Least {
+			t.Errorf("stationary repeats measured %+v (%v), want %+v", got, err, m)
+		}
 	}
 
 	gate := planner.Point{Longitude: -0.001, Latitude: 57.001}
-	dest := planner.Point{Longitude: 0.002, Latitude: 57}
+	dest := planner.Point{Longitude: 0.003, Latitude: 57}
 	for _, arrival := range []bool{false, true} {
 		req := planner.Request{Origin: h, Destination: dest}
 		answers := [][]planner.Edge{
 			{out, {WayID: 8, Shape: []planner.Point{z, gate}}, {WayID: 3, Shape: []planner.Point{gate, dest}}},
-			{out, {WayID: 2, Shape: []planner.Point{z, dest}}},
+			{retry, {WayID: 2, Shape: []planner.Point{z, dest}}},
 		}
 		if arrival {
 			req.Origin, req.Destination = dest, h
@@ -226,8 +251,12 @@ func checkPairedExits(t *testing.T, fx *fixture, way int64, reversed, unique boo
 		for _, path := range []string{"Plan", "PlanLeg"} {
 			r := &entranceReplay{AccessMarkings: fx.store, tiles: fx.tiles, answers: answers}
 			leg, err := r.plan(t, path, req)
-			ok := errors.Is(err, planner.ErrCrossesMarking) && len(leg.Edges) == 0 && r.calls == 1
-			if unique {
+			wantCalls := 2
+			if layout == "ambiguous" {
+				wantCalls = 1
+			}
+			ok := errors.Is(err, planner.ErrCrossesMarking) && len(leg.Edges) == 0 && r.calls == wantCalls
+			if layout == "unique" {
 				ok = err == nil && !leg.Warned && r.calls == 2 && len(leg.Edges) == 2 &&
 					leg.Edges[0].WayID == answers[1][0].WayID && leg.Edges[1].WayID == answers[1][1].WayID
 			}

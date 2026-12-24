@@ -2,6 +2,7 @@ package accessstore
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 
@@ -170,6 +171,132 @@ func TestRunCompetingExits(t *testing.T) {
 				t.Errorf("%s reverse=%t measured %+v (%v), want exit %d at %v m against %v m", tc.name, reverse, got, err, tc.want, tc.length, short)
 			}
 		}
+	}
+}
+
+func TestRunRepeatedVertices(t *testing.T) {
+	t.Parallel()
+	// Z,A,H,B,D,C (#336). B and D decode to A, C decodes to Z.
+	// One copy of A rules out the longer walk. Two allow both.
+	for _, reverse := range []bool{false, true} {
+		nodes := []int64{1, 2, 3, 4, 5, 6}
+		lengths := []float64{60.748, 60.772, 60.772, 0.045, 60.791}
+		z, a, h, b, d, c := int32(1), int32(2), int32(3), int32(4), int32(5), int32(6)
+		if reverse {
+			slices.Reverse(nodes)
+			slices.Reverse(lengths)
+			z, a, h, b, d, c = c, d, b, h, a, z
+		}
+		n := map[int64]runWay{
+			6: {nodes: nodes, segments: lengths, exits: []int64{1, 6}},
+			7: {nodes: []int64{7, 3}, segments: []float64{1}},
+		}
+		home := runPoint{vertex: int(h) - 1, segment: int(h) - 2, back: lengths[h-2], exactVertex: true, segments: []int32{h - 1, h}, vertices: []int32{h}}
+		for _, later := range []bool{false, true} {
+			for _, tc := range []struct {
+				name       string
+				bend, exit runPoint
+				copies     int
+				refuse     bool
+			}{
+				{"short alone", vertexMatches(a, b, d), vertexMatches(z, c), 1, false},
+				{"hidden step", vertexMatches(a, b, d), vertexMatches(z, c), 2, true},
+				{"partial collapse", vertexMatches(a, b, d), vertexMatches(z, c), 3, true},
+				{"dead prefix", vertexMatches(a, b, d), vertexMatches(z), 3, false},
+				{"stationary copies", vertexMatches(a), vertexMatches(z), 3, false},
+			} {
+				bend := tc.bend
+				bend.repeats = tc.copies - 1
+				trace := []runPoint{home, bend, tc.exit}
+				run, ends := edges(6), []int{3}
+				if later {
+					first := runPoint{exactVertex: true, ahead: 1, segments: []int32{1}, vertices: []int32{1}}
+					trace = append([]runPoint{first, vertexMatches(2)}, trace...)
+					run, ends = edges(7, 6), []int{2, 5}
+				}
+				m, err := measureTrace(run, trace, ends, n)
+				if tc.refuse {
+					if !errors.Is(err, planner.ErrNoLeastRun) {
+						t.Errorf("%s reverse=%t later=%t measured %+v (%v), want ErrNoLeastRun", tc.name, reverse, later, m, err)
+					}
+				} else if err != nil || m.Exit != 1 || m.Marked != m.Least {
+					t.Errorf("%s reverse=%t later=%t measured %+v (%v), want Z at the least", tc.name, reverse, later, m, err)
+				}
+			}
+		}
+	}
+}
+
+func TestRunRepeatedTrim(t *testing.T) {
+	t.Parallel()
+	// The trim lies just inside segment 3. A repeated first point can
+	// consume vertex 4 before the next distinct point reaches 5.
+	trim := runPoint{segment: 2, vertices: []int32{4}}
+	tail := []runPoint{vertexMatches(3, 5), vertexMatches(2, 6)}
+	if end, ok := trim.traceEnd(tail); !ok || end != 1 {
+		t.Errorf("single trim reached %d (%t), want vertex 2", end, ok)
+	}
+	trim.repeats = 1
+	if end, ok := trim.traceEnd(tail); ok {
+		t.Errorf("repeated trim certified vertex %d despite competing walk", end+1)
+	}
+	if _, ok := trim.traceEnd(nil); ok {
+		t.Error("stationary trim cannot prove an exit")
+	}
+}
+
+// Check all prefix states on five vertices against literal stay/advance
+// choices, including paths that converge with different ambiguity evidence.
+func TestRunRepeatedPrefixInvariant(t *testing.T) {
+	t.Parallel()
+	for code := 0; code < 3*3*3*3*3; code++ {
+		from := tracePositions{}
+		for v, n := 0, code; v < 5; v, n = v+1, n/3 {
+			if n%3 != 0 {
+				from[v] = n%3 == 2
+			}
+		}
+		for mask := 0; mask < 1<<5; mask++ {
+			var step runPoint
+			for i := range 5 {
+				if mask&(1<<i) != 0 {
+					step.vertices = append(step.vertices, int32(i+1))
+				}
+			}
+			for _, dir := range []int{-1, 1} {
+				want := tracePositions{}
+				for v, unresolved := range from {
+					to := v + dir
+					if step.hasVertex(to) {
+						want[to] = unresolved || step.hasAdjacentVertex(to)
+					}
+				}
+				for copies := 1; copies <= 5; copies++ {
+					step.repeats = copies - 1
+					if got := step.follow(from, dir, false); !maps.Equal(got, want) {
+						t.Fatalf("from %v, matches %v, dir %d, copies %d: got %v, want %v", from, step.vertices, dir, copies, got, want)
+					}
+					// Extend the reference by exactly one duplicate.
+					more := maps.Clone(want)
+					for v := range want {
+						if step.hasVertex(v + dir) {
+							more[v+dir] = true
+						}
+					}
+					want = more
+				}
+			}
+		}
+	}
+}
+
+func TestRunRepeatedStopsAtGap(t *testing.T) {
+	t.Parallel()
+	step := vertexMatches(2, 3, 4, 6)
+	step.repeats = 1 << 30
+	got := step.follow(tracePositions{0: false}, 1, false)
+	if !maps.Equal(got, tracePositions{1: true, 2: true, 3: true}) {
+		t.Errorf("repeated step reached %v, want vertices 2 through 4", got)
 	}
 }
 

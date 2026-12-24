@@ -86,6 +86,7 @@ type runPoint struct {
 	exactVertex bool
 	segments    []int32
 	vertices    []int32
+	repeats     int // additional consecutive copies of this point on this edge
 }
 
 // Run measures a leg's run at a location the user entered.
@@ -98,6 +99,7 @@ func (s *Store) Run(ctx context.Context, run []planner.Edge) (planner.RunMeasure
 	lons := make([]float64, 0, 2*len(run))
 	lats := make([]float64, 0, 2*len(run))
 	ends := make([]int, len(run))
+	var repeats []int
 
 	for i, e := range run {
 		if len(e.Shape) < 2 {
@@ -106,8 +108,10 @@ func (s *Store) Run(ctx context.Context, run []planner.Edge) (planner.RunMeasure
 
 		for j, p := range e.Shape {
 			if j > 0 && p == e.Shape[j-1] {
+				repeats[len(repeats)-1]++
 				continue
 			}
+			repeats = append(repeats, 0)
 			ways = append(ways, e.WayID)
 			lons = append(lons, p.Longitude)
 			lats = append(lats, p.Latitude)
@@ -118,6 +122,9 @@ func (s *Store) Run(ctx context.Context, run []planner.Edge) (planner.RunMeasure
 	trace, err := s.runPoints(ctx, ways, lons, lats)
 	if err != nil {
 		return planner.RunMeasure{}, err
+	}
+	for i := range trace {
+		trace[i].repeats = repeats[i]
 	}
 	network, err := s.runNetwork(ctx, run[0].WayID)
 	if err != nil {
@@ -166,34 +173,80 @@ func (p runPoint) hasAdjacentVertex(v int) bool {
 	return p.hasVertex(v-1) || p.hasVertex(v+1)
 }
 
-// A trimmed edge may start inside a segment. Its first step then
-// reaches one of the segment's ends. Every further step, including
-// the exit, must advance one source vertex in the same direction.
+// A position is reachable after the entire prefix. Its value is true
+// if any way of reaching it still leaves a step unresolved. All paths
+// at the same vertex in the same direction have the same possible suffixes.
+type tracePositions map[int]bool
+
+// Each distinct point advances one vertex, except for the initial snap.
+// Each additional copy can stay put or advance one more matching vertex.
+// Expand from all positions together, visiting each candidate at most once
+// per direction and point, independent of the number of duplicate choices.
+func (p runPoint) follow(from tracePositions, dir int, initial bool) tracePositions {
+	if initial && p.repeats == 0 {
+		return from
+	}
+	matches := make(map[int]bool, len(p.vertices))
+	for _, index := range p.vertices {
+		matches[int(index)-1] = true
+	}
+
+	next := from
+	if !initial {
+		next = make(tracePositions)
+		for v, unresolved := range from {
+			to := v + dir
+			if matches[to] {
+				next[to] = unresolved || matches[to-1] || matches[to+1]
+			}
+		}
+	}
+	if p.repeats == 0 {
+		return next
+	}
+
+	// Staying retains the existing proof. Advancing on a duplicate is
+	// plausible but cannot prove a placement, including at a trimmed snap.
+	front := make([]int, 0, len(next))
+	for v := range next {
+		front = append(front, v)
+	}
+	for i := 0; i < p.repeats && len(front) > 0; i++ {
+		n := len(front)
+		for _, v := range front[:n] {
+			to := v + dir
+			if _, seen := next[to]; !seen && matches[to] {
+				next[to] = true
+				front = append(front, to)
+			}
+		}
+		front = front[n:]
+	}
+	return next
+}
+
 func (p runPoint) traceEnd(tail []runPoint) (int, bool) {
 	if len(tail) == 0 {
-		return p.vertex, p.exactVertex
+		return p.vertex, p.exactVertex && !p.hasAdjacentVertex(p.vertex)
 	}
 	end := -1
 	for _, dir := range []int{-1, 1} {
 		v := p.vertex
 		if !p.exactVertex {
+			// From a trim the first advance reaches a segment endpoint.
 			v = p.segment
 			if dir < 0 {
 				v++
 			}
 		}
-		// Only a missing vertex rules out this direction. An adjacent
-		// match leaves it unresolved if the rest of the trace fits.
-		unresolved := false
+		positions := p.follow(tracePositions{v: false}, dir, true)
 		for _, step := range tail {
-			v += dir
-			if !step.hasVertex(v) {
-				v = -1
+			positions = step.follow(positions, dir, false)
+			if len(positions) == 0 {
 				break
 			}
-			unresolved = unresolved || step.hasAdjacentVertex(v)
 		}
-		if v >= 0 {
+		for v, unresolved := range positions {
 			if unresolved || end >= 0 {
 				return 0, false
 			}
