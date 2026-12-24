@@ -15,7 +15,7 @@ import (
 
 // endsBody is a journey from Stockholm to Gothenburg. straightRouting places
 // both of its ends at their midpoint, some 200 km from either location.
-const endsBody = `{"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`
+const endsBody = directJourney
 
 // endsCoordinates are the request's coordinates, and the midpoint the leg's
 // ends are placed at, as a log line would spell them: none may appear in one.

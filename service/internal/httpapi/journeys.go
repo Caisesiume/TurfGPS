@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,11 +15,10 @@ import (
 
 // THE WIRE SHAPE BELOW IS PROVISIONAL (#1). No document defines the journey
 // API's route or payload: `Architecture.md § The call budget` draws the request
-// as origin, destination and budget and fixes no form. This is the smallest
-// shape `FR-001` and `FR-002` need — an origin, a destination and an optional
-// ordered list of intermediate destinations in (#2), the journey out, each leg
-// saying whether it is warned and naming its marked stretches (#271) — and the
-// story that designs the API replaces it rather than extends it.
+// as origin, destination and budget and fixes no form. The request names an
+// origin, a destination, optional ordered intermediate destinations (#2) and
+// the user's additional-time limit in seconds (#41, #58). The response names
+// each leg's warnings and marked stretches (#271).
 //
 // A JOURNEY WITH A WARNED LEG IS ANSWERED, NOT REFUSED (#271, `RD-067`). Where
 // nothing avoids a marking between two locations the user entered, the
@@ -46,29 +46,76 @@ type wirePoint struct {
 type journeyRequest struct {
 	// Pointers, so that an absent location is told apart from the coordinate
 	// (0, 0), which is a real place in the Gulf of Guinea.
-	Origin *wireLocation `json:"origin"`
+	Origin *wireLocation
 
 	// Intermediates are the intermediate destinations in the order the user
 	// entered them, which is the order they are visited in (`FR-003`). Absent,
-	// null and empty all name none. A null element decodes with neither axis,
-	// so it is refused like any location missing one.
-	Intermediates []wireLocation `json:"intermediates"`
+	// null and empty all name none. A null element lacks both axes.
+	Intermediates []*wireLocation
 
-	Destination *wireLocation `json:"destination"`
+	Destination *wireLocation
+
+	// RawMessage keeps the original number and distinguishes it from a
+	// quoted string. Absent and null both leave the pointer nil.
+	AdditionalTimeSeconds *json.RawMessage
 }
 
 // wireLocation is a location as a request names it. Its axes are pointers for
 // the same reason: an absent or null latitude or longitude would otherwise
 // decode as 0 and be planned from, a coordinate nobody entered.
 type wireLocation struct {
-	Latitude  *float64 `json:"latitude"`
-	Longitude *float64 `json:"longitude"`
+	Latitude  *float64
+	Longitude *float64
+}
+
+func (r *journeyRequest) UnmarshalJSON(data []byte) error {
+	return decodeJourneyObject(data, map[string]any{
+		"origin":                  &r.Origin,
+		"intermediates":           &r.Intermediates,
+		"destination":             &r.Destination,
+		"additional_time_seconds": &r.AdditionalTimeSeconds,
+	})
+}
+
+func (l *wireLocation) UnmarshalJSON(data []byte) error {
+	return decodeJourneyObject(data, map[string]any{
+		"latitude":  &l.Latitude,
+		"longitude": &l.Longitude,
+	})
+}
+
+// encoding/json normally folds case and lets later fields overwrite earlier
+// ones. Consume each exact field name once, after decoding JSON escapes.
+func decodeJourneyObject(data []byte, fields map[string]any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	open, err := dec.Token()
+	if err != nil || open != json.Delim('{') {
+		return errors.New("expected a journey request object")
+	}
+
+	for dec.More() {
+		token, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := token.(string)
+		if !ok || fields[key] == nil {
+			return errors.New("unknown or duplicate journey request field")
+		}
+		if err := dec.Decode(fields[key]); err != nil {
+			return err
+		}
+		delete(fields, key)
+	}
+
+	_, err = dec.Token()
+	return err
 }
 
 // point returns the location as a planner point, and false when it lacks an
 // axis.
 func (l *wireLocation) point() (planner.Point, bool) {
-	if l.Latitude == nil || l.Longitude == nil {
+	if l == nil || l.Latitude == nil || l.Longitude == nil {
 		return planner.Point{}, false
 	}
 
@@ -212,8 +259,8 @@ func planJourney(plans *planner.Planner, timeout time.Duration, log *slog.Logger
 }
 
 // decodeJourneyRequest reads the request body, answering the request itself and
-// returning false when the body does not name an origin and a destination, or
-// names a location without both of its axes.
+// returning false when a location is incomplete or the user has not supplied
+// a positive additional-time limit.
 //
 // An unknown field is refused rather than ignored. A client that sends one is
 // asking for something this shape cannot express — or naming intermediate
@@ -221,7 +268,6 @@ func planJourney(plans *planner.Planner, timeout time.Duration, log *slog.Logger
 // answer a question it did not ask.
 func decodeJourneyRequest(w http.ResponseWriter, r *http.Request) (planner.Request, bool) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJourneyRequestBytes))
-	dec.DisallowUnknownFields()
 
 	var body journeyRequest
 
@@ -268,7 +314,25 @@ func decodeJourneyRequest(w http.ResponseWriter, r *http.Request) (planner.Reque
 		return planner.Request{}, false
 	}
 
-	return planner.Request{Origin: origin, Intermediates: intermediates, Destination: destination}, true
+	if body.AdditionalTimeSeconds == nil {
+		http.Error(w, "a journey request requires additional_time_seconds", http.StatusBadRequest)
+
+		return planner.Request{}, false
+	}
+
+	limit, err := planner.ParseTimeLimit(string(*body.AdditionalTimeSeconds))
+	if err != nil {
+		http.Error(w, "additional_time_seconds must be a positive decimal number", http.StatusBadRequest)
+
+		return planner.Request{}, false
+	}
+
+	return planner.Request{
+		Origin:              origin,
+		Intermediates:       intermediates,
+		Destination:         destination,
+		AdditionalTimeLimit: limit,
+	}, true
 }
 
 func encodeJourney(j planner.Journey) journeyResponse {

@@ -281,7 +281,7 @@ func body(req planner.Request) string {
 		via[i] = loc(p)
 	}
 
-	return fmt.Sprintf(`{"origin":%s,"intermediates":[%s],"destination":%s}`, loc(req.Origin), strings.Join(via, ","), loc(req.Destination))
+	return fmt.Sprintf(`{"additional_time_seconds":0.012345678901234567890,"origin":%s,"intermediates":[%s],"destination":%s}`, loc(req.Origin), strings.Join(via, ","), loc(req.Destination))
 }
 
 // posted plans req through `POST /journeys` and fails the test unless it is
