@@ -144,8 +144,8 @@
 //   - Refusing a request with no destination (`FR-005`, #4). Request has no way
 //     to omit one, so that refusal belongs to whatever decodes a request.
 //   - Zone selection, scoring, and the time budget, which later stories own.
-//     Nothing builds an Alternative holding a Turf stop yet; zone selection
-//     is what will.
+//     Alternatives (#70) accepts eligible, priced stops on each checked
+//     drive. A selector still needs to establish which stops qualify.
 //   - Pricing the time spent at a stop by its access class
 //     (`CalculationSpecification.md § Stop time`). AdditionalTime charges the
 //     time a Stop carries (`FR-009`, #8) and refuses one carrying none; what
