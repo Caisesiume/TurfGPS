@@ -1,0 +1,199 @@
+package planner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+)
+
+// DetourBase retains one checked general route and its promoted candidates.
+// Only DetourBases creates a usable base. A caller-supplied Journey cannot
+// establish which route passed the checks or which access load it used.
+type DetourBase struct {
+	planner *Planner
+	load    AccessLoad
+	road    *Promotion
+}
+
+// DetourBases prepares each road once, before access classification (FR-086).
+func (p *Planner) DetourBases(ctx context.Context, req Request, choose SelectCandidates) ([]DetourBase, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	load, err := p.oneExtract(ctx)
+	if err != nil {
+		return nil, err
+	}
+	roads, err := p.Promote(ctx, req, choose)
+	if err != nil {
+		return nil, err
+	}
+	bases := make([]DetourBase, len(roads))
+	for i := range roads {
+		bases[i] = DetourBase{planner: p, load: load, road: &roads[i]}
+	}
+	if err := p.checkDetourLoad(ctx, load); err != nil {
+		return nil, err
+	}
+	return bases, nil
+}
+
+// Promotion returns an independent copy for classification on this road.
+func (b DetourBase) Promotion() Promotion {
+	if b.road == nil {
+		return Promotion{}
+	}
+	road := *b.road
+	road.Route = selectionCopy(road.Route)
+	road.Zones = zoneCopyForSelection(road.Zones)
+	return road
+}
+
+// DetourCandidate binds a classification to the exact road evaluated.
+// Neither the road nor the classification can be replaced by the caller.
+type DetourCandidate struct {
+	road      *Promotion
+	candidate ClassifiedCandidate
+}
+
+func (c DetourCandidate) Candidate() ClassifiedCandidate { return c.candidate }
+
+// ClassifyAccess retains the road identity even for a zone promoted on
+// several roads. Access evidence and estimates remain road-specific.
+func (b DetourBase) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]DetourCandidate, error) {
+	if b.road == nil {
+		return nil, ErrNotCorresponding
+	}
+	if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
+		return nil, err
+	}
+	candidates, err := b.Promotion().ClassifyAccess(ctx, checks)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DetourCandidate, len(candidates))
+	for i, c := range candidates {
+		out[i] = DetourCandidate{road: b.road, candidate: c}
+	}
+	if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DetourCost returns the signed change in driving time for a candidate
+// classified on this road, inserted on the zero-based leg between two
+// required locations. Stop time is checked but charged separately (FR-009).
+// PlanLeg's end tolerance applies. Checking the gap from a snapped end
+// to the actual position remains #256.
+func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCandidate) (time.Duration, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if b.road == nil || b.road != classified.road || leg < 0 || leg >= len(b.road.Route.Legs) {
+		return 0, ErrNotCorresponding
+	}
+	base := b.road.Route
+	c := classified.Candidate()
+	pos, identified := c.Position()
+	estimate, priced := c.Estimate()
+	if (c.Class() != AccessDirectRoad && c.Class() != AccessParkAndWalk) || c.Restricted() || !identified || !priced {
+		return 0, errors.New("detour requires a classified stopping position")
+	}
+	stop := estimate.Stop()
+	if stop.At != pos.At || stop.Zone != c.Zone().ID {
+		return 0, errors.New("detour estimate does not match the classified stop")
+	}
+
+	p := b.planner
+	if err := p.checkDetourLoad(ctx, b.load); err != nil {
+		return 0, err
+	}
+	from := LegEnd{At: base.Locations[leg], EnteredByUser: true}
+	to := LegEnd{At: base.Locations[leg+1], EnteredByUser: true}
+	at := LegEnd{At: pos.At}
+	in, err := p.PlanLeg(ctx, from, at)
+	if err != nil {
+		return 0, fmt.Errorf("approaching stop on leg %d: %w", leg, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	out, err := p.PlanLeg(ctx, at, to)
+	if err != nil {
+		return 0, fmt.Errorf("leaving stop on leg %d: %w", leg, err)
+	}
+	if err := p.checkDetourEntrances(ctx, base.Legs[leg], in, out, from, at, to); err != nil {
+		return 0, err
+	}
+	if err := p.checkDetourLoad(ctx, b.load); err != nil {
+		return 0, err
+	}
+
+	// Retain the drive through every other required location. Check the
+	// whole duration, including the stop, even when the delta alone fits.
+	baseline, err := base.checkedDrivingTime()
+	if err != nil {
+		return 0, err
+	}
+	via := baseline - base.Legs[leg].Duration
+	for _, d := range []time.Duration{in.Duration, out.Duration} {
+		if d > math.MaxInt64-via {
+			return 0, ErrDurationOverflow
+		}
+		via += d
+	}
+	if stop.Time > math.MaxInt64-via {
+		return 0, ErrDurationOverflow
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return via - baseline, nil
+}
+
+// PlanLeg has its own entrance history. Replay the three checked edge
+// sequences against one history so an arrival or departure cannot switch
+// the required location's entrance (#336). No route is requested here.
+func (p *Planner) checkDetourEntrances(ctx context.Context, original, in, out Leg, from, at, to LegEnd) error {
+	access := make(entrances)
+	for i, part := range []struct {
+		leg        Leg
+		start, end LegEnd
+	}{{original, from, to}, {in, from, at}, {out, at, to}} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ends := legEnds{fromEntered: part.start.EnteredByUser, toEntered: part.end.EnteredByUser}
+		route := Route{Edges: part.leg.Edges, Duration: part.leg.Duration}
+		a, err := p.read(ctx, i, route, part.start.At, part.end.At, ends)
+		if err != nil {
+			return err
+		}
+		if len(a.refused) != 0 && !part.leg.Warned {
+			return &CrossingError{Leg: i, Edges: a.edges, Crossings: a.refused}
+		}
+		if err := access.observe([2]Point{part.start.At, part.end.At}, &a, false); err != nil {
+			return fmt.Errorf("%w: inconsistent detour entrance", ErrAccessUnchecked)
+		}
+	}
+	return nil
+}
+
+// PlanLeg checks each call in isolation. Also cover changes between calls,
+// including a reload of the same extract since the baseline was checked.
+func (p *Planner) checkDetourLoad(ctx context.Context, load AccessLoad) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, err := p.oneExtract(ctx)
+	if err != nil {
+		return err
+	}
+	if current != load {
+		return fmt.Errorf("%w: access load changed during detour evaluation", ErrExtractMismatch)
+	}
+	return ctx.Err()
+}
