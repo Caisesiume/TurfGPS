@@ -18,6 +18,10 @@ func (p *Planner) Recommend(ctx context.Context, req Request, selectStops OnRout
 	if err != nil {
 		return nil, err
 	}
+	return offers(ctx, assessed, value)
+}
+
+func offers(ctx context.Context, assessed []TimeAssessment, value ZoneValue) ([]Alternative, error) {
 	eligible := make([]Alternative, 0, len(assessed))
 	fits := make([]bool, 0, len(assessed))
 	scores := make([]tradeoffScore, 0, len(assessed))

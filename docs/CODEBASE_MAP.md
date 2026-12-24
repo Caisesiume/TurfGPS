@@ -116,6 +116,13 @@ from `Planner.Corridors`. A caller supplies the selection rule for sets that
 exceed the configured cap. Only selected zones proceed to full evaluation.
 `Promotion.CapBound` records which alternatives lost candidates to the cap.
 
+**Candidate limit disclosure (#76).** `Planner.PresentRecommendations`
+in `internal/planner/presentation.go` evaluates one promotion batch and
+uses the same budget and curation as `Recommend`. The view receives its
+own figure-free notice once if any road was limited, including a road
+later removed from the offers. Presentation copy and rendering belong to
+the caller. The ordinary journey endpoint does not serve recommendations.
+
 **General road routes (#68, FR-058).** `internal/planner.GeneralRoutes`
 uses the optional `RouteOptions` port for each consecutive pair of entered
 locations. Repeated directed pairs share checked choices and warning

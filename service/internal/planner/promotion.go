@@ -75,15 +75,7 @@ func (r RouteCorridor) selectZones(ctx context.Context, n int, choose SelectCand
 	if choose == nil {
 		return nil, errors.New("candidate selection required")
 	}
-	scratch := slices.Clone(r.Zones)
-	kinds := make([]int16, len(scratch))
-	for i, z := range scratch {
-		if z.TypeID != nil {
-			kinds[i] = *z.TypeID
-			scratch[i].TypeID = &kinds[i]
-		}
-	}
-	ids, err := choose(ctx, selectionCopy(r.Route), scratch, n)
+	ids, err := choose(ctx, selectionCopy(r.Route), zoneCopyForSelection(r.Zones), n)
 	if err != nil {
 		return nil, err
 	}
@@ -113,4 +105,16 @@ func (r RouteCorridor) selectZones(ctx context.Context, n int, choose SelectCand
 		}
 	}
 	return nil, errors.New("selector returned an out-of-corridor zone")
+}
+
+func zoneCopyForSelection(zones []corridor.Zone) []corridor.Zone {
+	scratch := slices.Clone(zones)
+	kinds := make([]int16, len(scratch))
+	for i, z := range scratch {
+		if z.TypeID != nil {
+			kinds[i] = *z.TypeID
+			scratch[i].TypeID = &kinds[i]
+		}
+	}
+	return scratch
 }
