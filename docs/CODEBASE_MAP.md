@@ -95,6 +95,14 @@ plain alternative. Each alternative retains its own base, warnings and
 mandatory locations. This is the construction step before budget and offer
 checks. Automatic selection, detour routing and HTTP delivery remain separate.
 
+**Time assessments (#44, #51, #71, #72).** In `internal/planner/budget.go`,
+`Planner.AssessAlternatives` compares the complete set of checked alternatives
+before curation. It uses the entered limit and a documented deployment
+multiplier. The comparison retains road and Turf costs separately. Missing
+bounds or an unrepresentable cost prevent assessment. The model lives in
+`CalculationSpecification.md` under *Additional journey time* and *The absolute
+additional-time ceiling*.
+
 **General road routes (#68, FR-058).** `internal/planner.GeneralRoutes`
 uses the optional `RouteOptions` port for each consecutive pair of entered
 locations. Repeated directed pairs share checked choices and warning

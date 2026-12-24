@@ -69,6 +69,15 @@ The zone sync and the plan retention sweep under `§ Operational duties` need un
 2. When both Valhalla and a store are configured, set both maximum ages in the unit's out-of-repo environment source. Take both bounds from [Architecture.md § Retrieving zones](Architecture.md#retrieving-zones). `TURFGPS_ZONE_FEED_MAX_AGE` bounds time since the last successful feed poll. `TURFGPS_ZONE_FULL_SYNC_MAX_AGE` bounds time since the last successful all-zones refresh. Use positive Go durations, expressing days in hours. Neither setting has a default.
 3. Start the verified release only after the migration and settings are in place. A missing or invalid required age stops startup before HTTP or the workers start. Existing copies have no recorded feed success until the first successful poll commits.
 
+#### Additional-time ceiling (#51)
+
+To enable budget assessment, set both variables in the service unit's out-of-repo environment source.
+
+- Set `TURFGPS_CEILING_MULTIPLIER` to a positive decimal factor using digits and an optional decimal point with digits on both sides. Omit signs, percentages, fractions and exponents. The maximum is defined in `CalculationSpecification.md § The absolute additional-time ceiling`. The service uses the configured value exactly, including a lower value.
+- Set `TURFGPS_CEILING_MULTIPLIER_ORIGIN` to the record documenting why the deployment uses that value.
+
+Leaving both variables unset allows ordinary road routing to start with budget assessment unavailable. There is no default. A partial pair, blank setting, malformed value or value above the maximum stops startup even without a routing engine. The service never clamps a value.
+
 ### What is deployed
 
 Five units, deployed independently — four on one host, and the client on Vercel:
