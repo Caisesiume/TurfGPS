@@ -630,7 +630,8 @@ type Planner struct {
 	// leg (ends.go).
 	endTolerance *float64
 
-	ceiling CeilingMultiplier
+	ceiling  CeilingMultiplier
+	corridor CorridorPolicy
 }
 
 // Option configures a Planner beyond what New requires.
