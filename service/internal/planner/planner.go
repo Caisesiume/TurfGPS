@@ -791,6 +791,9 @@ func (p *Planner) plan(ctx context.Context, req Request, general bool) ([]Journe
 	if general {
 		for i := range choices {
 			choices[i] = pairs[[2]Point{locations[i], locations[i+1]}].choices
+			if len(choices[i]) == 0 {
+				return nil, fmt.Errorf("leg %d: %w", i, ErrCrossesMarking)
+			}
 		}
 	}
 
@@ -933,11 +936,11 @@ func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends le
 	}
 	via := provider{ask: func(avoid []Point) (answer, error) { return ask(p.routing, avoid) }, shown: shown}
 	if !general {
-		leg, err := p.resolveLeg(ctx, i, ends, via, nil)
+		resolved, err := p.resolveLeg(ctx, i, ends, via, nil)
 		if err != nil {
 			return nil, err
 		}
-		return []Leg{leg}, nil
+		return []Leg{resolved.leg()}, nil
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -987,7 +990,7 @@ func (p *Planner) checkedLeg(ctx context.Context, i int, from, to Point, ends le
 
 // Start avoidance afresh for each answer. Discovery exclusions must never
 // count toward the proof that a marked crossing cannot be avoided.
-func (p *Planner) resolveLeg(ctx context.Context, i int, ends legEnds, via provider, first *answer) (Leg, error) {
+func (p *Planner) resolveLeg(ctx context.Context, i int, ends legEnds, via provider, first *answer) (answer, error) {
 	var (
 		avoid   avoidance
 		refusal *CrossingError
@@ -1008,7 +1011,7 @@ func (p *Planner) resolveLeg(ctx context.Context, i int, ends legEnds, via provi
 		switch {
 		case errors.As(err, &failed):
 			if refusal == nil || ctx.Err() != nil {
-				return Leg{}, fmt.Errorf("routing leg %d: %w", i, failed.err)
+				return answer{}, fmt.Errorf("routing leg %d: %w", i, failed.err)
 			}
 
 			refusal.Avoided = attempt
@@ -1016,26 +1019,26 @@ func (p *Planner) resolveLeg(ctx context.Context, i int, ends legEnds, via provi
 			if errors.Is(failed.err, ErrNoRoute) && ends.fromEntered && ends.toEntered {
 				switch err := via.shown(avoid, failed); {
 				case errors.Is(err, errUnproven):
-					return Leg{}, refusal
+					return answer{}, refusal
 				case err != nil:
-					return Leg{}, fmt.Errorf("routing leg %d: %w", i, err)
+					return answer{}, fmt.Errorf("routing leg %d: %w", i, err)
 				}
 
 				return p.warnedLeg(ctx, via, seen, refusal)
 			}
 
-			return Leg{}, refusal
+			return answer{}, refusal
 		case errors.Is(err, errUnproven):
 			if refusal == nil {
 				// This leg's first answer conflicts with a previous leg.
-				return Leg{}, fmt.Errorf("leg %d is %w: inconsistent entrance", i, ErrAccessUnchecked)
+				return answer{}, fmt.Errorf("leg %d is %w: inconsistent entrance", i, ErrAccessUnchecked)
 			}
 			if len(a.edges) != 0 { // the retry was sent, but lost an entrance
 				refusal.Avoided = attempt
 			}
-			return Leg{}, refusal
+			return answer{}, refusal
 		case err != nil:
-			return Leg{}, err
+			return answer{}, err
 		}
 
 		// The leg carries this answer's estimate and no earlier one's: an
@@ -1043,7 +1046,7 @@ func (p *Planner) resolveLeg(ctx context.Context, i int, ends legEnds, via provi
 		// and the ceiling read the leg that passed (`§ Avoiding, not only
 		// refusing`).
 		if len(a.refused) == 0 {
-			return a.leg(), nil
+			return a, nil
 		}
 
 		seen = append(seen, a)
@@ -1052,7 +1055,7 @@ func (p *Planner) resolveLeg(ctx context.Context, i int, ends legEnds, via provi
 		more := avoid.add(a.places)
 
 		if attempt >= p.avoidUpTo || more == 0 {
-			return Leg{}, refusal
+			return answer{}, refusal
 		}
 	}
 }
@@ -1096,9 +1099,14 @@ type answer struct {
 	runRefused bool
 }
 
-// leg is the answer as a leg not warned.
+// leg converts only a resolved answer. Remaining crossings require a warning.
 func (a answer) leg() Leg {
-	return Leg{Shape: a.shape, Edges: a.edges, Duration: a.duration}
+	leg := Leg{Shape: a.shape, Edges: a.edges, Duration: a.duration}
+	if len(a.refused) != 0 {
+		leg.Warned = true
+		leg.Marked = stretches(a)
+	}
+	return leg
 }
 
 // read checks one routing answer for the leg from one location to another.

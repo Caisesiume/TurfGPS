@@ -702,3 +702,86 @@ func TestGeneralRoutesRetainCommonGate(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneralRoutesCarryBranchExclusions(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"single", "two", "all"} {
+		t.Run(mode, func(t *testing.T) {
+			m := &tableFake{marked: map[int64]bool{7: true, 6: true}, run: admitted(1, 7), barriers: barrierOn(9)}
+			n := &network{table: m, connections: [][]int64{{7, 6, 1, 9}, {7, 6, 4, 5, 10, 9}, {7, 2, 9}}}
+			var r RoutingProvider = n
+			switch mode {
+			case "two":
+				r = routeBatchWithExclusions{n}
+			case "all":
+				r = knownExits{n}
+			}
+			js, err := plannerOn(t, r, m, AvoidUpTo(3)).GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+			if err != nil || len(js) != 1 || !js[0].Legs[0].Warned || !slices.Equal(named(js[0].Legs[0]), []string{"way 7 0-1", "barrier 50 2-3"}) {
+				t.Fatalf("got %d journeys, error %v, want only driveway 7 and gate 50", len(js), err)
+			}
+			if mode != "all" {
+				first := onEdge(lineOf(home, shops, n.connections[0])[2])
+				second := onEdge(lineOf(home, shops, n.connections[1])[2])
+				if !slices.ContainsFunc(n.asked, func(points []Point) bool {
+					return slices.Contains(points, first) && slices.Contains(points, second)
+				}) {
+					t.Fatal("neither probe retained the other public exit")
+				}
+			}
+		})
+	}
+}
+
+func TestGeneralRoutesWithholdUnprovenWarning(t *testing.T) {
+	t.Parallel()
+	for _, native := range []bool{false, true} {
+		m := &tableFake{marked: map[int64]bool{7: true, 6: true}, run: admitted(1, 7), barriers: barrierOn(9)}
+		n := &network{table: m, connections: [][]int64{{7, 6, 1, 9}, {7, 6, 4, 5, 10, 9}, {7, 6, 11, 12, 9}, {7, 2, 9}}}
+		var r RoutingProvider = n
+		if native {
+			r = routeBatchWithExclusions{n}
+		}
+		js, err := plannerOn(t, r, m, AvoidUpTo(1)).GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+		if len(js) != 0 || !errors.Is(err, ErrCrossesMarking) {
+			t.Errorf("native=%v got %d journeys, err %v, want no unproven warning", native, len(js), err)
+		}
+		for _, points := range n.asked {
+			if len(points) > 2 {
+				t.Errorf("exceeded initial probe plus one retry: %v", points)
+			}
+		}
+	}
+}
+
+func TestGeneralRoutesKeepProvenWarningBesideUnresolvedApproach(t *testing.T) {
+	t.Parallel()
+	for _, reverse := range []bool{false, true} {
+		table := &tableFake{marked: map[int64]bool{7: true, 6: true}, run: admitted(1, 7), barriers: barrierOn(9, 8)}
+		bad, good := []int64{7, 6, 1, 9}, []int64{7, 2, 8}
+		if reverse {
+			slices.Reverse(bad)
+			slices.Reverse(good)
+		}
+		n := &network{table: table, connections: [][]int64{bad, good}}
+		p := plannerOn(t, routeBatchWithExclusions{n}, table, AvoidUpTo(3))
+		got, err := p.GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+		if err != nil || len(got) != 1 || !got[0].Legs[0].Warned || !slices.Equal(wayIDs(got[0].Legs[0].Edges), good) {
+			t.Errorf("reverse=%v got %d journeys, err %v, want only the proven warning via %v", reverse, len(got), err, good)
+		}
+	}
+}
+
+func TestGeneralRoutesNoDiscoveryProofForDrivewayGate(t *testing.T) {
+	t.Parallel()
+	table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: barrierOn(9)}
+	n := &network{table: table, connections: [][]int64{{7, 1, 9, 3}}}
+	p, err := New(n, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, err := p.GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+	if len(js) != 0 || !errors.Is(err, ErrCrossesMarking) {
+		t.Fatalf("no detour cannot prove gate 70 unavoidable: %d journeys, err %v", len(js), err)
+	}
+}

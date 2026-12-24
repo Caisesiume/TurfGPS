@@ -83,17 +83,67 @@ func (e *legEvidence) avoidable(leg Leg) bool {
 	})
 }
 
+// Ordinary warning proof covers transit, not markings admitted on
+// private approaches. A snap inside a segment fixes its entrance way.
+// At a shared node a substitute must itself be marked, so a subset
+// cannot replace the only marked way with a different one. No such
+// argument covers extra driveway ways or gates. Keep those answers
+// for discovery only, even when every probe returns no route.
+func (a answer) uncertainRun() bool {
+	if len(a.refused) == 0 || len(a.refused) == len(a.crossings) {
+		return false
+	}
+	ways := make(map[int64]bool)
+	for _, c := range a.crossings {
+		if c.Kind == "way" {
+			ways[c.OSMID] = true
+		}
+	}
+	fixed := make(map[int64]bool)
+	for _, run := range a.runs {
+		if len(run.ways) > 0 && (run.segment != 0 || len(ways) == 1) {
+			fixed[run.ways[0]] = true
+		}
+	}
+	// checkRuns retains the order of the refused crossings.
+	refused := a.refused
+	for _, c := range a.crossings {
+		if len(refused) != 0 && c == refused[0] {
+			refused = refused[1:]
+			continue
+		}
+		if c.Kind != "way" || !fixed[c.OSMID] {
+			return true
+		}
+	}
+	return false
+}
+
 // Compare paths only after avoidance. Two answers can converge on the same
 // road, and a checked clean connection rules out a warning between these ends.
 func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via provider, known *legEvidence, first []answer) ([]Leg, error) {
 	legs := known.choices
 	pending := slices.Clone(legs)
 	var refusal *CrossingError
+	var unresolved bool
+	// New detours must not restart an unbounded series of searches.
+	// Limit additional warning seeds as well as retries within a probe.
+	extra := p.avoidUpTo
+	initial := true
+	enqueue := func(leg Leg) {
+		if !initial && leg.Warned {
+			if extra == 0 {
+				return
+			}
+			extra--
+		}
+		pending = append(pending, leg)
+	}
 	consider := func(a answer) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		leg, err := p.resolveLeg(ctx, i, ends, via, &a)
+		resolved, err := p.resolveLeg(ctx, i, ends, via, &a)
 		legs = slices.DeleteFunc(legs, known.avoidable)
 		if errors.As(err, &refusal) {
 			return nil
@@ -101,7 +151,13 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 		if err != nil {
 			return err
 		}
+		leg := resolved.leg()
 		if known.avoidable(leg) {
+			return nil
+		}
+		if resolved.uncertainRun() {
+			unresolved = true
+			enqueue(leg)
 			return nil
 		}
 		if len(legs) > 0 && legs[0].Warned != leg.Warned {
@@ -120,7 +176,7 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 			}
 		}
 		legs = append(legs, leg)
-		pending = append(pending, leg)
+		enqueue(leg)
 		return nil
 	}
 
@@ -130,10 +186,12 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 		}
 	}
 
+	initial = false
+
 	// Every new path can expose an exit that avoids a marking on
 	// an admitted run. Keep searching while warnings remain. The
 	// queue is independent of legs, where consider removes dominated
-	// warnings in place. Each midpoint starts at most one probe chain.
+	// warnings in place. The two searches share identical probe requests.
 	enough := func() bool { return len(legs) > 1 && !legs[0].Warned }
 	probed := make(map[Point][]probeStep)
 	for next := 0; next < len(pending) && !enough(); next++ {
@@ -170,6 +228,11 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 			}
 		}
 	}
+	if len(legs) == 0 && unresolved {
+		// A repeated pair can still find a proven choice on a later
+		// visit. plan rejects any pair still empty before assembly.
+		return nil, nil
+	}
 	if len(legs) == 0 {
 		if refusal != nil {
 			return nil, refusal
@@ -186,6 +249,7 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 type probeStep struct {
 	points []Point
 	all    []place
+	branch []place
 }
 
 func (s probeStep) exclusions(held map[feature]bool) []place {
@@ -198,7 +262,33 @@ func (s probeStep) exclusions(held map[feature]bool) []place {
 			out = append(out, pl)
 		}
 	}
+	if len(out) == 0 {
+		return s.branch
+	}
 	return out
+}
+
+// An alternative which still takes an unproven private approach
+// may simply have changed public exits. Keep the previous exclusions
+// and try the next public branch without closing the approach or a
+// common gate. This is discovery only, never proof of unavoidability.
+func (a answer) publicBranches() []place {
+	if !warnable(a) || !a.uncertainRun() {
+		return nil
+	}
+	var branches []place
+	for side, run := range a.runs {
+		if len(run.ways) == 0 || len(run.ways) >= len(a.edges) {
+			continue
+		}
+		idx := len(run.ways)
+		if side == 1 {
+			idx = len(a.edges) - 1 - idx
+		}
+		edge := a.edges[idx]
+		branches = append(branches, place{at: onEdge(edge), ways: []int64{edge.WayID}})
+	}
+	return branches
 }
 
 // Search once for a clean detour and once keeping the original
@@ -228,6 +318,7 @@ func (p *Planner) probeExit(ctx context.Context, via provider, point Point, held
 					return err
 				}
 				step.all = a.places
+				step.branch = a.publicBranches()
 			}
 			idx = len(steps)
 			steps = append(steps, step)

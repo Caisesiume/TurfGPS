@@ -91,10 +91,15 @@ uses the optional `RouteOptions` port for each consecutive pair of entered
 locations. Repeated directed pairs share checked choices and warning
 evidence within a request. `internal/valhalla` requests an alternate
 and verifies the directed segments of each trace against its trip.
-`general.go` probes distinct edge midpoints on all checked paths, including new ones
-until two clean routes survive or those probes are exhausted. A second
-warning cannot end this search because a later exit may avoid a gate.
-Discovery exclusions are separate from warning proofs. Across legs,
+`general.go` retains public branch exclusions when a detour still uses
+an unproven private approach. The configured `AvoidUpTo` bounds retries
+per midpoint search and the number of additional warned paths explored
+per leg. Two clean paths end discovery. Only ordinary checked avoidance
+can justify a warning. A marking on an admitted approach must also be
+required by the entrance evidence. Unproven warnings can guide probes
+but never enter a journey, even when no alternative remains
+([Owner decision](https://github.com/Caisesiume/TurfGPS/pull/335#issuecomment-8033650841)).
+Across legs,
 native alternatives and retries, the planner checks reported exclusions
 against protected access ways and verifies the mapped entrance at each end. The planner compares directed stretches of OSM
 ways after access checks. The `PathComparison` port uses PostGIS in

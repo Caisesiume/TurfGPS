@@ -66,10 +66,10 @@ var errUnproven = errors.New("whether the marking can be avoided was not shown")
 
 // warnedLeg produces the warned leg from the answers checkedLeg refused, seen,
 // or returns refusal where it cannot vouch for one.
-func (p *Planner) warnedLeg(ctx context.Context, via provider, seen []answer, refusal *CrossingError) (Leg, error) {
+func (p *Planner) warnedLeg(ctx context.Context, via provider, seen []answer, refusal *CrossingError) (answer, error) {
 	i := slices.IndexFunc(seen, warnable)
 	if i < 0 {
-		return Leg{}, refusal
+		return answer{}, refusal
 	}
 
 	best := seen[i]
@@ -79,21 +79,17 @@ func (p *Planner) warnedLeg(ctx context.Context, via provider, seen []answer, re
 
 		switch {
 		case errors.Is(err, errUnproven):
-			return Leg{}, refusal
+			return answer{}, refusal
 		case err != nil:
-			return Leg{}, err
+			return answer{}, err
 		case smaller == nil:
-			leg := best.leg()
-			leg.Warned = true
-			leg.Marked = stretches(best)
-
-			return leg, nil
+			return best, nil
 		}
 
 		best = *smaller
 
 		if len(best.refused) == 0 {
-			return best.leg(), nil
+			return best, nil
 		}
 	}
 }
