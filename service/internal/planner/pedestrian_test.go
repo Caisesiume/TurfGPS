@@ -12,7 +12,7 @@ func TestPedestrianWayAdmission(t *testing.T) {
 	tol := testDirectTolerance(t)
 	target := northBy(tol.metres * 3)(shops)
 	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
-	open := PedestrianWay{WayID: 14, Checked: true}
+	open := PedestrianWay{WayID: 42, Checked: true}
 	for _, tc := range []struct {
 		name string
 		ways []PedestrianWay

@@ -19,11 +19,12 @@ type AccessConnection struct {
 	// short route to that target when the provider establishes the link.
 	// Disconnected is a confirmed break, distinct from unresolved connectivity.
 	Disconnected bool
-	Ways         []PedestrianWay
-	WalkStart    *Point
-	ToFootway    *FootwayConnection
-	WalkEnd      *Point
-	Unmapped     *FinalApproach
+	// The first way carries WalkStart, the actual pedestrian origin.
+	Ways      []PedestrianWay
+	WalkStart *Point
+	ToFootway *FootwayConnection
+	WalkEnd   *Point
+	Unmapped  *FinalApproach
 	// Only a connected walk with an explicitly unavailable profile may use the fallback.
 	Profile            []WalkSegment
 	ProfileUnavailable bool
@@ -92,7 +93,7 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		if v.Class != required && v.Class != AccessUncertain {
 			return nil
 		}
-		if !v.Connection.pedestrianAccess() || !v.Connection.reachesTarget() || !v.Terrain.ConnectedPath {
+		if !v.Connection.pedestrianAccess() || !v.Connection.linkedTo(checks.network) || !v.Connection.reachesTarget() || !v.Terrain.ConnectedPath {
 			return nil
 		}
 		if !v.Terrain.CompleteProfile {
@@ -138,6 +139,7 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		return errors.New("invalid or overflowing stop time")
 	}
 	stop.Time += walk
+	stop.network = checks.network
 	stop.access = required
 	stop.walk = c.walk
 	estimate, err := NewAccessEstimate(stop, level)

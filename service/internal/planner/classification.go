@@ -78,6 +78,7 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // exit and entry for park-and-walk. The planner adds walking exactly once.
 type AccessChecks struct {
 	resolve     resolveStop
+	network     *DrivingStop
 	Walking     WalkingModel
 	roadPolicy  StoppingRoadPolicy
 	maximumWalk WalkingLimit
@@ -159,22 +160,22 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if resolved == nil || !validPoint(*resolved) {
+	if resolved == nil || resolved.WayID <= 0 || !validPoint(resolved.At) {
 		return nil
 	}
-	if *resolved != pos.At {
-		pos.At = *resolved
-		excluded, err := checks.Excluded(ctx, c.Zone(), pos)
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if excluded {
-			c.class = AccessExcluded
-			return nil
-		}
+	checks.network = resolved
+	pos.DrivingWayID = resolved.WayID
+	pos.At = resolved.At
+	excluded, err = checks.Excluded(ctx, c.Zone(), pos)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if excluded {
+		c.class = AccessExcluded
+		return nil
 	}
 	road, err := checks.Road(ctx, pos)
 	if err != nil {
@@ -205,6 +206,9 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 			return nil
 		}
 		return c.checkPosition(ctx, checks, alternative, point, &road)
+	}
+	if road.WayID != pos.DrivingWayID {
+		return nil
 	}
 	return c.validate(ctx, checks, pos, road, refused != nil)
 }

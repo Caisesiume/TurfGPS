@@ -14,10 +14,10 @@ import (
 func detourCandidate(t *testing.T) ClassifiedCandidate {
 	t.Helper()
 	z := corridor.Zone{ID: 7, Latitude: 57.00001, Longitude: 11.1}
-	pos := StoppingPosition{At: shops, Feature: StopFeature{
+	pos := StoppingPosition{DrivingWayID: 1, At: shops, Feature: StopFeature{
 		Kind: MappedParking, OSMType: "w", OSMID: 42, Restriction: NoRestrictionRecorded,
 	}}
-	estimate, err := NewAccessEstimate(Stop{At: pos.At, Zone: z.ID, Time: time.Minute}, "fixture")
+	estimate, err := NewAccessEstimate(Stop{network: &DrivingStop{At: shops, WayID: 1, NodeID: 5, JoinedWays: []int64{1, 2, 3, 4}}, At: pos.At, Zone: z.ID, Time: time.Minute}, "fixture")
 	if err != nil {
 		t.Fatal(err)
 	}

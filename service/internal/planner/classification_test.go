@@ -114,7 +114,7 @@ func supportedAccess(z corridor.Zone, pos StoppingPosition, class AccessClass) A
 	to := Point{Latitude: z.Latitude, Longitude: z.Longitude}
 	link := &AccessConnection{From: pos, To: to}
 	if class == AccessParkAndWalk {
-		link.Ways = []PedestrianWay{{WayID: 14, Checked: true}}
+		link.Ways = []PedestrianWay{{WayID: pos.DrivingWayID, Checked: true}}
 		link.WalkStart = &pos.At
 		link.WalkEnd = &to
 		link.Profile = []WalkSegment{{Metres: endDistance(pos.At, shops) + endDistance(shops, to), RiseMetres: new(float64)}}
@@ -133,7 +133,7 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 			}
 			feature := StopFeature{Kind: kind, OSMType: "n", OSMID: 42, Restriction: NoRestrictionRecorded}
 			source := shops
-			want := StoppingPosition{At: shops, Feature: feature}
+			want := StoppingPosition{DrivingWayID: 42, At: shops, Feature: feature}
 			order := ""
 			validate := func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
 				if pos != want {
@@ -151,7 +151,11 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 					return feature, &source, nil
 				},
 				Excluded: func(_ context.Context, _ corridor.Zone, pos StoppingPosition) (bool, error) {
-					if pos != want {
+					expected := want
+					if order == "I" {
+						expected.DrivingWayID = 0
+					}
+					if pos != expected {
 						t.Fatal("checked a proxy")
 					}
 					order += "X"
@@ -167,7 +171,7 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 				},
 			}
 			got, err := p.ClassifyAccess(t.Context(), checks)
-			if err != nil || len(got) != 1 || order != "IXVE" {
+			if err != nil || len(got) != 1 || order != "IXXVE" {
 				t.Fatalf("order %q, err %v", order, err)
 			}
 			pos, ok := got[0].Position()

@@ -13,10 +13,10 @@ import (
 // This fixture makes no claim about any particular routing engine.
 type splitEngine struct {
 	routeBatch
-	resolve func(StoppingPosition) *Point
+	resolve func(StoppingPosition) *DrivingStop
 }
 
-func (s splitEngine) ResolveDrivingStop(_ context.Context, pos StoppingPosition) (*Point, error) {
+func (s splitEngine) ResolveDrivingStop(_ context.Context, pos StoppingPosition) (*DrivingStop, error) {
 	return s.resolve(pos), nil
 }
 
@@ -28,10 +28,10 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 	foot := northBy(tol.metres)(car)
 	target := northBy(tol.metres * 4)(car)
 	zone := corridor.Zone{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}
-	for _, tc := range []string{"parallel footway", "missing connection", "steep connection", "different arrival", "different departure", "unresolved", "too far"} {
+	for _, tc := range []string{"parallel footway", "junction", "unconnected ways", "wrong road", "missing connection", "steep connection", "disconnected footway", "different arrival", "different departure", "unresolved", "too far"} {
 		t.Run(tc, func(t *testing.T) {
 			resolves, legs := 0, 0
-			engine := splitEngine{resolve: func(pos StoppingPosition) *Point {
+			engine := splitEngine{resolve: func(pos StoppingPosition) *DrivingStop {
 				resolves++
 				if pos.At != input {
 					t.Fatal("resolved another input")
@@ -40,9 +40,15 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 					return nil
 				}
 				if tc == "too far" {
-					return &target
+					return &DrivingStop{At: target, WayID: 42}
 				}
-				return &car
+				if tc == "junction" {
+					return &DrivingStop{At: car, WayID: 42, NodeID: 8, JoinedWays: []int64{42, 2}}
+				}
+				if tc == "wrong road" {
+					return &DrivingStop{At: car, WayID: 2}
+				}
+				return &DrivingStop{At: car, WayID: 42}
 			}}
 			engine.options = func(from, to Point) []Route {
 				return []Route{{Edges: lineOf(from, to, []int64{1}), Duration: time.Minute}}
@@ -63,7 +69,11 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 				} else {
 					t.Fatal("drive not routed to or from the resolved point")
 				}
-				return Route{Edges: lineOf(from, to, []int64{2}), Duration: time.Minute}, nil
+				way := int64(42)
+				if tc == "junction" || tc == "unconnected ways" {
+					way = 2
+				}
+				return Route{Edges: lineOf(from, to, []int64{way}), Duration: time.Minute}, nil
 			})
 			p, req := detourPlanner(t, engine)
 			p.direct = tol
@@ -88,9 +98,14 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 				}
 				v := supportedAccess(z, pos, AccessParkAndWalk)
 				v.Connection.WalkStart = &foot
+				v.Connection.Ways[0].WayID = 14
 				v.Connection.Profile = []WalkSegment{path}
 				if tc != "missing connection" {
-					v.Connection.ToFootway = &FootwayConnection{From: car, To: foot, Profile: []WalkSegment{join}}
+					v.Connection.ToFootway = &FootwayConnection{FromWayID: 42, ToWayID: 14, From: car, To: foot, Profile: []WalkSegment{join}}
+				}
+				if tc == "disconnected footway" {
+					v.Connection.WalkStart = &car
+					v.Connection.ToFootway = nil
 				}
 				if tc == "steep connection" {
 					v.Connection.ToFootway.Profile[0].RiseMetres = new(join.Metres + path.Metres)
@@ -103,7 +118,7 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 			}
 			c := candidates[0].Candidate()
 			e, priced := c.Estimate()
-			if tc == "missing connection" || tc == "steep connection" || tc == "unresolved" || tc == "too far" {
+			if tc == "disconnected footway" || tc == "wrong road" || tc == "missing connection" || tc == "steep connection" || tc == "unresolved" || tc == "too far" {
 				if priced || c.Class() == AccessParkAndWalk {
 					t.Fatal("priced a gap")
 				}
@@ -115,7 +130,7 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 				t.Fatalf("did not measure from car: %+v", walk)
 			}
 			cost, err := bases[0].DetourCost(t.Context(), 0, candidates[0])
-			if tc == "different arrival" || tc == "different departure" {
+			if tc == "unconnected ways" || tc == "different arrival" || tc == "different departure" {
 				if cost != 0 || !errors.Is(err, ErrNotCorresponding) {
 					t.Fatalf("priced split stop: %v %v", cost, err)
 				}
@@ -128,8 +143,28 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 	}
 }
 
-func fixtureDrive(_ context.Context, pos StoppingPosition) (*Point, error) { return &pos.At, nil }
+func fixtureDrive(_ context.Context, pos StoppingPosition) (*DrivingStop, error) {
+	return &DrivingStop{At: pos.At, WayID: pos.Feature.OSMID}, nil
+}
 
-func (routeBatch) ResolveDrivingStop(ctx context.Context, pos StoppingPosition) (*Point, error) {
-	return fixtureDrive(ctx, pos)
+func (routeBatch) ResolveDrivingStop(ctx context.Context, pos StoppingPosition) (*DrivingStop, error) {
+	s, _ := fixtureDrive(ctx, pos)
+	s.NodeID = 8
+	s.JoinedWays = []int64{s.WayID, 1, 2, 3, 4}
+	return s, nil
+}
+
+func TestStopAtCrossingNeedsSharedNode(t *testing.T) {
+	t.Parallel()
+	end := Point{Latitude: 57, Longitude: 11.2}
+	edges := []Edge{{WayID: 42, Shape: []Point{home, shops}}, {WayID: 2, Shape: []Point{shops, end}}}
+	road := Journey{Legs: []Leg{{Shape: []Point{home, shops, end}, Edges: edges}}}
+	stop := Stop{At: shops, network: &DrivingStop{At: shops, WayID: 42, JoinedWays: []int64{42, 2}}}
+	if err := checkOnRoute(road, []Stop{stop}); !errors.Is(err, ErrStopNotOnRoute) {
+		t.Fatal("unconnected ways admitted")
+	}
+	stop.network.NodeID = 8
+	if err := checkOnRoute(road, []Stop{stop}); err != nil {
+		t.Fatal(err)
+	}
 }

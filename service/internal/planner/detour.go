@@ -125,7 +125,7 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 	if err != nil {
 		return 0, fmt.Errorf("leaving stop on leg %d: %w", leg, err)
 	}
-	if len(in.Shape) == 0 || len(out.Shape) == 0 || in.Shape[len(in.Shape)-1] != pos.At || out.Shape[0] != pos.At {
+	if stop.network == nil || stop.network.At != pos.At || stop.network.WayID != pos.DrivingWayID || !stop.network.arrival(in) || !stop.network.departure(out) {
 		return 0, fmt.Errorf("%w: driving legs disagree with resolved stop", ErrNotCorresponding)
 	}
 	if err := p.checkDetourEntrances(ctx, base.Legs[leg], in, out, from, at, to); err != nil {
