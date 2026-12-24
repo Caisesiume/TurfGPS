@@ -27,12 +27,12 @@ type AccessValidation struct {
 	Terrain                       TerrainEvidence
 }
 
-func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks, pos StoppingPosition) error {
+func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks, pos StoppingPosition, forceWalk bool) error {
 	target := Point{Latitude: c.zone.Latitude, Longitude: c.zone.Longitude}
 	if !validPoint(target) {
 		return errors.New("invalid zone coordinate")
 	}
-	walking := !checks.Tolerance.within(pos.At, target)
+	walking := forceWalk || !checks.Tolerance.within(pos.At, target)
 	validate, required := checks.Direct, AccessDirectRoad
 	if walking {
 		validate, required = checks.Walk, AccessParkAndWalk
