@@ -110,14 +110,21 @@ curation. The fastest road remains the reference throughout. Nothing
 surviving the ceiling check means an empty offer. HTTP currently serves
 the ordinary journey only.
 
-**Access classification (#77, #78, #98).** `Promotion.ClassifyAccess` in
-`internal/planner/classification.go` takes road-specific `AccessChecks`.
-The caller supplies mapped feature evidence, exclusions and estimates.
-`stopfeature.go` identifies the feature kinds in *What establishes a
-stopping position* in the specification. A completed direct or walking
-classification carries that position and an `AccessEstimate` with the
-priced stop and the deployment's confidence label. The OSM feature source
-and confidence gate are separate work.
+**Access classification (#77, #78, #79, #83, #98–100).**
+`Promotion.ClassifyAccess` in `internal/planner/classification.go`
+uses caller-supplied feature and exclusion checks. `validation.go`
+selects direct or walking checks at the established stop. The provider
+supplies the identified connection, applicable checks and terrain evidence.
+`terrain.go` orders the deployment's labels. Weak evidence retains a
+confidence level without a price. `directtolerance.go` reads an explicit
+distance and origin. Its embedded policy bound is extracted from
+*Direct-access tolerance* in the calculation specification and checked
+against that section by a test. Startup wiring belongs to #84.
+
+**Access disclosure (#102).** `RecommendationView` in
+`internal/planner/presentation.go` attaches caller-supplied notices to
+specific surviving stops. An uncertain reserve is still unpriced. The
+presentation layer grants no eligibility.
 
 **Candidate promotion (#74, #75).** `Planner.Promote` in
 `internal/planner/promotion.go` takes each route's deduplicated corridor set

@@ -23,7 +23,7 @@ func TestClassifyAccessOnlyPromotedZones(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := roads[0].ClassifyAccess(t.Context(), fixtureChecks(map[int32]AccessClass{
+	got, err := roads[0].ClassifyAccess(t.Context(), fixtureChecks(t, map[int32]AccessClass{
 		1: AccessParkAndWalk,
 		2: AccessExcluded,
 		3: AccessDirectRoad, // outside the promotion
@@ -49,14 +49,14 @@ func TestClassifyAccessOnlyPromotedZones(t *testing.T) {
 	}
 
 	// The same zone on another road has no result for that road.
-	other, err := roads[1].ClassifyAccess(t.Context(), fixtureChecks(nil))
+	other, err := roads[1].ClassifyAccess(t.Context(), fixtureChecks(t, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(other) != 1 || other[0].Zone() != zones[0] || other[0].Class() != AccessUncertain {
 		t.Errorf("missing result on second road: %+v", other)
 	}
-	if empty, err := roads[2].ClassifyAccess(t.Context(), fixtureChecks(nil)); err != nil || len(empty) != 0 {
+	if empty, err := roads[2].ClassifyAccess(t.Context(), fixtureChecks(t, nil)); err != nil || len(empty) != 0 {
 		t.Errorf("empty promotion produced %+v", empty)
 	}
 }
@@ -67,7 +67,7 @@ func TestClassifyAccessMissingOrInvalid(t *testing.T) {
 	// Exercise the entire uint8 range, including the zero value.
 	for raw := range 256 {
 		class := AccessClass(raw)
-		got, err := p.ClassifyAccess(t.Context(), fixtureChecks(map[int32]AccessClass{2: class}))
+		got, err := p.ClassifyAccess(t.Context(), fixtureChecks(t, map[int32]AccessClass{2: class}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,18 +85,32 @@ func TestClassifyAccessMissingOrInvalid(t *testing.T) {
 	}
 }
 
-func fixtureChecks(classes map[int32]AccessClass) AccessChecks {
+func fixtureChecks(t *testing.T, classes map[int32]AccessClass) AccessChecks {
+	t.Helper()
+	validate := func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+		return supportedAccess(z, pos, classes[z.ID]), nil
+	}
 	return AccessChecks{
-		Identify: func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
-			at := shops
+		Tolerance: testDirectTolerance(t), Labels: ConfidenceLabels{Supported: "deployment label", Uncertain: "review"},
+		Identify: func(_ context.Context, z corridor.Zone) (StopFeature, *Point, error) {
+			at := Point{Latitude: z.Latitude, Longitude: z.Longitude}
+			if classes[z.ID] == AccessParkAndWalk {
+				at = shops
+			}
 			return StopFeature{Kind: MappedParking, OSMType: "w", OSMID: 42, Restriction: NoRestrictionRecorded}, &at, nil
 		},
 		Excluded: func(context.Context, corridor.Zone, StoppingPosition) (bool, error) { return false, nil },
-		Estimate: func(_ context.Context, z corridor.Zone, at StoppingPosition) (AccessClass, AccessEstimate, error) {
-			estimate, err := NewAccessEstimate(Stop{Zone: z.ID, At: at.At, Time: time.Minute}, "fixture")
-			return classes[z.ID], estimate, err
+		Direct:   validate, Walk: validate,
+		Price: func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ AccessClass) (Stop, error) {
+			return Stop{Zone: z.ID, At: pos.At, Time: time.Minute}, nil
 		},
 	}
+}
+
+func supportedAccess(z corridor.Zone, pos StoppingPosition, class AccessClass) AccessValidation {
+	return AccessValidation{Class: class, Drivable: true, LevelsCompatible: true, BarrierFree: true,
+		Connection: &AccessConnection{From: pos, To: Point{Latitude: z.Latitude, Longitude: z.Longitude}},
+		Terrain:    fullTerrain()}
 }
 
 func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
@@ -104,11 +118,24 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 	for _, kind := range []StopFeatureKind{MappedParking, MappedLayBy, MappedRestArea, MappedServiceRoad, MappedPermission} {
 		for _, class := range []AccessClass{AccessDirectRoad, AccessParkAndWalk} {
 			p := Promotion{Zones: []corridor.Zone{{ID: 7}}}
+			if class == AccessDirectRoad {
+				p.Zones[0].Latitude = shops.Latitude
+				p.Zones[0].Longitude = shops.Longitude
+			}
 			feature := StopFeature{Kind: kind, OSMType: "n", OSMID: 42, Restriction: NoRestrictionRecorded}
 			source := shops
 			want := StoppingPosition{At: shops, Feature: feature}
 			order := ""
+			validate := func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+				if pos != want {
+					t.Fatal("validated a proxy")
+				}
+				order += "V"
+				return supportedAccess(z, pos, class), nil
+			}
 			checks := AccessChecks{
+				Tolerance: testDirectTolerance(t), Labels: ConfidenceLabels{Supported: "deployment label", Uncertain: "review"},
+				Direct: validate, Walk: validate,
 				Identify: func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
 					order += "I"
 					return feature, &source, nil
@@ -121,9 +148,9 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 					source = home
 					return false, nil
 				},
-				Estimate: func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessClass, AccessEstimate, error) {
-					if pos != want {
-						t.Fatal("priced another position")
+				Price: func(_ context.Context, z corridor.Zone, pos StoppingPosition, gotClass AccessClass) (Stop, error) {
+					if pos != want || gotClass != class {
+						t.Fatal("priced another position or class")
 					}
 					order += "E"
 					cost := StopComponents{Slowdown: time.Second, Rejoin: time.Second, Buffer: time.Second}
@@ -134,12 +161,11 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					estimate, err := NewAccessEstimate(stop, "deployment label")
-					return class, estimate, err
+					return stop, nil
 				},
 			}
 			got, err := p.ClassifyAccess(t.Context(), checks)
-			if err != nil || len(got) != 1 || order != "IXE" {
+			if err != nil || len(got) != 1 || order != "IXVE" {
 				t.Fatalf("order %q, err %v", order, err)
 			}
 			pos, ok := got[0].Position()
@@ -179,6 +205,7 @@ func TestClassifyAccessNoEstablishment(t *testing.T) {
 			f.Kind = tc.kind
 			f.Restriction = tc.restriction
 			checks := AccessChecks{
+				Tolerance: testDirectTolerance(t), Labels: ConfidenceLabels{Supported: "deployment label", Uncertain: "review"},
 				Identify: func(context.Context, corridor.Zone) (StopFeature, *Point, error) { return f, tc.point, nil },
 				Excluded: func(context.Context, corridor.Zone, StoppingPosition) (bool, error) {
 					if tc.kind == 0 || tc.kind == 255 || tc.point == nil || !validPoint(*tc.point) {
@@ -186,9 +213,9 @@ func TestClassifyAccessNoEstablishment(t *testing.T) {
 					}
 					return tc.excluded, nil
 				},
-				Estimate: func(context.Context, corridor.Zone, StoppingPosition) (AccessClass, AccessEstimate, error) {
+				Price: func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error) {
 					t.Fatal("priced an unestablished stop")
-					return AccessDirectRoad, AccessEstimate{}, nil
+					return Stop{}, nil
 				},
 			}
 			got, err := p.ClassifyAccess(t.Context(), checks)
@@ -211,22 +238,14 @@ func TestClassifyAccessNoEstablishment(t *testing.T) {
 func TestClassifyAccessRejectsMismatchedEstimates(t *testing.T) {
 	t.Parallel()
 	p := Promotion{Zones: []corridor.Zone{{ID: 7}, {ID: 8}}}
-	for _, s := range []Stop{{}, {Zone: 7, At: shops, Time: time.Minute}, {Zone: 8, At: home, Time: time.Minute}} {
-		checks := fixtureChecks(map[int32]AccessClass{7: AccessDirectRoad})
-		original := checks.Estimate
-		checks.Estimate = func(ctx context.Context, z corridor.Zone, pos StoppingPosition) (AccessClass, AccessEstimate, error) {
+	for _, s := range []Stop{{}, {Zone: 7, At: Point{}, Time: time.Minute}, {Zone: 8, At: home, Time: time.Minute}} {
+		checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad, 8: AccessDirectRoad})
+		original := checks.Price
+		checks.Price = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
 			if z.ID == 7 {
-				return original(ctx, z, pos)
+				return original(ctx, z, pos, class)
 			}
-			var estimate AccessEstimate
-			if s.Time > 0 {
-				var err error
-				estimate, err = NewAccessEstimate(s, "fixture")
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			return AccessDirectRoad, estimate, nil
+			return s, nil
 		}
 		if got, err := p.ClassifyAccess(t.Context(), checks); err == nil || got != nil {
 			t.Fatalf("completed with mismatched estimate: %+v %v", got, err)
@@ -234,7 +253,7 @@ func TestClassifyAccessRejectsMismatchedEstimates(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got, err := p.ClassifyAccess(ctx, fixtureChecks(nil)); got != nil || !errors.Is(err, context.Canceled) {
+	if got, err := p.ClassifyAccess(ctx, fixtureChecks(t, nil)); got != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled: %+v %v", got, err)
 	}
 }
@@ -246,7 +265,7 @@ func TestClassifyAccessRequiresIdentifiedObject(t *testing.T) {
 		{Kind: MappedParking, OSMType: "w", Restriction: NoRestrictionRecorded},
 		{Kind: MappedLayBy, OSMType: "?", OSMID: 42, Restriction: NoRestrictionRecorded},
 	} {
-		checks := fixtureChecks(map[int32]AccessClass{7: AccessDirectRoad})
+		checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad})
 		checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) { at := shops; return f, &at, nil }
 		got, err := p.ClassifyAccess(t.Context(), checks)
 		if err != nil || len(got) != 1 || got[0].Class() != AccessUncertain {
@@ -258,20 +277,21 @@ func TestClassifyAccessRequiresIdentifiedObject(t *testing.T) {
 func TestClassifyAccessDoesNotPublishIncompleteEstimate(t *testing.T) {
 	t.Parallel()
 	p := Promotion{Zones: []corridor.Zone{{ID: 7}, {ID: 8}}}
-	checks := fixtureChecks(map[int32]AccessClass{7: AccessDirectRoad})
+	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad, 8: AccessParkAndWalk})
 	failure := errors.New("source unavailable")
-	for _, errFromSource := range []error{failure, nil} {
-		checks.Estimate = func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessClass, AccessEstimate, error) {
-			stop := Stop{Zone: z.ID, At: pos.At, Time: time.Minute}
-			if z.ID == 8 {
-				return AccessParkAndWalk, AccessEstimate{stop: stop}, errFromSource
-			}
-			estimate, err := NewAccessEstimate(stop, "fixture")
-			return AccessDirectRoad, estimate, err
+	original := checks.Price
+	checks.Price = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
+		if z.ID == 8 {
+			return Stop{}, failure
 		}
-		got, err := p.ClassifyAccess(t.Context(), checks)
-		if err == nil || got != nil || (errFromSource != nil && !errors.Is(err, failure)) {
-			t.Fatalf("partial results: %+v %v", got, err)
-		}
+		return original(ctx, z, pos, class)
+	}
+	if got, err := p.ClassifyAccess(t.Context(), checks); got != nil || !errors.Is(err, failure) {
+		t.Fatalf("partial results: %+v %v", got, err)
+	}
+	checks.Price = original
+	checks.Labels.Supported = ""
+	if got, err := p.ClassifyAccess(t.Context(), checks); got != nil || err == nil {
+		t.Fatalf("missing label: %+v %v", got, err)
 	}
 }

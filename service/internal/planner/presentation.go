@@ -7,12 +7,35 @@ import (
 	"unicode"
 )
 
-// RecommendationView supplies design-owned text for FR-066 and displays
-// one complete result. Show must present a nonempty notice to the user
-// alongside the recommendations. Empty means no candidate-limit statement.
+// AccessUncertainty records the grounds for FR-088 disclosure. These flags
+// convey evidence only. They neither admit a candidate nor price a stop.
+type AccessUncertainty struct {
+	UnmappedApproach  bool
+	IncompleteProfile bool
+}
+
+// PresentedStop pairs a surviving stop with its own access disclosures.
+type PresentedStop struct {
+	Stop
+	AccessNotices []string
+}
+
+// PresentedAlternative keeps the curated route and visit order.
+type PresentedAlternative struct {
+	Journey Journey
+	Stops   []PresentedStop
+	Base    Journey
+}
+
+// RecommendationView supplies design-owned text and displays one result.
+// Show presents the nonempty candidate limit notice for the whole journey
+// (FR-066) and each access notice alongside its stop (FR-088). Each access
+// notice must state the uncertainty and its corresponding cause.
 type RecommendationView struct {
-	CandidateLimitNotice string
-	Show                 func(ctx context.Context, offers []Alternative, notice string) error
+	CandidateLimitNotice    string
+	UnmappedApproachNotice  string
+	IncompleteProfileNotice string
+	Show                    func(ctx context.Context, offers []PresentedAlternative, notice string) error
 }
 
 // EvaluatePromoted has the same eligibility and pricing responsibilities
@@ -83,5 +106,35 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	if err != nil {
 		return err
 	}
-	return view.Show(ctx, result, notice)
+	return view.showOffers(ctx, result, notice)
+}
+
+// Only surviving visits need copy. Even the same zone on another road
+// can have a different approach. Prepare every notice before calling Show.
+func (view RecommendationView) showOffers(ctx context.Context, result []Alternative, notice string) error {
+	presented := make([]PresentedAlternative, len(result))
+	for i, a := range result {
+		stops := make([]PresentedStop, len(a.Stops))
+		for j, s := range a.Stops {
+			var notices []string
+			if s.Uncertainty.UnmappedApproach {
+				if strings.TrimSpace(view.UnmappedApproachNotice) == "" {
+					return errors.New("missing unmapped approach notice")
+				}
+				notices = append(notices, view.UnmappedApproachNotice)
+			}
+			if s.Uncertainty.IncompleteProfile {
+				if strings.TrimSpace(view.IncompleteProfileNotice) == "" {
+					return errors.New("missing incomplete profile notice")
+				}
+				notices = append(notices, view.IncompleteProfileNotice)
+			}
+			stops[j] = PresentedStop{Stop: s, AccessNotices: notices}
+		}
+		presented[i] = PresentedAlternative{Journey: a.Journey, Stops: stops, Base: a.Base}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return view.Show(ctx, presented, notice)
 }
