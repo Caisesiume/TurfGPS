@@ -30,7 +30,7 @@ func TestPedestrianWayAdmission(t *testing.T) {
 				checks.Walk = func(_ context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
 					short := supportedAccess(z, pos, AccessParkAndWalk)
 					short.Connection.Ways = tc.ways
-					short.Connection.Profile = []WalkSegment{{Metres: d}}
+					short.Connection.Profile = []WalkSegment{{Metres: d, RiseMetres: new(float64)}}
 					if !alternative {
 						fallback := supportedAccess(z, pos, AccessParkAndWalk)
 						fallback.Connection.Ways = tc.ways
@@ -41,7 +41,7 @@ func TestPedestrianWayAdmission(t *testing.T) {
 					}
 					long := supportedAccess(z, pos, AccessParkAndWalk)
 					long.Connection.Ways = []PedestrianWay{open}
-					long.Connection.Profile = []WalkSegment{{Metres: d + d}}
+					long.Connection.Profile = []WalkSegment{{Metres: d + d, RiseMetres: new(float64)}}
 					return []AccessValidation{short, long}, nil
 				}
 				got, err := p.ClassifyAccess(t.Context(), checks)

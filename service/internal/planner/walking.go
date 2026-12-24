@@ -6,10 +6,12 @@ import (
 )
 
 // WalkSegment belongs to the routed outbound profile on AccessConnection.
-// RiseMetres is signed. Surface carries the engine's path or surface data.
+// RiseMetres is signed. A measured flat segment has a non-nil zero.
+// Surface carries the engine's path or surface data.
 type WalkSegment struct {
-	Metres, RiseMetres float64
-	Surface            string
+	Metres     float64
+	RiseMetres *float64
+	Surface    string
 }
 
 // WalkingModel uses the session's configured speed. The engine supplies
@@ -42,10 +44,10 @@ func (m WalkingModel) roundTrip(path []WalkSegment) (time.Duration, bool) {
 				i = len(path) - 1 - step
 			}
 			s := path[i]
-			if !positiveFinite(s.Metres) {
+			if !positiveFinite(s.Metres) || s.RiseMetres == nil {
 				return 0, false
 			}
-			grade := s.RiseMetres / s.Metres
+			grade := *s.RiseMetres / s.Metres
 			if math.IsNaN(grade) || math.IsInf(grade, 0) {
 				return 0, false
 			}

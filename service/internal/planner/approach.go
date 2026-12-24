@@ -61,3 +61,22 @@ func (m WalkingModel) measure(l *AccessConnection) WalkMeasurement {
 	}
 	return WalkMeasurement{OutboundMetres: distance, RoundTrip: duration}
 }
+
+func (l *AccessConnection) profiled() bool {
+	if l.ProfileUnavailable || !hasElevations(l.Profile) {
+		return false
+	}
+	return l.Unmapped == nil || hasElevations(l.Unmapped.Profile)
+}
+
+func hasElevations(path []WalkSegment) bool {
+	if len(path) == 0 {
+		return false
+	}
+	for _, s := range path {
+		if s.RiseMetres == nil {
+			return false
+		}
+	}
+	return true
+}
