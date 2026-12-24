@@ -67,12 +67,17 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // Direct and Walk examine that same position. Only the applicable validator
 // runs. Price receives a validated class and cannot choose the regime.
 type AccessChecks struct {
-	Tolerance    DirectTolerance
-	Labels       ConfidenceLabels
-	Identify     func(context.Context, corridor.Zone) (StopFeature, *Point, error)
-	Excluded     func(context.Context, corridor.Zone, StoppingPosition) (bool, error)
-	Direct, Walk ValidateAccess
-	Price        func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error)
+	RoadPolicy StoppingRoadPolicy
+	Road       func(context.Context, StoppingPosition) (StoppingRoad, error)
+	// WalkingPosition searches for a different established place to stop.
+	// Return no point when there is no alternative.
+	WalkingPosition func(context.Context, corridor.Zone, StoppingPosition) (StopFeature, *Point, error)
+	Tolerance       DirectTolerance
+	Labels          ConfidenceLabels
+	Identify        func(context.Context, corridor.Zone) (StopFeature, *Point, error)
+	Excluded        func(context.Context, corridor.Zone, StoppingPosition) (bool, error)
+	Direct, Walk    ValidateAccess
+	Price           func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error)
 }
 
 // ClassifyAccess runs in promotion order. A bare class or coordinate
@@ -81,7 +86,7 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if checks.Identify == nil || checks.Excluded == nil || checks.Price == nil || !checks.Tolerance.valid() {
+	if checks.RoadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.Price == nil || !checks.Tolerance.valid() {
 		return nil, errors.New("incomplete access checks")
 	}
 	out := make([]ClassifiedCandidate, len(p.Zones))
@@ -106,6 +111,10 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	return c.checkPosition(ctx, checks, feature, at, nil)
+}
+
+func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessChecks, feature StopFeature, at *Point, refused *StoppingRoad) error {
 	if at == nil || !validPoint(*at) || !feature.identified() {
 		return nil
 	}
@@ -125,5 +134,35 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks)
 	if feature.Restriction != NoRestrictionRecorded {
 		return nil
 	}
-	return c.validate(ctx, checks, pos)
+	road, err := checks.Road(ctx, pos)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	target := Point{Latitude: c.zone.Latitude, Longitude: c.zone.Longitude}
+	if !validPoint(target) {
+		return errors.New("invalid zone coordinate")
+	}
+	if refused != nil && refused.WayID == road.WayID {
+		return nil
+	}
+	if !checks.RoadPolicy.admits(road) {
+		if refused != nil || !checks.Tolerance.within(pos.At, target) {
+			return nil
+		}
+		alternative, point, err := checks.WalkingPosition(ctx, c.Zone(), pos)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if point == nil || *point == pos.At {
+			return nil
+		}
+		return c.checkPosition(ctx, checks, alternative, point, &road)
+	}
+	return c.validate(ctx, checks, pos, refused != nil)
 }

@@ -91,6 +91,7 @@ func fixtureChecks(t *testing.T, classes map[int32]AccessClass) AccessChecks {
 		return supportedAccess(z, pos, classes[z.ID]), nil
 	}
 	return AccessChecks{
+		RoadPolicy: testRoadPolicy(t), Road: admittedRoad(t), WalkingPosition: noWalkAlternative,
 		Tolerance: testDirectTolerance(t), Labels: ConfidenceLabels{Supported: "deployment label", Uncertain: "review"},
 		Identify: func(_ context.Context, z corridor.Zone) (StopFeature, *Point, error) {
 			at := Point{Latitude: z.Latitude, Longitude: z.Longitude}
@@ -134,6 +135,7 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 				return supportedAccess(z, pos, class), nil
 			}
 			checks := AccessChecks{
+				RoadPolicy: testRoadPolicy(t), Road: admittedRoad(t), WalkingPosition: noWalkAlternative,
 				Tolerance: testDirectTolerance(t), Labels: ConfidenceLabels{Supported: "deployment label", Uncertain: "review"},
 				Direct: validate, Walk: validate,
 				Identify: func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
@@ -205,6 +207,7 @@ func TestClassifyAccessNoEstablishment(t *testing.T) {
 			f.Kind = tc.kind
 			f.Restriction = tc.restriction
 			checks := AccessChecks{
+				RoadPolicy: testRoadPolicy(t), Road: admittedRoad(t), WalkingPosition: noWalkAlternative,
 				Tolerance: testDirectTolerance(t), Labels: ConfidenceLabels{Supported: "deployment label", Uncertain: "review"},
 				Identify: func(context.Context, corridor.Zone) (StopFeature, *Point, error) { return f, tc.point, nil },
 				Excluded: func(context.Context, corridor.Zone, StoppingPosition) (bool, error) {
