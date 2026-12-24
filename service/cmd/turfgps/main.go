@@ -578,10 +578,11 @@ type planning struct {
 	avoidance *config.AccessAvoidance
 	ends      *config.EndTolerance
 	ceiling   *planner.CeilingMultiplier
+	corridor  *planner.CorridorPolicy
 }
 
 // loadPlanning reads the planner's configuration, nil where no engine is
-// configured. Check the tolerances, avoidance bound and ceiling multiplier
+// configured. Check all planner settings
 // even without an engine so a malformed setting stops startup.
 func loadPlanning(lookup config.LookupFunc) (*planning, error) {
 	engine, err := config.LoadValhalla(lookup)
@@ -609,6 +610,11 @@ func loadPlanning(lookup config.LookupFunc) (*planning, error) {
 		return nil, err
 	}
 
+	corridor, err := config.LoadCorridor(lookup)
+	if err != nil {
+		return nil, err
+	}
+
 	if engine == nil {
 		slog.Info("no routing engine is configured, so journey planning answers 503",
 			"configure", config.EnvValhallaURL)
@@ -616,7 +622,7 @@ func loadPlanning(lookup config.LookupFunc) (*planning, error) {
 		return nil, nil
 	}
 
-	return &planning{engine: engine, access: access, avoidance: avoidance, ends: ends, ceiling: ceiling}, nil
+	return &planning{engine: engine, access: access, avoidance: avoidance, ends: ends, ceiling: ceiling, corridor: corridor}, nil
 }
 
 // barrierTolerance is the configured barrier tolerance, nil where none is:
@@ -645,6 +651,10 @@ func (p *planning) build(zones planner.ZoneCopy, markings planner.AccessMarkings
 	}
 
 	opts := []planner.Option{planner.ZoneAgeBounds(bounds.Feed, bounds.FullSync)}
+
+	if p.corridor != nil {
+		opts = append(opts, planner.WithCorridor(*p.corridor))
+	}
 
 	if p.ceiling != nil {
 		opts = append(opts, planner.WithCeilingMultiplier(*p.ceiling))

@@ -78,6 +78,16 @@ To enable budget assessment, set both variables in the service unit's out-of-rep
 
 Leaving both variables unset allows ordinary road routing to start with budget assessment unavailable. There is no default. A partial pair, blank setting, malformed value or value above the maximum stops startup even without a routing engine. The service never clamps a value.
 
+#### Route corridors (#73)
+
+To enable candidate lookup on checked roads, set these together in the service unit's out-of-repo environment source. There are no defaults.
+
+- Set `TURFGPS_CORRIDOR_FLOOR_METRES` and `TURFGPS_CORRIDOR_CAP_METRES` to the half-width bounds from [Bounding the candidate set](CalculationSpecification.md#bounding-the-candidate-set) (RD-048). The floor must be below the cap.
+- Set `TURFGPS_CORRIDOR_GROWTH_METRES_PER_SECOND` to the deployment's chosen half-width growth per spare second. This rate already accounts for the return drive and remains uncalibrated.
+- Set `TURFGPS_CORRIDOR_ORIGIN` to the record documenting both bounds and the choice of growth rate.
+
+Use positive plain decimals without signs, exponents or redundant leading zeros. The bounds must remain positive, distinct and finite in the zone query's precision. Leaving all four unset disables corridor lookup only. Partial or invalid settings stop startup even without a routing engine.
+
 ### What is deployed
 
 Five units, deployed independently — four on one host, and the client on Vercel:
