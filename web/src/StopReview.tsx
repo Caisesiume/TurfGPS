@@ -1,0 +1,99 @@
+import { useRef, useState } from 'react'
+
+type StopNotice = { zone: number; notices: string[] }
+type Report = { routes: StopNotice[][]; candidateLimitNotice: string }
+
+function validVisit(value: unknown): value is StopNotice {
+  if (!value || typeof value !== 'object') return false
+  const visit = value as Partial<StopNotice>
+  return Number.isSafeInteger(visit.zone) && (visit.zone ?? 0) > 0 &&
+    Array.isArray(visit.notices) &&
+    visit.notices.every((text: unknown) => typeof text === 'string' && text.trim() !== '')
+}
+
+function parse(text: string): Report {
+  const report: Partial<Report> | null = JSON.parse(text)
+  if (!Array.isArray(report?.routes) || report.candidateLimitNotice !== '' ||
+    !report.routes.every(route => Array.isArray(route) && route.every(validVisit))) {
+    throw new Error('Unsupported report')
+  }
+  return report as Report
+}
+
+function Visits({ report }: { report: Report }) {
+  const [route, setRoute] = useState(0)
+  const [index, setIndex] = useState(0)
+  const visits = report.routes[route] ?? []
+  const current = visits[index]
+  const button = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-40'
+  return (
+    <div className="mt-4 space-y-3">
+      {report.routes.length > 1 && (
+        <label className="flex items-center justify-between text-sm">
+          Route
+          <select aria-label="Route" className="rounded border p-2" value={route} onChange={event => {
+            setIndex(0)
+            setRoute(Number(event.target.value))
+          }}>
+            {report.routes.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
+          </select>
+        </label>
+      )}
+      <div aria-live="polite" aria-atomic="true" className="space-y-2">
+        {current ? <>
+          <h3 className="font-semibold">Zone {current.zone}</h3>
+          <p className="text-sm text-slate-600">Stop {index + 1} of {visits.length}</p>
+          {current.notices.map((text, i) => (
+            <p key={i} className="rounded-md bg-amber-50 p-3 text-sm wrap-anywhere whitespace-pre-line text-amber-950">{text}</p>
+          ))}
+        </> : <p>No stops to review.</p>}
+      </div>
+      {visits.length > 1 && (
+        <div className="flex justify-between">
+          <button className={button} disabled={!index} onClick={() => setIndex(index - 1)}>Previous stop</button>
+          <button className={button} disabled={index >= visits.length - 1} onClick={() => setIndex(index + 1)}>Next stop</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function StopReview() {
+  const [report, setReport] = useState<{ data: Report; id: number }>()
+  const [failed, setFailed] = useState(false)
+  const revision = useRef(0)
+
+  function open(file: File) {
+    const id = ++revision.current
+    setReport(undefined)
+    setFailed(false)
+    const reader = new FileReader()
+    reader.onloadend = () => {
+      if (id !== revision.current) return
+      try {
+        if (typeof reader.result !== 'string') throw new Error('Unreadable file')
+        setReport({ data: parse(reader.result), id })
+      } catch {
+        setFailed(true)
+      }
+    }
+    reader.readAsText(file)
+  }
+
+  return (
+    <section aria-labelledby="review-heading" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <h2 id="review-heading" className="text-lg font-semibold">Stop notices</h2>
+      <p className="mt-1 text-sm text-slate-600">Review a local TurfGPS report. It stays on this device and contains no driving directions.</p>
+      <label className="relative mt-3 block cursor-pointer rounded-lg bg-teal-800 px-3 py-2.5 text-center font-medium text-white focus-within:ring-2 focus-within:ring-teal-600 focus-within:ring-offset-2">
+        Open stop notices
+        <input type="file" accept=".json,application/json" className="absolute inset-0 w-full cursor-pointer opacity-0" onChange={event => {
+          const file = event.target.files?.[0]
+          event.target.value = ''
+          if (file) open(file)
+        }} />
+      </label>
+      {failed && <p role="alert" className="mt-3 text-sm text-red-800">Could not read this report. Choose a valid TurfGPS stop notice file.</p>}
+      {report && <Visits key={report.id} report={report.data} />}
+    </section>
+  )
+}

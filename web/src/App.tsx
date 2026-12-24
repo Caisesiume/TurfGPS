@@ -1,3 +1,4 @@
+import StopReview from './StopReview'
 import { useEffect, useState } from 'react'
 import { apiBaseUrl, fetchServiceGreeting } from './api'
 
@@ -43,6 +44,7 @@ export default function App() {
     <main className="min-h-dvh bg-slate-50 px-4 py-6 text-slate-900">
       <div className="mx-auto flex max-w-sm flex-col gap-4">
         <h1 className="text-2xl font-semibold tracking-tight">TurfGPS</h1>
+        <StopReview />
         <section aria-labelledby="service-heading" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <h2 id="service-heading" className="text-sm font-medium text-slate-600">Service</h2>
           <p role="status" className="mt-1 text-base">{describe(status)}</p>
