@@ -19,7 +19,7 @@ func TestStoppingMaximumStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	match := regexp.MustCompile("The constant is \\*\\*([0-9.]+) km/h").FindSubmatch(spec)
+	match := regexp.MustCompile(`The constant is \*\*([0-9.]+) km/h`).FindSubmatch(spec)
 	if len(match) != 2 {
 		t.Fatal("missing bound")
 	}
