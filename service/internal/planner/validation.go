@@ -20,6 +20,8 @@ type AccessConnection struct {
 	// Disconnected is a confirmed break, distinct from unresolved connectivity.
 	Disconnected bool
 	Ways         []PedestrianWay
+	WalkStart    *Point
+	ToFootway    *FootwayConnection
 	WalkEnd      *Point
 	Unmapped     *FinalApproach
 	// Only a connected walk with an explicitly unavailable profile may use the fallback.

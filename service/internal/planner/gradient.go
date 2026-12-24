@@ -26,7 +26,7 @@ func ParseGradientThreshold(value, origin string) (GradientThreshold, error) {
 // Check every known section, even when other samples are missing.
 // An out-and-back traverses each gradient in both directions.
 func (g GradientThreshold) excludes(link *AccessConnection) bool {
-	return g.steep(link.Profile) || link.Unmapped != nil && g.steep(link.Unmapped.Profile)
+	return link.ToFootway != nil && g.steep(link.ToFootway.Profile) || g.steep(link.Profile) || link.Unmapped != nil && g.steep(link.Unmapped.Profile)
 }
 
 func (g GradientThreshold) steep(path []WalkSegment) bool {

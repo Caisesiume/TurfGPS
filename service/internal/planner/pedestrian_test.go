@@ -11,7 +11,7 @@ func TestPedestrianWayAdmission(t *testing.T) {
 	t.Parallel()
 	tol := testDirectTolerance(t)
 	target := northBy(tol.metres * 3)(shops)
-	p := Promotion{stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
 	open := PedestrianWay{WayID: 14, Checked: true}
 	for _, tc := range []struct {
 		name string
@@ -65,7 +65,7 @@ func TestPartialWalkCannotMaskUsableAlternative(t *testing.T) {
 	tol := testDirectTolerance(t)
 	target := northBy(tol.metres * 4)(shops)
 	half := northBy(tol.metres * 2)(shops)
-	p := Promotion{stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
 	for _, order := range []string{"partial first", "complete first", "independent exclusion"} {
 		t.Run(order, func(t *testing.T) {

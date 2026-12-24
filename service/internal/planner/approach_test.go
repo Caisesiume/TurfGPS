@@ -13,7 +13,7 @@ func TestWalkingToZoneCoordinate(t *testing.T) {
 	target := northBy(tol.metres * 4)(shops)
 	node := northBy(tol.metres * 2)(shops)
 	z := corridor.Zone{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}
-	p := Promotion{stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{z}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{z}}
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
 	mapped := WalkSegment{Metres: endDistance(shops, node), RiseMetres: new(float64)}
 	final := WalkSegment{Metres: endDistance(node, target), RiseMetres: new(tol.metres)}

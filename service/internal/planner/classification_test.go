@@ -65,7 +65,7 @@ func TestClassifyAccessOnlyPromotedZones(t *testing.T) {
 
 func TestClassifyAccessMissingOrInvalid(t *testing.T) {
 	t.Parallel()
-	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 1}, {ID: 2}}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 1}, {ID: 2}}}
 	// Exercise the entire uint8 range, including the zero value.
 	for raw := range 256 {
 		class := AccessClass(raw)
@@ -115,6 +115,7 @@ func supportedAccess(z corridor.Zone, pos StoppingPosition, class AccessClass) A
 	link := &AccessConnection{From: pos, To: to}
 	if class == AccessParkAndWalk {
 		link.Ways = []PedestrianWay{{WayID: 14, Checked: true}}
+		link.WalkStart = &pos.At
 		link.WalkEnd = &to
 		link.Profile = []WalkSegment{{Metres: endDistance(pos.At, shops) + endDistance(shops, to), RiseMetres: new(float64)}}
 	}
@@ -125,7 +126,7 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []StopFeatureKind{MappedParking, MappedLayBy, MappedRestArea, MappedServiceRoad, MappedPermission} {
 		for _, class := range []AccessClass{AccessDirectRoad, AccessParkAndWalk} {
-			p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+			p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 			if class == AccessDirectRoad {
 				p.Zones[0].Latitude = shops.Latitude
 				p.Zones[0].Longitude = shops.Longitude
@@ -180,7 +181,7 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 
 func TestClassifyAccessNoEstablishment(t *testing.T) {
 	t.Parallel()
-	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 	at := shops
 	feature := StopFeature{Kind: MappedParking, OSMType: "w", OSMID: 42, Restriction: NoRestrictionRecorded}
 	for _, tc := range []struct {
@@ -239,7 +240,7 @@ func TestClassifyAccessNoEstablishment(t *testing.T) {
 
 func TestClassifyAccessRejectsMismatchedEstimates(t *testing.T) {
 	t.Parallel()
-	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}, {ID: 8}}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}, {ID: 8}}}
 	for _, s := range []Stop{{}, {Zone: 7, At: Point{}, Time: time.Minute}, {Zone: 8, At: home, Time: time.Minute}} {
 		checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad, 8: AccessDirectRoad})
 		original := checks.BasePrice
@@ -262,7 +263,7 @@ func TestClassifyAccessRejectsMismatchedEstimates(t *testing.T) {
 
 func TestClassifyAccessRequiresIdentifiedObject(t *testing.T) {
 	t.Parallel()
-	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 	for _, f := range []StopFeature{
 		{Kind: MappedParking, OSMType: "w", Restriction: NoRestrictionRecorded},
 		{Kind: MappedLayBy, OSMType: "?", OSMID: 42, Restriction: NoRestrictionRecorded},
@@ -278,7 +279,7 @@ func TestClassifyAccessRequiresIdentifiedObject(t *testing.T) {
 
 func TestClassifyAccessDoesNotPublishIncompleteEstimate(t *testing.T) {
 	t.Parallel()
-	p := Promotion{stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}, {ID: 8}}}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}, {ID: 8}}}
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad, 8: AccessParkAndWalk})
 	failure := errors.New("source unavailable")
 	original := checks.BasePrice

@@ -77,6 +77,7 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // runs. BasePrice supplies all stop time except walking, including car
 // exit and entry for park-and-walk. The planner adds walking exactly once.
 type AccessChecks struct {
+	resolve     resolveStop
 	Walking     WalkingModel
 	roadPolicy  StoppingRoadPolicy
 	maximumWalk WalkingLimit
@@ -99,10 +100,11 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	checks.resolve = p.resolve
 	checks.tolerance = p.direct
 	checks.roadPolicy = p.stopping
 	checks.maximumWalk = p.maximumWalk
-	if checks.roadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
+	if checks.resolve == nil || checks.roadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
 		return nil, errors.New("incomplete access checks")
 	}
 	out := make([]ClassifiedCandidate, len(p.Zones))
@@ -149,6 +151,30 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 	}
 	if feature.Restriction != NoRestrictionRecorded {
 		return nil
+	}
+	resolved, err := checks.resolve(ctx, pos)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if resolved == nil || !validPoint(*resolved) {
+		return nil
+	}
+	if *resolved != pos.At {
+		pos.At = *resolved
+		excluded, err := checks.Excluded(ctx, c.Zone(), pos)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if excluded {
+			c.class = AccessExcluded
+			return nil
+		}
 	}
 	road, err := checks.Road(ctx, pos)
 	if err != nil {
