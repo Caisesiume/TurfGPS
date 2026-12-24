@@ -129,6 +129,10 @@ run service/cmd/turfgpsx/main.go service/cmd/turfgps xservice/cmd/turfgps/main.g
 check "composition-root near misses are not safety paths" \
   'safety_path_candidates: []'
 
+run docs/guides/safety.md
+check "the standalone safety guide stays protected" \
+  'safety_path_candidates: [docs/guides/safety.md]'
+
 # The six entries the floor already held still match, in input order.
 run docs/CalculationSpecification.md docs/SPECIFICATION.md \
     docs/Requirements/safety-exclusions.md docs/Requirements/access-classification.md \

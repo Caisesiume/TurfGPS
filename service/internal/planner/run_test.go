@@ -115,14 +115,14 @@ func plannerOn(t *testing.T, routing RoutingProvider, table *tableFake, opts ...
 
 func admitted(least float64, ways ...int64) func([]Edge) (RunMeasure, error) {
 	return func(run []Edge) (RunMeasure, error) {
-		return RunMeasure{Marked: least, Least: least, LeastWays: ways}, nil
+		return RunMeasure{EntrySegment: 1, Marked: least, Least: least, LeastWays: ways}, nil
 	}
 }
 
 // exitingAt is admitted, the run ending at the exit node given.
 func exitingAt(exit int64, least float64, ways ...int64) func([]Edge) (RunMeasure, error) {
 	return func(run []Edge) (RunMeasure, error) {
-		return RunMeasure{Marked: least, Least: least, LeastWays: ways, Exit: exit}, nil
+		return RunMeasure{EntrySegment: 1, Marked: least, Least: least, LeastWays: ways, Exit: exit}, nil
 	}
 }
 
@@ -316,13 +316,13 @@ func (r *routeEach) Route(_ context.Context, from, to Point, _ []Point) (Route, 
 func TestARunLongerThanTheLeastIsAvoidedOffItsOtherWays(t *testing.T) {
 	t.Parallel()
 
-	routing := &scripted{answers: [][]int64{{8, 7, 2}, {8, 1, 2}}}
+	routing := &stepped{steps: [][]int64{{8, 7, 2}, {8, 1, 2}}}
 	table := &tableFake{marked: map[int64]bool{8: true, 7: true}, run: func(run []Edge) (RunMeasure, error) {
 		if wayIDs(run)[len(run)-1] == 7 {
-			return RunMeasure{Marked: 300, Least: 100, LeastWays: []int64{8}}, nil
+			return RunMeasure{Marked: 300, Least: 100, EntrySegment: 1, LeastWays: []int64{8}}, nil
 		}
 
-		return RunMeasure{Marked: 100, Least: 100, LeastWays: []int64{8}}, nil
+		return RunMeasure{Marked: 100, Least: 100, EntrySegment: 1, LeastWays: []int64{8}}, nil
 	}}
 
 	journey, err := plannerOn(t, routing, table, AvoidUpTo(2)).Plan(t.Context(), Request{Origin: home, Destination: shops})
@@ -373,7 +373,7 @@ func TestNoRunIsAdmittedThatIsNotBounded(t *testing.T) {
 
 			routing := &scripted{answers: [][]int64{tc.ways}}
 
-			_, err := plannerOn(t, routing, tc.table, AvoidUpTo(3)).checkedLeg(t.Context(), 0, home, shops, tc.ends, nil)
+			_, err := plannerOn(t, routing, tc.table, AvoidUpTo(3)).checkedLeg(t.Context(), 0, home, shops, tc.ends, make(entrances), nil)
 
 			var refusal *CrossingError
 			if !errors.As(err, &refusal) {
@@ -397,7 +397,7 @@ func TestAnEndTheUserDidNotEnterHasNoRun(t *testing.T) {
 	routing := &scripted{answers: [][]int64{{8, 1}, {3, 1}}}
 	table := &tableFake{marked: map[int64]bool{8: true}, run: admitted(1, 8)}
 
-	legs, err := plannerOn(t, routing, table, AvoidUpTo(1)).checkedLeg(t.Context(), 0, home, shops, legEnds{fromEntered: false, toEntered: true}, nil)
+	legs, err := plannerOn(t, routing, table, AvoidUpTo(1)).checkedLeg(t.Context(), 0, home, shops, legEnds{fromEntered: false, toEntered: true}, make(entrances), nil)
 	if err != nil {
 		t.Fatalf("checkedLeg: %v", err)
 	}
@@ -418,8 +418,8 @@ func TestBeyondTheRunALegIsInTransit(t *testing.T) {
 	t.Run("a barrier further on", func(t *testing.T) {
 		t.Parallel()
 
-		routing := &scripted{answers: [][]int64{{8, 1, 3, 2}, {8, 1, 4, 2}}}
 		table := &tableFake{marked: map[int64]bool{8: true}, barriers: map[int64][]int64{3: {55}}, run: admitted(10, 8)}
+		routing := &stepped{table: table, steps: [][]int64{{8, 1, 3, 2}, {8, 1, 4, 2}}}
 
 		journey, err := plannerOn(t, routing, table, AvoidUpTo(1)).Plan(t.Context(), Request{Origin: home, Destination: shops})
 		if err != nil {

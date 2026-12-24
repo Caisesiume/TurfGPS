@@ -37,27 +37,11 @@ func assembleRoutes(ctx context.Context, locations []Point, choices [][]Leg, sta
 // Within one request, every occurrence of the same directed pair
 // shares checked choices and evidence, including avoidance answers.
 type legEvidence struct {
-	runWays  map[int64]bool
-	entered  [2]map[int64]bool
 	choices  []Leg
 	markings []map[feature]bool
 }
 
 func (e *legEvidence) observe(a answer) {
-	for _, c := range a.crossings {
-		if c.Kind == "way" && !slices.Contains(a.refused, c) {
-			way := a.edges[c.Edge].WayID
-			e.runWays[way] = true
-			for side, end := range [2]int{0, len(a.edges) - 1} {
-				if c.Edge == end {
-					if e.entered[side] == nil {
-						e.entered[side] = make(map[int64]bool)
-					}
-					e.entered[side][way] = true
-				}
-			}
-		}
-	}
 	if !warnable(a) || len(a.refused) == 0 {
 		return
 	}
@@ -92,31 +76,6 @@ func (e *legEvidence) avoidable(leg Leg) bool {
 		}
 		return true
 	})
-}
-
-// Even when the exclusions miss the run, the provider can move an
-// end onto another road. An exclusion answer must still use an
-// established entrance at each end with a known admitted run.
-func (e *legEvidence) preservesEntrances(a answer) bool {
-	for side, end := range [2]int{0, len(a.edges) - 1} {
-		if ways := e.entered[side]; len(ways) != 0 && !ways[a.edges[end].WayID] {
-			return false
-		}
-	}
-	return true
-}
-
-// Any exclusion can snap to an entered location's private run.
-// Check with the provider that will actually route this request.
-// Ordinary retries and warning searches use different snapping
-// from discovery, even when excluding the same point.
-func (e *legEvidence) keepsRuns(ways [][]int64) bool {
-	for _, ids := range ways {
-		if len(ids) == 0 || slices.ContainsFunc(ids, func(id int64) bool { return id <= 0 || e.runWays[id] }) {
-			return false
-		}
-	}
-	return true
 }
 
 // Compare paths only after avoidance. Two answers can converge on the same
@@ -164,12 +123,18 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 		}
 	}
 
-	// Providers can omit a viable alternative. Try leaving out one edge
-	// at a time until a different checked path survives. Each probe is
-	// independent. No path here says nothing about access or warnings.
-	if len(legs) == 1 {
-		for _, edge := range legs[0].Edges {
-			if known.runWays[edge.WayID] || !slices.ContainsFunc(edge.Shape, func(pt Point) bool { return pt != edge.Shape[0] }) {
+	// Probe each original choice until two clean paths survive. Two
+	// warnings are not sufficient: a later exit may avoid a marking
+	// on an admitted run without adding another. Snapshot the initial
+	// choices because consider can delete a dominated warning in place.
+	enough := func() bool { return len(legs) > 1 && !legs[0].Warned }
+	probed := make(map[Point]bool)
+	for _, original := range slices.Clone(legs) {
+		if enough() {
+			break
+		}
+		for _, edge := range original.Edges {
+			if !slices.ContainsFunc(edge.Shape, func(pt Point) bool { return pt != edge.Shape[0] }) {
 				continue
 			}
 			if err := ctx.Err(); err != nil {
@@ -178,7 +143,12 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 			// Retain the discovery exclusion while routing around markings
 			// encountered on the detour. Only consider's separate, ordinary
 			// access search can establish that a warning is justified.
-			avoid := avoidance{points: []Point{onEdge(edge)}}
+			point := onEdge(edge)
+			if probed[point] {
+				continue
+			}
+			probed[point] = true
+			avoid := avoidance{points: []Point{point}}
 			for attempt := 0; attempt <= p.avoidUpTo; attempt++ {
 				a, err := via.probe(avoid.points)
 				if errors.Is(err, errUnproven) {
@@ -194,11 +164,11 @@ func (p *Planner) generalLegs(ctx context.Context, i int, ends legEnds, via prov
 				if err := consider(a); err != nil {
 					return nil, err
 				}
-				if len(legs) > 1 || avoid.add(a.places) == 0 {
+				if enough() || avoid.add(a.places) == 0 {
 					break
 				}
 			}
-			if len(legs) > 1 {
+			if enough() {
 				break
 			}
 		}

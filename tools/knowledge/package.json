@@ -1,0 +1,11 @@
+{
+  "name": "turfgps-knowledge",
+  "private": true,
+  "dependencies": {
+    "@google-cloud/spannercg": "0.1.19"
+  },
+  "optionalDependencies": {
+    "node-linux-x64": "26.15.1",
+    "node-win-x64": "26.15.1"
+  }
+}

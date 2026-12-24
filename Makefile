@@ -1,6 +1,6 @@
 # TurfGPS — the gate and build targets, for a human on a host with make.
 #
-# Agents run every gate through `scripts/team/gates.sh` (#210), which decides
+# Run every gate through `scripts/team/gates.sh` (#210), which decides
 # which gates a change owes and runs these same commands directly, because the
 # reference host has no make. A recipe changed here is changed there in the same
 # commit. Neither file is copied into an agent prompt: ten copies of these
@@ -66,7 +66,7 @@ IMAGE   ?= turfgps-service:dev
         web-install web-build web-lint web-test
 
 help:
-	@echo 'TurfGPS — agents run scripts/team/gates.sh, which decides the gates a change owes.'
+	@echo 'TurfGPS — run scripts/team/gates.sh, which decides the gates a change owes.'
 	@echo ''
 	@echo '  make gates   fmt, vet, lint, test and build, all from $(GO_DIR)/'
 	@echo '  make d8-claims  does anything restate the root-run model instead of citing it'
@@ -132,13 +132,7 @@ d8-claims:
 	@bash scripts/gates/tests/d8-root-run-claims-recall.sh
 	@bash scripts/gates/d8-root-run-claims.sh
 
-# No agent definition or skill grows past its byte baseline (#207), and the set
-# stays under its total cap (#210). It runs on every `scripts/team/gates.sh`
-# pass; what it counts, and how a file may grow, are the script's header. Kept
-# out of `gates` for the reason the `d8-claims` comment gives. The per-file
-# falsifier — one file grown by a byte fails it, one shrunk passes — was re-run
-# by hand in the PR that closed #207; the cap's is
-# `scripts/gates/tests/size-ratchet-cap.sh`.
+# Bound automatic instructions. Keep reference documents on demand.
 size-ratchet:
 	@bash scripts/gates/size-ratchet.sh
 

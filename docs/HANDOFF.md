@@ -1,6 +1,6 @@
 # Session handoff
 
-Written 31 July 2026 to carry context between machines. Read this first if you are starting fresh on this project.
+Historical handoff from 31 July 2026. Start with [AGENTS.md](../AGENTS.md) and [the operating guide](TEAM.md).
 
 **Amended 10 August 2026.** Section 6 is history: the corpus is stocked and the board carries its stories — `docs/README.md § Current state` is the live picture. The agent organization now runs under `ADR-0001` and `DELIVERY.md`: reviewers convene by registry, ordinary ambiguity is decided under a precedence ladder and logged, and only escalation-qualifying questions reach the Owner. **Amended 8 October 2026:** that organization was replaced by the six-agent team in `docs/TEAM.md`, under `ADR-0005`; the ladder and the escalation rule survive.
 

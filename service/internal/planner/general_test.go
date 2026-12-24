@@ -459,7 +459,7 @@ func TestGeneralRoutesShareEvidenceAcrossRepeatedPairs(t *testing.T) {
 		}
 		return ways, nil
 	}}
-	p, err := New(routing, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
+	p, err := New(returnViaEntrance{routing}, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,5 +534,113 @@ func TestGeneralRoutesGuardWarningSearch(t *testing.T) {
 				t.Fatalf("got %d routes after %d requests, want refusal before narrowing after two requests: %v", len(got), len(n.asked), err)
 			}
 		})
+	}
+}
+
+func TestGeneralRoutesFinishWarningSearch(t *testing.T) {
+	t.Parallel()
+	for _, native := range []bool{false, true} {
+		table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7), barriers: barrierOn(9, 8)}
+		n := &network{table: table, connections: [][]int64{{7, 1, 9, 3}, {7, 2, 8, 5, 3}, {7, 2, 9, 4}}}
+		var routing RoutingProvider = n
+		if native {
+			routing = routeBatchWithExclusions{n}
+		}
+		p, err := New(routing, copyHeld, twoExits{table}, clearAccess{}, endsAnywhere, AvoidUpTo(3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := p.GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+		if err != nil || len(got) != 2 {
+			t.Fatalf("native=%v: %d routes, want two: %v", native, len(got), err)
+		}
+		seen := map[int64]bool{}
+		for _, j := range got {
+			leg := j.Legs[0]
+			if !leg.Warned || len(leg.Marked) != 2 || leg.Marked[0].OSMID != 7 {
+				t.Fatalf("native=%v: avoidable marking on %v: %v", native, wayIDs(leg.Edges), named(leg))
+			}
+			seen[leg.Marked[1].OSMID] = true
+		}
+		if !seen[50] || !seen[60] {
+			t.Fatalf("native=%v: gates %v, want 50 and 60", native, seen)
+		}
+	}
+}
+
+// Return two options. The third is only found by probing a later edge.
+type routeBatchWithExclusions struct{ *network }
+
+func (b routeBatchWithExclusions) Routes(ctx context.Context, from, to Point) ([]Route, error) {
+	all, err := knownExits(b).Routes(ctx, from, to)
+	return all[:2], err
+}
+
+func TestGeneralRoutesKeepLeastEntrance(t *testing.T) {
+	t.Parallel()
+	for _, spill := range []bool{true, false} {
+		m := &tableFake{marked: map[int64]bool{7: true, 8: true}, run: func(w []Edge) (RunMeasure, error) {
+			v := 100.
+			if w[len(w)-1].WayID == 7 {
+				v = 300
+			}
+			return RunMeasure{EntrySegment: 1, Marked: v, Least: 100, LeastWays: []int64{8}}, nil
+		}}
+		n := &network{table: m, connections: [][]int64{{8, 7, 2}, {8, 1, 2}, {4}}}
+		if spill {
+			n.spill = map[int64][]int64{7: {8}}
+		}
+		got, err := plannerOn(t, n, m, AvoidUpTo(3)).GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+		if spill {
+			if !errors.Is(err, ErrCrossesMarking) || len(got) != 0 || len(n.asked) != 1 {
+				t.Errorf("spill returned %d routes after %d requests: %v", len(got), len(n.asked), err)
+			}
+		} else if err != nil || len(got) != 1 || !slices.Equal(wayIDs(got[0].Legs[0].Edges), []int64{8, 1, 2}) {
+			t.Errorf("expected a single retry via 8: %d routes, %v", len(got), err)
+		}
+	}
+}
+
+func TestGeneralRoutesNativeAndProbeEntrances(t *testing.T) {
+	t.Parallel()
+	for _, native := range []bool{true, false} {
+		for _, tc := range []struct {
+			other, node int64
+			want        int
+		}{{2, 0, 1}, {8, 101, 1}, {8, 100, 2}} {
+			m := &tableFake{marked: map[int64]bool{7: true, 8: true}, run: func(w []Edge) (RunMeasure, error) {
+				node := int64(100)
+				if w[0].WayID == 8 {
+					node = tc.node
+				}
+				return RunMeasure{Entry: node, Marked: 1, Least: 1, LeastWays: []int64{w[0].WayID}}, nil
+			}}
+			n := &network{table: m, connections: [][]int64{{7, 1}, {tc.other, 3}}}
+			var routing RoutingProvider = n
+			if native {
+				routing = knownExits{n}
+			}
+			got, err := plannerOn(t, routing, m).GeneralRoutes(t.Context(), Request{Origin: home, Destination: shops})
+			if err != nil || len(got) != tc.want || got[0].Legs[0].Edges[0].WayID != 7 {
+				t.Errorf("native=%v way=%d node=%d: %d routes, want %d: %v", native, tc.other, tc.node, len(got), tc.want, err)
+			}
+		}
+	}
+}
+
+// The reverse leg must end on home's driveway, not start on it.
+type returnViaEntrance struct{ *saying }
+
+func (r returnViaEntrance) Route(ctx context.Context, from, to Point, avoid []Point) (Route, error) {
+	return viaDriveway{r.network}.Route(ctx, from, to, avoid)
+}
+
+func TestGeneralRoutesRejectConflictingAdjacentEntrances(t *testing.T) {
+	t.Parallel()
+	table := &tableFake{marked: map[int64]bool{7: true}, run: admitted(1, 7)}
+	n := &network{table: table, connections: [][]int64{{7, 1}}}
+	got, err := plannerOn(t, n, table).GeneralRoutes(t.Context(), Request{Origin: home, Intermediates: []Point{shops}, Destination: home})
+	if !errors.Is(err, ErrAccessUnchecked) || len(got) != 0 {
+		t.Fatalf("got %d journeys with inconsistent entrances: %v", len(got), err)
 	}
 }

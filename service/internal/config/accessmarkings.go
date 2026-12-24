@@ -83,7 +83,7 @@ const (
 // Each rounding is counted whole, though step 4 re-rounds a value step 3 left
 // on its own grid: crediting that would rest on floating-point reasoning no
 // source states, and leaving it uncredited errs upward, the strict direction.
-// The most a node is moved on either axis is their sum, nodeDisplacementDegrees.
+// The most a node is moved on either axis is their sum, NodeDisplacementDegrees.
 //
 // FROM DEGREES TO METRES, AT EVERY LATITUDE. PostGIS measures the tolerance on
 // geography (`access_crossings`, `migrations/0003_access_markings.sql`,
@@ -103,7 +103,7 @@ const (
 // vertex V. A node moved by at most d degrees on each axis therefore lies within
 // √2·c·d·π/180 metres of the shape, at any latitude and longitude, and that is
 // the floor.
-const BarrierToleranceFloorMetres = math.Sqrt2 * wgs84PolarRadiusOfCurvatureMetres * nodeDisplacementDegrees * math.Pi / 180
+const BarrierToleranceFloorMetres = math.Sqrt2 * wgs84PolarRadiusOfCurvatureMetres * NodeDisplacementDegrees * math.Pi / 180
 
 // The precisions of the floor's derivation, each a quantum in degrees, cited
 // on BarrierToleranceFloorMetres. A deployment of another Valhalla version
@@ -114,7 +114,9 @@ const (
 	tileShapeQuantumDegrees = 1e-6 // step 3: rounded
 	legShapeQuantumDegrees  = 1e-6 // step 4: rounded
 
-	nodeDisplacementDegrees = osmiumQuantumDegrees + osmNodeQuantumDegrees/2 +
+	// NodeDisplacementDegrees bounds each coordinate through all four
+	// steps above, including the final encoding of a trimmed shape.
+	NodeDisplacementDegrees = osmiumQuantumDegrees + osmNodeQuantumDegrees/2 +
 		tileShapeQuantumDegrees/2 + legShapeQuantumDegrees/2
 )
 

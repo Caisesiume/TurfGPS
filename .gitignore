@@ -4,6 +4,11 @@
 # None of this belongs in git; all of it is reproducible from a documented source.
 /data/
 
+# Local code graph and client-specific configuration
+/.turfgps-index/
+/.codex/
+/.agents/
+
 # Go
 /bin/
 *.exe
