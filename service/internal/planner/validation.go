@@ -3,6 +3,8 @@ package planner
 import (
 	"context"
 	"errors"
+	"math"
+	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
@@ -13,6 +15,9 @@ import (
 type AccessConnection struct {
 	From StoppingPosition
 	To   Point
+	// Only a connected walk with an explicitly unavailable profile may use the fallback.
+	Profile            []WalkSegment
+	ProfileUnavailable bool
 }
 
 type ValidateAccess func(context.Context, corridor.Zone, StoppingPosition) (AccessValidation, error)
@@ -61,7 +66,14 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 	}
 	c.uncertainty = AccessUncertainty{UnmappedApproach: !v.Terrain.MappedTerrain, IncompleteProfile: walking && !v.Terrain.CompleteProfile}
 	c.confidence = checks.Labels.Uncertain
-	if v.Class != required || !v.Drivable || v.Connection == nil || v.Connection.From != pos || v.Connection.To != target {
+	if !v.Drivable || v.Connection == nil || v.Connection.From != pos || v.Connection.To != target {
+		return nil
+	}
+	if walking && (v.Class == required || v.Class == AccessUncertain) && !v.Terrain.CompleteProfile {
+		c.fallbackWalk = checks.Walking.fallback(v.Connection, v.Terrain)
+		return nil
+	}
+	if v.Class != required {
 		return nil
 	}
 	if !walking && (v.DirectWayID != road.WayID || !v.LevelsCompatible || !v.BarrierFree) {
@@ -71,7 +83,15 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 		return nil
 	}
 
-	stop, err := checks.Price(ctx, c.Zone(), pos, required)
+	var walk time.Duration
+	if walking {
+		var ok bool
+		walk, ok = checks.Walking.roundTrip(v.Connection.Profile)
+		if !ok || v.Connection.ProfileUnavailable {
+			return nil
+		}
+	}
+	stop, err := checks.BasePrice(ctx, c.Zone(), pos, required)
 	if err != nil {
 		return err
 	}
@@ -81,6 +101,10 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 	if stop.Uncertainty != (AccessUncertainty{}) {
 		return errors.New("priced stop contradicts supported terrain evidence")
 	}
+	if stop.Time <= 0 || stop.Time > math.MaxInt64-walk {
+		return errors.New("invalid or overflowing stop time")
+	}
+	stop.Time += walk
 	estimate, err := NewAccessEstimate(stop, level)
 	if err != nil {
 		return err

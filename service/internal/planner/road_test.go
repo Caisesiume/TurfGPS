@@ -56,7 +56,7 @@ func TestStoppingRoadRefusals(t *testing.T) {
 					retried = true
 					return StopFeature{}, nil, nil
 				}
-				checks.Price = func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error) {
+				checks.BasePrice = func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error) {
 					t.Fatal("priced refused road")
 					return Stop{}, nil
 				}
