@@ -1,11 +1,6 @@
----
-name: safety-path-checklist
-description: Read before implementing or reviewing access classification, stop selection, routing exclusions, time budgeting or their constants in TurfGPS.
----
-
 # Safety-Path Checklist
 
-Safety paths include access classification, stop-position selection, routing exclusions, the time ceiling and their constants. Every such diff requires `safety-sentinel` and Owner review (`team-protocol § Escalation and human judgement`).
+Safety paths include access classification, stop-position selection, routing exclusions, the time ceiling and their constants. Require independent safety review and follow [the Owner decision rules](../TEAM.md#delivery-and-safeguards).
 
 ## The measure of success
 

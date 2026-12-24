@@ -1,8 +1,3 @@
----
-name: postgis-migration-protocol
-description: Use for any TurfGPS schema or DDL work on self-hosted PostgreSQL/PostGIS, including the first migration.
----
-
 # PostGIS Migration Protocol
 
 `Architecture.md § D4` assigns synced zones, OSM features and stored plans to one store. `Architecture.md § The schema` proposes the synced zone table and `PlanStore` schema. Review every migration from the first. Verify inherited assumptions on this stack.

@@ -39,9 +39,10 @@ root, and the Go service is one peer directory among several.
 | `service/` | the Go service — one module, `github.com/Caisesiume/TurfGPS/service` |
 | `web/` | the client of `Architecture.md § D2` — a Vite + React build to static files |
 | `migrations/` | the DDL for the PostgreSQL/PostGIS store of `Architecture.md § D4` |
-| `scripts/` | shell utilities for the team and the agent loop, and the gates — `TEAM.md § Scripts` |
-| `.github/` | the CI workflow that runs `scripts/team/gates.sh` on every pull request, and the jobs that run tests against a real PostGIS and a real Valhalla — `TEAM.md § Scripts` |
-| `.claude/` | the agent library — the agent definitions and the skills |
+| `scripts/` | local and CI checks, database verification, guarded reviews and merges |
+| `.github/` | CI runs the project gates, PostGIS and Valhalla tests |
+| `tools/knowledge/` | local SpannerCG and document lookup, described in `docs/TEAM.md` |
+| `docs/archive/` | retired instructions outside discovery |
 | `Makefile` | the gate recipes, which `scripts/team/gates.sh` runs directly where there is no `make` |
 
 `bin/` appears on a machine that has built the service and is not in the

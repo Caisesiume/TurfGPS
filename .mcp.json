@@ -1,5 +1,9 @@
 {
   "mcpServers": {
+    "turfgps": {
+      "command": "node",
+      "args": ["tools/knowledge/lookup.cjs", "serve"]
+    },
     "github": {
       "type": "http",
       "url": "https://api.githubcopilot.com/mcp/",

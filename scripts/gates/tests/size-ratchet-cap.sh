@@ -15,10 +15,10 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)" || TMP=''
 [ -n "$TMP" ] && [ -d "$TMP" ] || { echo 'FAIL  mktemp -d gave no directory'; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/scripts/gates" "$TMP/.claude/agents" "$TMP/.claude/skills/s"
+mkdir -p "$TMP/scripts/gates" "$TMP/.claude/agents"
 cp "$DIR/../size-ratchet.sh" "$TMP/scripts/gates/size-ratchet.sh"
-head -c 100 /dev/zero | tr '\0' 'a' > "$TMP/.claude/agents/a.md"
-head -c 50  /dev/zero | tr '\0' 'b' > "$TMP/.claude/skills/s/SKILL.md"
+head -c 100 /dev/zero | tr '\0' 'a' > "$TMP/AGENTS.md"
+head -c 50  /dev/zero | tr '\0' 'b' > "$TMP/CLAUDE.md"
 
 fails=0
 case_() { # case_ <label> <expected-rc> <expected-substring> <baseline rows...>
@@ -32,7 +32,7 @@ case_() { # case_ <label> <expected-rc> <expected-substring> <baseline rows...>
     fails=$((fails + 1))
   fi
 }
-A='100 .claude/agents/a.md fixture'; S='50 .claude/skills/s/SKILL.md fixture'
+A='100 AGENTS.md fixture'; S='50 CLAUDE.md fixture'
 
 case_ "within every row and the cap: clean"       0 "within its cap"   '150 (total) cap' "$A" "$S"
 case_ "the cap exactly met: clean"                0 "cap 150"          '150 (total) cap' "$A" "$S"
