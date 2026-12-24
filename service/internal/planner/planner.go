@@ -229,6 +229,7 @@ type Request struct {
 	// Required at the user-facing boundary. Plan and GeneralRoutes also
 	// serve callers that only need the road route.
 	AdditionalTimeLimit TimeLimit
+	MaximumWalk         WalkingLimit
 }
 
 // Journey is a planned journey.

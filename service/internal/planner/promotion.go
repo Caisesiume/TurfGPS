@@ -31,11 +31,12 @@ type SelectCandidates func(ctx context.Context, route Journey, zones []corridor.
 // Promotion is the work admitted to full evaluation for one checked road.
 // CapBound records an actual reduction on this road (FR-065).
 type Promotion struct {
-	direct   DirectTolerance
-	stopping StoppingRoadPolicy
-	Route    Journey
-	Zones    []corridor.Zone
-	CapBound bool
+	direct      DirectTolerance
+	stopping    StoppingRoadPolicy
+	maximumWalk WalkingLimit
+	Route       Journey
+	Zones       []corridor.Zone
+	CapBound    bool
 }
 
 // Promote applies FR-064 after each road's leg corridors have been united.
@@ -65,7 +66,7 @@ func (p *Planner) Promote(ctx context.Context, req Request, choose SelectCandida
 				return nil, fmt.Errorf("promoting candidates on route %d: %w", i, err)
 			}
 		}
-		out[i] = Promotion{stopping: p.stopping, direct: p.direct, Route: road.Route, Zones: zones, CapBound: reduced}
+		out[i] = Promotion{maximumWalk: req.MaximumWalk, stopping: p.stopping, direct: p.direct, Route: road.Route, Zones: zones, CapBound: reduced}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -68,6 +68,9 @@ type Stop struct {
 	Time time.Duration
 
 	Uncertainty AccessUncertainty
+	// Classification evidence for checking a user limit on a later request.
+	access   AccessClass
+	outbound float64
 }
 
 // Alternative is a journey alternative: the journey as it would be driven,

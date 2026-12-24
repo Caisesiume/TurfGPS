@@ -77,9 +77,10 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // runs. BasePrice supplies all stop time except walking, including car
 // exit and entry for park-and-walk. The planner adds walking exactly once.
 type AccessChecks struct {
-	Walking    WalkingModel
-	roadPolicy StoppingRoadPolicy
-	Road       func(context.Context, StoppingPosition) (StoppingRoad, error)
+	Walking     WalkingModel
+	roadPolicy  StoppingRoadPolicy
+	maximumWalk WalkingLimit
+	Road        func(context.Context, StoppingPosition) (StoppingRoad, error)
 	// WalkingPosition searches for a different established place to stop.
 	// Return no point when there is no alternative.
 	WalkingPosition func(context.Context, corridor.Zone, StoppingPosition) (StopFeature, *Point, error)
@@ -100,6 +101,7 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 	}
 	checks.tolerance = p.direct
 	checks.roadPolicy = p.stopping
+	checks.maximumWalk = p.maximumWalk
 	if checks.roadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
 		return nil, errors.New("incomplete access checks")
 	}

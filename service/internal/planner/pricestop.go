@@ -41,7 +41,11 @@ func PriceStop(at Point, zone int32, c StopComponents, player *ownership.Player,
 		total += d
 	}
 
-	return Stop{At: at, Zone: zone, Time: total}, nil
+	access := AccessDirectRoad
+	if c.ParkAndWalk != nil {
+		access = AccessParkAndWalk
+	}
+	return Stop{At: at, Zone: zone, Time: total, access: access}, nil
 }
 
 // CalculationSpecification.md § Rank-to-takeover-time table. Generated in
