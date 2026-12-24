@@ -110,11 +110,14 @@ curation. The fastest road remains the reference throughout. Nothing
 surviving the ceiling check means an empty offer. HTTP currently serves
 the ordinary journey only.
 
-**Access classification (#77).** `Promotion.ClassifyAccess` in
-`internal/planner/classification.go` pairs each promoted zone with a
-single access class on that road. The caller supplies the classifications.
-Missing or unrecognized results stay uncertain. This step does not
-establish a stopping position or price a stop.
+**Access classification (#77, #78, #98).** `Promotion.ClassifyAccess` in
+`internal/planner/classification.go` takes road-specific `AccessChecks`.
+The caller supplies mapped feature evidence, exclusions and estimates.
+`stopfeature.go` identifies the feature kinds in *What establishes a
+stopping position* in the specification. A completed direct or walking
+classification carries that position and an `AccessEstimate` with the
+priced stop and the deployment's confidence label. The OSM feature source
+and confidence gate are separate work.
 
 **Candidate promotion (#74, #75).** `Planner.Promote` in
 `internal/planner/promotion.go` takes each route's deduplicated corridor set
