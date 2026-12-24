@@ -108,6 +108,10 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	if v.Class != required || level == checks.Labels.Uncertain {
 		return nil
 	}
+	if walking && !checks.maximumWalk.allows(c.walk.OutboundMetres) {
+		c.class = AccessExcluded
+		return nil
+	}
 	walk := c.walk.RoundTrip
 	stop, err := checks.BasePrice(ctx, c.Zone(), pos, required)
 	if err != nil {
@@ -123,6 +127,8 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		return errors.New("invalid or overflowing stop time")
 	}
 	stop.Time += walk
+	stop.access = required
+	stop.outbound = c.walk.OutboundMetres
 	estimate, err := NewAccessEstimate(stop, level)
 	if err != nil {
 		return err

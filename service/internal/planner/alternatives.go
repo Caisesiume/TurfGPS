@@ -40,7 +40,11 @@ func (p *Planner) Alternatives(ctx context.Context, req Request, selectStops OnR
 		return nil, err
 	}
 	return p.buildAlternatives(ctx, load, bases, func(ctx context.Context, _ int, road Journey) ([]Stop, error) {
-		return selectStops(ctx, road)
+		stops, err := selectStops(ctx, road)
+		if err != nil {
+			return nil, err
+		}
+		return req.MaximumWalk.admit(stops)
 	})
 }
 
