@@ -124,37 +124,53 @@ func (l *AccessConnection) joinsCar() bool {
 	return a != nil && a.From == l.From.At && a.To == *l.WalkStart
 }
 
-// A route vertex can belong to two edges. Verify both, including the
-// opposite leg at an intermediate destination.
-func (s *DrivingStop) onRoute(base Journey, leg, vertex int) bool {
-	l := base.Legs[leg]
-	if vertex == 0 && leg > 0 && !s.arrival(base.Legs[leg-1]) {
-		return false
+// joinEdges retains repeated coordinates. Treat the entire run at the
+// stop as one visit, checking every touching way, including both moving
+// edges. Point-only edges cannot establish arrival or departure.
+func (s *DrivingStop) visit(l Leg, vertex int) (arrived, departed, valid bool) {
+	if s == nil || vertex < 0 || vertex >= len(l.Shape) || l.Shape[vertex] != s.At {
+		return false, false, false
 	}
-	if vertex == len(l.Shape)-1 && leg+1 < len(base.Legs) && !s.departure(base.Legs[leg+1]) {
-		return false
+	lo, hi := vertex, vertex
+	for lo > 0 && l.Shape[lo-1] == s.At {
+		lo--
 	}
-	matched := false
+	for hi+1 < len(l.Shape) && l.Shape[hi+1] == s.At {
+		hi++
+	}
+	start := 0
 	for _, e := range l.Edges {
-		if vertex < 0 {
-			break
+		end := start + len(e.Shape) - 1
+		if end <= start || (start <= hi && end >= lo && !s.permitsStop(s.At, e.WayID)) {
+			return false, false, false
 		}
-		if vertex < len(e.Shape) {
-			if !s.permitsStop(e.Shape[vertex], e.WayID) {
-				return false
-			}
-			matched = true
-		}
-		vertex -= len(e.Shape) - 1
+		start = end
 	}
-	return matched
+	return lo > 0, hi+1 < len(l.Shape), start > 0 && start == len(l.Shape)-1
+}
+
+// A visit may span intermediate destinations. Only journey endpoints
+// can lack one direction of travel.
+func (s *DrivingStop) onRoute(base Journey, leg, vertex int) bool {
+	before, after, ok := s.visit(base.Legs[leg], vertex)
+	for i := leg - 1; ok && !before && i >= 0; i-- {
+		l := base.Legs[i]
+		before, _, ok = s.visit(l, len(l.Shape)-1)
+	}
+	for i := leg + 1; ok && !after && i < len(base.Legs); i++ {
+		_, after, ok = s.visit(base.Legs[i], 0)
+	}
+	return ok && (before || after)
 }
 
 func (s *DrivingStop) arrival(in Leg) bool {
-	return len(in.Shape) > 0 && len(in.Edges) > 0 && s.permitsStop(in.Shape[len(in.Shape)-1], in.Edges[len(in.Edges)-1].WayID)
+	arrived, _, ok := s.visit(in, len(in.Shape)-1)
+	return ok && arrived
 }
+
 func (s *DrivingStop) departure(out Leg) bool {
-	return len(out.Shape) > 0 && len(out.Edges) > 0 && s.permitsStop(out.Shape[0], out.Edges[0].WayID)
+	_, departed, ok := s.visit(out, 0)
+	return ok && departed
 }
 
 func (l *AccessConnection) linkedTo(car *DrivingStop) bool {

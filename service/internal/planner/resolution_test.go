@@ -28,8 +28,9 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 	foot := northBy(tol.metres)(car)
 	target := northBy(tol.metres * 4)(car)
 	zone := corridor.Zone{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}
-	for _, tc := range []string{"parallel footway", "junction", "refused junction", "unknown limit", "unconnected ways", "wrong road", "missing connection", "steep connection", "disconnected footway", "different arrival", "different departure", "unresolved", "too far"} {
+	for _, tc := range []string{"parallel footway", "junction", "refused junction", "hidden arrival", "hidden departure", "unknown limit", "unconnected ways", "wrong road", "missing connection", "steep connection", "disconnected footway", "different arrival", "different departure", "unresolved", "too far"} {
 		t.Run(tc, func(t *testing.T) {
+			refused := tc == "refused junction" || tc == "hidden arrival" || tc == "hidden departure"
 			resolves, legs := 0, 0
 			engine := splitEngine{resolve: func(pos StoppingPosition) *DrivingStop {
 				resolves++
@@ -42,7 +43,7 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 				if tc == "too far" {
 					return &DrivingStop{At: target, WayID: 42}
 				}
-				if tc == "junction" || tc == "refused junction" || tc == "unknown limit" {
+				if tc == "junction" || refused || tc == "unknown limit" {
 					return &DrivingStop{At: car, WayID: 42, NodeID: 8, JoinedWays: []int64{42, 2}}
 				}
 				if tc == "wrong road" {
@@ -70,8 +71,21 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 					t.Fatal("drive not routed to or from the resolved point")
 				}
 				way := int64(42)
-				if tc == "junction" || tc == "refused junction" || tc == "unknown limit" || tc == "unconnected ways" {
+				if tc == "junction" || refused || tc == "unknown limit" || tc == "unconnected ways" {
 					way = 2
+				}
+				pad := Edge{WayID: 42, Shape: []Point{car, car}}
+				switch tc {
+				case "hidden arrival":
+					if to == car {
+						return Route{Edges: []Edge{{WayID: 2, Shape: []Point{from, car}}, pad}, Duration: time.Minute}, nil
+					}
+					way = 42
+				case "hidden departure":
+					if from == car {
+						return Route{Edges: []Edge{pad, {WayID: 2, Shape: []Point{car, to}}}, Duration: time.Minute}, nil
+					}
+					way = 42
 				}
 				return Route{Edges: lineOf(from, to, []int64{way}), Duration: time.Minute}, nil
 			})
@@ -96,7 +110,7 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 				}
 				r.WayID = pos.DrivingWayID
 				if r.WayID == 2 {
-					if tc == "refused junction" {
+					if refused {
 						r.ClassAdmitted = false
 					}
 					if tc == "unknown limit" {
@@ -147,7 +161,7 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 			if !priced || e.Stop().At != car || !measured || walk.RoundTrip != want || walk.OutboundMetres != join.Metres+path.Metres {
 				t.Fatalf("did not measure from car: %+v", walk)
 			}
-			denied := tc == "refused junction" || tc == "unknown limit"
+			denied := refused || tc == "unknown limit"
 			if denied || tc == "junction" {
 				road := Journey{Legs: []Leg{{Shape: []Point{home, car, target}, Edges: []Edge{{WayID: 2, Shape: []Point{home, car, target}}}}}}
 				err := checkOnRoute(road, []Stop{e.Stop()})
@@ -193,5 +207,44 @@ func TestStopAtCrossingNeedsSharedNode(t *testing.T) {
 	stop.network.admitted = []int64{2}
 	if err := checkOnRoute(road, []Stop{stop}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRepeatedStopCoordinates(t *testing.T) {
+	t.Parallel()
+	end := Point{Latitude: 57, Longitude: 11.2}
+	in := Edge{WayID: 2, Shape: []Point{home, shops}}
+	pad := Edge{WayID: 42, Shape: []Point{shops, shops}}
+	out := Edge{WayID: 2, Shape: []Point{shops, end}}
+	leg := func(edges ...Edge) Leg {
+		shape, err := joinEdges(edges)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Leg{Edges: edges, Shape: shape}
+	}
+	for name, legs := range map[string][]Leg{
+		"one leg":                {leg(in, pad, pad, out)},
+		"waypoint":               {leg(in, pad), leg(pad, out)},
+		"stationary leg":         {leg(in, pad), leg(pad), leg(pad, out)},
+		"arrival only refused":   {leg(in, pad), leg(Edge{WayID: 42, Shape: out.Shape})},
+		"departure only refused": {leg(Edge{WayID: 42, Shape: in.Shape}), leg(pad, out)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			car := &DrivingStop{At: shops, WayID: 42, NodeID: 8, JoinedWays: []int64{42, 2}}
+			stops := []Stop{{At: shops, network: car}}
+			if err := checkOnRoute(Journey{Legs: legs}, stops); !errors.Is(err, ErrStopNotOnRoute) {
+				t.Errorf("refused road hidden by repeated stop: %v", err)
+			}
+			car.admitted = []int64{2}
+			if err := checkOnRoute(Journey{Legs: legs}, stops); err != nil {
+				t.Errorf("admitted junction: %v", err)
+			}
+		})
+	}
+	car := &DrivingStop{At: shops, WayID: 42}
+	still := leg(pad)
+	if car.arrival(still) || car.departure(still) || car.onRoute(Journey{Legs: []Leg{still}}, 0, 0) {
+		t.Error("stationary geometry cannot establish a driving road")
 	}
 }
