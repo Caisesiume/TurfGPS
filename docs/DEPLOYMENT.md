@@ -88,6 +88,12 @@ To enable candidate lookup on checked roads, set these together in the service u
 
 Use positive plain decimals without signs, exponents or redundant leading zeros. The bounds must remain positive, distinct and finite in the zone query's precision. Leaving all four unset disables corridor lookup only. Partial or invalid settings stop startup even without a routing engine.
 
+#### Candidate promotion (#74)
+
+Set `TURFGPS_PROMOTION_CAP` to a positive whole number of zones per road alternative and `TURFGPS_PROMOTION_CAP_ORIGIN` to the record supporting that choice. See [Bounding the candidate set](CalculationSpecification.md#bounding-the-candidate-set). There is no default. An incomplete or invalid pair stops startup. Omitting both leaves ordinary routing and corridor lookup available without promotion.
+
+The cap applies after the planner combines the zones from all legs of one road alternative. A corridor with more zones than the cap requires a candidate selector. No production ranking model is supplied here.
+
 ### What is deployed
 
 Five units, deployed independently — four on one host, and the client on Vercel:
