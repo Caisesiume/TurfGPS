@@ -34,37 +34,37 @@ func (link *AccessConnection) pedestrianAccess() bool {
 	return true
 }
 
-func (checks AccessChecks) walkEvidence(ctx context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+// Check candidate-wide exclusions first. A partial connection must
+// never hide a later path that passes every check.
+func (c *ClassifiedCandidate) validateWalks(ctx context.Context, checks AccessChecks, pos StoppingPosition, target Point) error {
 	if checks.Walk == nil {
-		return AccessValidation{}, errors.New("missing walking validator")
+		return errors.New("missing walking validator")
 	}
-	paths, err := checks.Walk(ctx, z, pos)
+	paths, err := checks.Walk(ctx, c.Zone(), pos)
 	if err != nil {
-		return AccessValidation{}, err
+		return err
 	}
-	var chosen *AccessValidation
-	for i := range paths {
-		if err := ctx.Err(); err != nil {
-			return AccessValidation{}, err
-		}
-		v := &paths[i]
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, v := range paths {
 		if v.Class == AccessExcluded {
-			return *v, nil
-		}
-		if chosen == nil && v.Connection.pedestrianAccess() {
-			chosen = v
+			c.class = AccessExcluded
+			return nil
 		}
 	}
-	if chosen != nil {
-		return *chosen, nil
+	for i, v := range paths {
+		trial := ClassifiedCandidate{zone: c.zone}
+		if err := trial.validateEvidence(ctx, checks, pos, target, StoppingRoad{}, v, true); err != nil {
+			return err
+		}
+		if trial.Class() == AccessParkAndWalk {
+			*c = trial
+			return nil
+		}
+		if i == 0 || trial.walk.RoundTrip > 0 || (trial.fallbackWalk > 0 && c.walk.RoundTrip == 0) {
+			*c = trial
+		}
 	}
-	// No verified connection. Preserve available terrain evidence for
-	// disclosure, but never feed an unchecked path to either price model.
-	if len(paths) != 0 {
-		v := paths[0]
-		v.Class = AccessUncertain
-		v.Connection = nil
-		return v, nil
-	}
-	return AccessValidation{}, nil
+	return nil
 }

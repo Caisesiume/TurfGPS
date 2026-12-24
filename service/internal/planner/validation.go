@@ -47,23 +47,30 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 		return errors.New("invalid zone coordinate")
 	}
 	walking := forceWalk || !checks.tolerance.within(pos.At, target)
-	validate, required := checks.Direct, AccessDirectRoad
 	if walking {
-		validate, required = checks.walkEvidence, AccessParkAndWalk
+		return c.validateWalks(ctx, checks, pos, target)
 	}
-	if validate == nil {
-		return errors.New("missing validator for selected access regime")
+	if checks.Direct == nil {
+		return errors.New("missing direct validator")
 	}
-	v, err := validate(ctx, c.Zone(), pos)
+	v, err := checks.Direct(ctx, c.Zone(), pos)
 	if err != nil {
 		return err
 	}
+	return c.validateEvidence(ctx, checks, pos, target, road, v, false)
+}
+
+func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks AccessChecks, pos StoppingPosition, target Point, road StoppingRoad, v AccessValidation, walking bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if v.Class == AccessExcluded {
 		c.class = AccessExcluded
 		return nil
+	}
+	required := AccessDirectRoad
+	if walking {
+		required = AccessParkAndWalk
 	}
 	if walking && v.Connection != nil && v.Connection.Unmapped != nil {
 		v.Terrain.MappedTerrain = false
@@ -81,7 +88,7 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 		if v.Class != required && v.Class != AccessUncertain {
 			return nil
 		}
-		if !v.Connection.reachesTarget() || !v.Terrain.ConnectedPath {
+		if !v.Connection.pedestrianAccess() || !v.Connection.reachesTarget() || !v.Terrain.ConnectedPath {
 			return nil
 		}
 		if !v.Terrain.CompleteProfile {

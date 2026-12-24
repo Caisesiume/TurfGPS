@@ -59,3 +59,43 @@ func TestPedestrianWayAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestPartialWalkCannotMaskUsableAlternative(t *testing.T) {
+	t.Parallel()
+	tol := testDirectTolerance(t)
+	target := northBy(tol.metres * 4)(shops)
+	half := northBy(tol.metres * 2)(shops)
+	p := Promotion{stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
+	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
+	for _, order := range []string{"partial first", "complete first", "independent exclusion"} {
+		t.Run(order, func(t *testing.T) {
+			checks.Walk = func(_ context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
+				barred := supportedAccess(z, pos, AccessParkAndWalk)
+				barred.Connection.Ways[0].PedestriansBarred = true
+				partial := supportedAccess(z, pos, AccessParkAndWalk)
+				partial.Class = AccessUncertain
+				partial.Terrain.ConnectedPath = false
+				partial.Connection.WalkEnd = &half
+				complete := supportedAccess(z, pos, AccessParkAndWalk)
+				if order == "partial first" {
+					return []AccessValidation{barred, partial, complete}, nil
+				}
+				if order == "complete first" {
+					return []AccessValidation{barred, complete, partial}, nil
+				}
+				return []AccessValidation{barred, complete, partial, {Class: AccessExcluded}}, nil
+			}
+			got, err := p.ClassifyAccess(t.Context(), checks)
+			if err != nil || len(got) != 1 {
+				t.Fatal(err)
+			}
+			want := AccessParkAndWalk
+			if order == "independent exclusion" {
+				want = AccessExcluded
+			}
+			if _, priced := got[0].Estimate(); priced != (want == AccessParkAndWalk) || got[0].Class() != want {
+				t.Fatalf("class %v, priced %v", got[0].Class(), priced)
+			}
+		})
+	}
+}
