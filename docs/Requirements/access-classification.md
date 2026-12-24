@@ -849,9 +849,11 @@ Resolved-by:  #78
 ```
 Statement:    The system shall record a stopping position that the user
               places at a point on the map, or moves to one, as a stopping
-              position the user chose at that point.
+              position the user chose at that point, requiring explicit
+              access confirmation before routing to a restricted option.
 Category:     Access classification
-Source:       SPECIFICATION.md § What establishes a stopping position
+Source:       SPECIFICATION.md § What establishes a stopping position;
+              DESIGN.md § Choosing a stop with uncertain access
 Priority:     SHOULD
 Verification: test — a stop the user places at a point on the map reaches the
               plan as a stopping position the user chose at that point, a
@@ -859,7 +861,8 @@ Verification: test — a stop the user places at a point on the map reaches the
               the old, and a stop the user places at the point of a candidate
               the system offered, or on its marker, reaches the plan as a
               stopping position the user chose while the candidate stays one
-              the system chose
+              the system chose. Check that selecting a restricted location
+              or accepting a zone never initiates routing to that option.
 Acceptance:   given the map on which the journey is entered or reviewed, when
               the user places a stop of their own at a point on it, then the
               plan holds a stopping position the user chose at that point
@@ -871,49 +874,34 @@ Acceptance:   given the map on which the journey is entered or reviewed, when
               at its point or on its marker, then the plan holds a stopping
               position the user chose at that point, and the candidate's own
               position stays one the system chose, accepted or not
+              given a restricted location option, when the driver only
+              selects it, cancels or accepts a zone, then no stop is
+              added by that action and no routing to that option begins
+              given that option, when the driver confirms access and
+              places the stop, then the planner may route to that point
+              as the driver's stop subject to all independent checks,
+              and moving it does not carry confirmation to another point
 Status:       to-build
 Depends-on:   FR-136; FR-138
-Volatility:   open-question — the interaction, where in the flow a stop is
-              placed and how it is drawn, is owed by `DESIGN.md`, which the
-              Owner directed gain it (`DECISIONS.md § RD-073`); no document
-              yet places it in `DESIGN.md § Entering a journey` or
-              `DESIGN.md § Reviewing the recommended route`
+Volatility:   stable — the Owner chose placement and confirmation
+              (`DECISIONS.md § RD-073` and `DECISIONS.md § RD-099`)
 Risk:         Built as an action on an offered candidate, a placement is an
               acceptance under another name: a one-tap "stop here" on a
               candidate reads a stop the system picked as the user's, and
               every record turning on who chose a stop reads it so. Not built,
               a position `SPECIFICATION.md § What establishes a stopping position`
               keeps reachable, a customers-only car park where the driver is
-              a customer, is reachable by no act the product offers. Placed
-              on the marker of a candidate offered along a private service
-              road, a stop the user chose there is driven the road's length
-              along FR-126's run, warned by nothing; FR-138 offers no such
-              candidate, so its marker is never shown.
-Rationale:    The cited section sends a stopping position whose own feature
-              records a restriction to uncertain, "so the user may still place
-              the stop there and have it recorded as user-chosen", and
-              `DESIGN.md § Reviewing zones one at a time` gives a zone two
-              actions, neither of which places a stop. FR-136 holds an offered
-              position the system's however the user accepts it, and the Owner
-              directed that the user be able to place or move a stop of their
-              own on the map (`DECISIONS.md § RD-073`). The third criterion
-              keeps the placement an act on a point: the user's stop at a
-              candidate's point is the user's, as FR-136's second criterion
-              keeps it, and the candidate is not made the user's by it, so
-              the zones the system chose are taken from the placed stop only
-              as FR-137 allows. Moving a placed stop is placing it again, so
-              the old point holds nothing. A placement on a candidate's marker
-              stays in the third criterion because the Owner allows one on a
-              customers-only car park's marker before its restriction reason
-              is known, its uncertainty shown (FR-141,
-              `DECISIONS.md § RD-077`), and it reopens nothing FR-138 closes:
-              no way a car runs along is a position's own feature
-              (`DECISIONS.md § RD-075`), so every marker shown belongs to a
-              position reached along no marked way but its own parking
-              area's, and a stop placed there starts no run along a road.
-              `SHOULD`: every exclusion holds
-              without it, and what it adds is the reach the cited section
-              keeps for a restricted position. No mechanism and no wire shape
-              is named.
+              a customer, is reachable by no act the product offers. Reusing
+              access confirmation at a different point would extend the
+              driver's choice to a place they never confirmed.
+Rationale:    Placement acts on a map point. Accepting a zone acts on a
+              system choice and cannot turn that choice into the driver's
+              (FR-136). The driver can confirm access and place a stop
+              directly on an uncertain option, including a private service
+              road or an independently restricted aisle. No separate pin
+              is needed. The notice stays visible (FR-141). FR-137 still
+              controls which zones may be taken there. FR-126 bounds
+              travel on a marked way and FR-129 governs warned legs.
+              The interaction follows `DECISIONS.md § RD-099`.
 Resolved-by:  #277, #278
 ```

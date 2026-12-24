@@ -1902,12 +1902,11 @@ Risk:         Read as the user's once accepted, the exception becomes the
 Rationale:    The Owner's scope gives "your own stops" a warned route and
               keeps "Stops the app picks itself (zones) behind private roads"
               never offered, since "the app can just pick another zone"
-              (`DECISIONS.md § RD-069`). Nothing said who chose a stop, and
-              `SPECIFICATION.md § What establishes a stopping position` has
-              the user "place the stop there and have it recorded as
-              user-chosen", which an acceptance could be read to satisfy. The
-              offer settles it: the system picked the position, and accepting
-              it judges that pick and places nothing, as
+              (`DECISIONS.md § RD-069`). The system keeps ownership of the
+              candidate when the driver accepts a zone. Only explicit
+              placement creates a separate user stop. At an uncertain
+              restricted place this requires access confirmation
+              (`DECISIONS.md § RD-099`). As before,
               `DESIGN.md § Reviewing zones one at a time` gives a zone two
               actions, accept it or ask for a different zone. A position so
               stays the system's however it reached the plan — recommended,
@@ -2171,39 +2170,23 @@ Risk:         Built as a refusal of service alone, a reserve candidate
               it, is never shown; built over every position behind the marking
               that leg crosses, the planner offers stops deeper into the gated
               site for the user's confirmation to carry.
-Rationale:    The Owner keeps "Stops the app picks itself (zones) behind
-              private roads" never offered, since "the app can just pick
-              another zone" (`DECISIONS.md § RD-069`). FR-127's first
-              criterion and FR-136's refuse to serve such a position, which
-              is not refusing to offer it, and
-              `SPECIFICATION.md § What establishes a stopping position` gives
-              an excluded candidate "no presentation, no reserve, no second
-              look" (`DECISIONS.md § RD-074`). The two are layers: this record
-              keeps the position out of the review, and FR-127 and FR-136
-              keep it out of the plan should it reach the review regardless.
-              The same section sends a restriction recorded on the stopping
-              feature itself to uncertain and not to exclusion, so that "the
-              user may still place the stop there" and a customers-only car
-              park stays reachable; a marking the position's own feature
-              carries is therefore not one it lies behind, which the second
-              criterion tests. The Owner ruled that a road the car drives
-              along is never that feature, and only a dead-end feature such as
-              a parking area can be (`DECISIONS.md § RD-075`): a way is how a
-              car reaches the position, so its marking is one the position
-              lies behind even where the cited section names the way as the
-              establishing feature, and a barrier is never the position's own.
-              The ways within a parking area drawn as an area carry its
-              marking as FR-128 reads it, and are exempt only while they carry
-              it as the parking area's alone, so the usual mapping of a
-              customers-only car park is offered and an aisle marked on its
-              own account, or a car park inside a marked estate, is not. Such
-              a position stays the system's when accepted (FR-136), and
-              FR-140 serves it in no geometry: it is had only where the user
-              places the stop there (FR-139), its uncertainty shown (FR-141);
-              that its stated reason names the restriction is owed to the
-              review batch with the uncertain bucket's other reasons. FR-128
-              has the ways of an area marked only on its enclosing feature
-              read as marked here. The Owner ruled that the route a location
+Rationale:    FR-138 governs what the planner picks for a zone, including
+              replacements and reserves. The Owner keeps those offers off
+              restricted approaches (`DECISIONS.md § RD-069`). FR-127 and
+              FR-136 also prevent serving such a pick on acceptance.
+              A road the car uses and a gate it passes retain their own
+              markings (`DECISIONS.md § RD-075`). Where a parking area's
+              aisles inherit its marking alone, the area itself may still
+              appear as uncertain. An independently marked aisle has no
+              such exemption. FR-128 treats a way inside a marked area as
+              marked even when only the enclosing feature carries the mark.
+              In either case the driver can see the location separately
+              during review and choose to place a stop there under FR-139
+              (`DECISIONS.md § RD-099`). That option offers no zone from
+              the restricted position. Selection grants no access. FR-141
+              keeps the uncertainty visible. FR-143 still withholds parking
+              named by a marked site relation.
+              The Owner ruled that the route a location
               the user entered or placed requires may have zones along it, the
               stop for them on the private stretch the user accepted included,
               with no detour onto another private road
@@ -2266,34 +2249,14 @@ Risk:         Left to the ways between the position and the road, a
               private staff car park with no gate mapped is driven into for a
               stop the system picked, on an acceptance, which is the
               restricted stop the cited section refuses.
-Rationale:    `SPECIFICATION.md § What establishes a stopping position` holds
-              that where the data records a restriction against the feature
-              itself "the feature does not establish a position", sends the
-              position to uncertain "so the user may still place the stop
-              there and have it recorded as user-chosen", and says this
-              paragraph "is what refuses the restricted stop". FR-138 keeps
-              such a position in review as uncertain, and FR-136 holds it the
-              system's once accepted, but neither refuses it on acceptance:
-              FR-127 and FR-128 refuse only a position reached across a
-              marking, which the aisles of one drawn as an area are and the
-              road beside one drawn as a point is not. This record makes the
-              outcome one, and the restrictive one, because the section
-              refuses the system's restricted stop and keeps it reachable
-              only by the user's placement, and because serving both would
-              lift a safety exclusion for a stop the system chose
-              (`DECISIONS.md § RD-078`). The stop is had where the user places
-              one there (FR-139), which the Owner allows on its marker before
-              its restriction reason is stated, its uncertainty shown (FR-141,
-              `DECISIONS.md § RD-077`); the second criterion keeps the record
-              to the offer, so a build that refuses every stop at such a point
-              fails. That the review makes placing, and not accepting, the act
-              on such a candidate, so that accepting it is never a silent
-              loss, is owed with the interaction #278 drafts for `DESIGN.md`
-              and the uncertain bucket's stated reasons. A position the
-              system chose behind a marking is never offered (FR-138), and a
-              way a car runs along is never a parking area's own feature
-              (`DECISIONS.md § RD-075`), so this record reaches only the
-              position on its own marking. No mechanism is named.
+Rationale:    A customers-only car park has the same restriction whether
+              drawn as a point or an area. The service must not drive to
+              either geometry for a stop it chose (`DECISIONS.md § RD-078`).
+              Ordinary acceptance leaves the system's stop unchanged
+              (FR-136). The driver can separately confirm access and place
+              their own stop at the location (FR-139). That choice leaves
+              the uncertainty visible (FR-141) and the driving exclusions
+              intact (`DECISIONS.md § RD-099`).
 Resolved-by:  #276
 ```
 

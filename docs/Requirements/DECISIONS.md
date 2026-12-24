@@ -5358,3 +5358,39 @@ Rung:           n/a — Owner decision on a safety rule. At rung 2,
                 risk of gradual increases.
 Affects:        RD-097, FR-144 AC4 and FR-145 on #301 (PR #306).
 ```
+
+## RD-099 — How can a driver choose a stop where access is uncertain?
+
+```
+Date:           2026-12-25
+Decided-by:     The Owner on #285, relayed at
+                https://github.com/Caisesiume/TurfGPS/issues/285#issuecomment-8049881369
+Question:       Can the driver see and use a restricted place even when
+                the planner may not pick a stop there for a zone?
+Interpretation: Show the location as an optional point during review.
+                Say only “We’re unsure whether you can stop here.”
+                Keep the notice after placement. This covers customer,
+                permit and guest parking, private driveways, restricted
+                service roads, independently marked parking aisles and
+                otherwise public parking behind a restricted gate.
+                Ordinary unrestricted parking needs no blanket warning.
+                Require explicit access confirmation for the selected
+                point before routing to it as the driver's own stop.
+                Selection or acceptance of a zone cannot do this. Cancel
+                leaves the plan alone. Confirmation never transfers to
+                a different point or turns a system pick into a user stop.
+                This supersedes RD-075's implication that a restricted
+                road cannot appear as a location option. The road retains
+                its marking. FR-138 still governs system picks. RD-079
+                still bounds stops along a required warned leg. The
+                independent exclusions, including FR-143, physical
+                passability, the time ceiling and required route warnings
+                still apply. No permission for through travel follows.
+Rung:           n/a — Owner decision on access classification. The earlier
+                specification and RD-075 disagreed on a restricted
+                service road. Separate the location a driver may choose
+                from the stop the optimizer may offer for a zone.
+Affects:        FR-136, FR-138, FR-139, FR-140 and FR-141 on #275 to #278.
+                SPECIFICATION.md § What establishes a stopping position
+                and DESIGN.md § Choosing a stop with uncertain access.
+```

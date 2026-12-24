@@ -172,6 +172,12 @@ The two thresholds governing this — when the coarser controls appear, and how 
 
 Uncertain zones are the reserve the replacement draws on once the confident candidates in an area are exhausted, and accepting one visibly widens the route's time estimate. That behaviour is defined under *Handling the uncertain bucket* in `SPECIFICATION.md`.
 
+### Choosing a stop with uncertain access
+
+In review, show an optional place on the map with one line beside it, **“We’re unsure whether you can stop here.”** Keep that line with the stop after placement. Omit access tags and explanations.
+
+Selecting the place opens **Confirm access and add stop** and **Cancel**. Only the first action places the driver's stop and lets routing to it begin. Cancel or dismissal leaves the plan unchanged. A change of point clears the confirmation. Accepting a zone never confirms access. Keep any required warning about the route itself separate.
+
 ### When replacement runs out
 
 Because exclusions accumulate through a session, it is entirely possible to reach a state where no admissible replacement exists — no confident candidate and no reserve candidate that satisfies the accumulated exclusions and stays inside the time ceiling. The review must define what happens then rather than looping.
