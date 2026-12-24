@@ -13,7 +13,8 @@ function validVisit(value: unknown): value is StopNotice {
 
 function parse(text: string): Report {
   const report: Partial<Report> | null = JSON.parse(text)
-  if (!Array.isArray(report?.routes) || report.candidateLimitNotice !== '' ||
+  if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
+    (report.candidateLimitNotice !== '' && (!report.candidateLimitNotice.trim() || /\p{Number}/u.test(report.candidateLimitNotice))) ||
     !report.routes.every(route => Array.isArray(route) && route.every(validVisit))) {
     throw new Error('Unsupported report')
   }
@@ -28,6 +29,11 @@ function Visits({ report }: { report: Report }) {
   const button = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium disabled:opacity-40'
   return (
     <div className="mt-4 space-y-3">
+      {report.candidateLimitNotice && (
+        <p role="status" className="rounded-md bg-teal-50 p-3 text-sm wrap-anywhere whitespace-pre-line text-teal-950">
+          {report.candidateLimitNotice}
+        </p>
+      )}
       {report.routes.length > 1 && (
         <label className="flex items-center justify-between text-sm">
           Route

@@ -42,3 +42,25 @@ test('disclosures follow the selected route and visit, even for the same zone', 
   expect(screen.queryByText(profile)).toBeNull()
   expect(fetch).toHaveBeenCalledTimes(1)
 })
+
+test('shows supplied journey disclosure once across routes and clears it on a new report', async () => {
+  vi.stubGlobal('fetch', async () => new Response('ok'))
+  render(<App />)
+  const notice = 'Candidate limit affected the search'
+  open(JSON.stringify({ ...result, candidateLimitNotice: notice }))
+  await screen.findByText(notice)
+  fireEvent.change(screen.getByLabelText('Route'), { target: { value: '1' } })
+  expect(screen.getAllByText(notice)).toHaveLength(1)
+  screen.getByText(profile)
+  open(JSON.stringify(result))
+  await screen.findByText(approach)
+  expect(screen.queryByText(notice)).toBeNull()
+})
+
+test.each(['  ', 'limit 42', 'limit ٣', null])('rejects invalid limit disclosure %s', async notice => {
+  vi.stubGlobal('fetch', async () => new Response('ok'))
+  render(<App />)
+  open(JSON.stringify({ ...result, candidateLimitNotice: notice }))
+  await screen.findByRole('alert')
+  expect(screen.queryByText(approach)).toBeNull()
+})
