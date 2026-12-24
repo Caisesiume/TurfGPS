@@ -7,22 +7,22 @@ import (
 	"time"
 )
 
-// WholeCost supplies the checked whole additional time relative to the
+// wholeCost supplies the checked whole additional time relative to the
 // fastest conventional route for this request (FR-061, #71).
-type WholeCost func(Alternative) (time.Duration, error)
+type wholeCost func(Alternative) (time.Duration, error)
 
-// OfferWithLimit keeps a within-limit zone capture through every optional
+// filterWithLimit keeps a within-limit zone capture through every optional
 // curation pass (FR-043, #47). Supply all eligible alternatives for the same
 // journey after safety exclusions, before any optional removals. For example,
 // pass Beaten(value), RemoveDuplicate and then any further curation here.
 // Each pass sees the previous pass's survivors in production order.
-func OfferWithLimit(eligible []Alternative, limit time.Duration, whole WholeCost, removals ...Removal) ([]Alternative, error) {
+func filterWithLimit(eligible []Alternative, limit time.Duration, whole wholeCost, removals ...Removal) ([]Alternative, error) {
 	if whole == nil {
 		return nil, errors.New("missing whole journey cost")
 	}
 
 	fits := make([]bool, len(eligible))
-	offered, err := Offer(eligible, func(all []Alternative, i int) (bool, error) {
+	offered, err := filterEligible(eligible, func(all []Alternative, i int) (bool, error) {
 		// Retain #7's validation even when the caller has cached whole costs.
 		if _, err := all[i].AdditionalTime(); err != nil {
 			return false, err
@@ -38,6 +38,12 @@ func OfferWithLimit(eligible []Alternative, limit time.Duration, whole WholeCost
 		return nil, err
 	}
 
+	return curate(offered, fits, removals...)
+}
+
+// Only run optional removals on alternatives already admitted to the offer.
+func curate(offered []Alternative, fits []bool, removals ...Removal) ([]Alternative, error) {
+	var err error
 	for _, remove := range removals {
 		if remove == nil {
 			continue
@@ -72,7 +78,7 @@ func curateWithLimit(all []Alternative, fits []bool, remove Removal) ([]Alternat
 	}
 
 	next := make([]bool, 0, len(all))
-	offered, err := Offer(all, func(produced []Alternative, i int) (bool, error) {
+	offered, err := filterEligible(all, func(produced []Alternative, i int) (bool, error) {
 		if drop[i] {
 			return true, nil
 		}

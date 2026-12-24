@@ -43,11 +43,11 @@ func (p AttributePreferences) ZoneValue(zoneTypes map[int32]*int16, ordinary flo
 	}
 }
 
-// Offer compares eligible alternatives for the same journey. Beaten uses
+// filterByPreference compares eligible alternatives for the same journey. Beaten uses
 // AdditionalTime relative to each alternative's own road, so only equal
 // baseline driving times are comparable here. Leave cross-baseline decisions
 // to the caller with checked whole costs (#71).
-func (p AttributePreferences) Offer(produced []Alternative, zoneTypes map[int32]*int16, ordinary float64) ([]Alternative, error) {
+func (p AttributePreferences) filterByPreference(produced []Alternative, zoneTypes map[int32]*int16, ordinary float64) ([]Alternative, error) {
 	byBaseline := make(map[time.Duration][]Alternative)
 	position := make([]int, len(produced))
 	for i, alt := range produced {
@@ -57,7 +57,7 @@ func (p AttributePreferences) Offer(produced []Alternative, zoneTypes map[int32]
 	}
 
 	beaten := Beaten(p.ZoneValue(zoneTypes, ordinary))
-	return Offer(produced, func(all []Alternative, i int) (bool, error) {
+	return filterEligible(produced, func(all []Alternative, i int) (bool, error) {
 		return beaten(byBaseline[all[i].Base.DrivingTime()], position[i])
 	})
 }

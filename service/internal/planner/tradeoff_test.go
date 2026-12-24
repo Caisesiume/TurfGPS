@@ -31,7 +31,7 @@ func TestOfferDropsBeaten(t *testing.T) {
 	for _, worth := range []float64{1, 2} {
 		value := valuedFrom(t, map[int32]float64{1: worth, 2: 1})
 		for range 2 {
-			got, err := Offer(routes, Beaten(value))
+			got, err := filterEligible(routes, Beaten(value))
 			if err != nil || !reflect.DeepEqual(got, []Alternative{cheaper}) {
 				t.Fatalf("cheaper worth %v, costlier worth 1: offered %d routes, want only cheaper, err %v", worth, len(got), err)
 			}
@@ -48,13 +48,13 @@ func TestOfferKeepsTradeoff(t *testing.T) {
 	routes := tradeoffRoutes(t, time.Hour, time.Minute)
 	want := slices.Clone(routes)
 	gain := valuedFrom(t, map[int32]float64{1: math.Nextafter(1, 2), 2: 1})
-	got, err := Offer(routes, Beaten(gain))
+	got, err := filterEligible(routes, Beaten(gain))
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("costlier route worth more: offered %d routes, want both in production order, err %v", len(got), err)
 	}
 
 	loss := valuedFrom(t, map[int32]float64{1: 1, 2: 2})
-	got, err = Offer(routes, Beaten(loss))
+	got, err = filterEligible(routes, Beaten(loss))
 	if err != nil || !reflect.DeepEqual(got, want[1:]) {
 		t.Fatalf("preferences reversed: offered %d routes, want only cheaper, err %v", len(got), err)
 	}
@@ -66,7 +66,7 @@ func TestOfferEqualCosts(t *testing.T) {
 	routes := tradeoffRoutes(t, time.Minute, time.Minute, time.Minute)
 	value := valuedFrom(t, map[int32]float64{1: 2, 2: 1, 3: 2})
 	want := []Alternative{routes[0], routes[2]}
-	got, err := Offer(routes, Beaten(value))
+	got, err := filterEligible(routes, Beaten(value))
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("equal costs: offered %d routes, want both tied leaders and no lower value, err %v", len(got), err)
 	}
@@ -80,7 +80,7 @@ func TestOfferComparesFullSet(t *testing.T) {
 	routes := tradeoffRoutes(t, 3*time.Minute, time.Minute, 2*time.Minute)
 	value := valuedFrom(t, map[int32]float64{1: 2, 2: 1, 3: 3})
 	want := slices.Clone(routes[1:])
-	got, err := Offer(routes, Beaten(value))
+	got, err := filterEligible(routes, Beaten(value))
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("last beats first: offered %d routes, want middle and last, err %v", len(got), err)
 	}
@@ -96,7 +96,7 @@ func TestOfferUsesSignedAdditionalTime(t *testing.T) {
 	routes[1].Base.Legs = slices.Clone(routes[1].Journey.Legs)
 	routes[1].Base.Legs[0].Duration = 3 * time.Minute
 	value := valuedFrom(t, map[int32]float64{2: 0})
-	got, err := Offer(routes, Beaten(value))
+	got, err := filterEligible(routes, Beaten(value))
 	if err != nil || !reflect.DeepEqual(got, routes[1:]) {
 		t.Fatalf("negative additional time: offered %d routes, want only the faster reroute, err %v", len(got), err)
 	}
@@ -126,7 +126,7 @@ func TestOfferRejectsInvalidTradeoff(t *testing.T) {
 				routes[1].Stops[0].Time = 0
 			}
 
-			got, err := Offer(routes, Beaten(tc.value))
+			got, err := filterEligible(routes, Beaten(tc.value))
 			if got != nil || err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
 				t.Fatalf("offered %d routes, err %v, want nil offer and error (%v)", len(got), err, tc.want)
 			}
