@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
 
 // DrivingStop is the driving engine's correlation on the admitted way.
@@ -14,6 +16,7 @@ type DrivingStop struct {
 	WayID      int64
 	NodeID     int64
 	JoinedWays []int64
+	admitted   []int64
 }
 
 func (s *DrivingStop) reaches(at Point, way int64) bool {
@@ -21,6 +24,50 @@ func (s *DrivingStop) reaches(at Point, way int64) bool {
 		return false
 	}
 	return way == s.WayID || s.NodeID > 0 && slices.Contains(s.JoinedWays, s.WayID) && slices.Contains(s.JoinedWays, way)
+}
+
+// Connectivity alone never admits a second stopping road (FR-089).
+func (s *DrivingStop) permitsStop(at Point, way int64) bool {
+	return s.reaches(at, way) && (way == s.WayID || slices.Contains(s.admitted, way))
+}
+
+func (s *DrivingStop) checkJunction(ctx context.Context, z corridor.Zone, pos StoppingPosition, checks AccessChecks, walking bool) error {
+	s.admitted = nil
+	for _, way := range s.JoinedWays {
+		if way == s.WayID || !s.reaches(pos.At, way) || slices.Contains(s.admitted, way) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		pos.DrivingWayID = way
+		excluded, err := checks.Excluded(ctx, z, pos)
+		if err != nil {
+			return err
+		}
+		if excluded {
+			continue
+		}
+		road, err := checks.Road(ctx, pos)
+		if err != nil {
+			return err
+		}
+		if road.WayID != way || !checks.roadPolicy.admits(road) {
+			continue
+		}
+		if !walking {
+			v, err := checks.Direct(ctx, z, pos)
+			if err != nil {
+				return err
+			}
+			target := Point{Latitude: z.Latitude, Longitude: z.Longitude}
+			if v.Class != AccessDirectRoad || !v.Drivable || !v.directOn(way) || v.Terrain.weak(false) || v.Connection == nil || v.Connection.From != pos || v.Connection.To != target {
+				continue
+			}
+		}
+		s.admitted = append(s.admitted, way)
+	}
+	return ctx.Err()
 }
 
 // DrivingStopResolver must be implemented by the same routing provider
@@ -93,7 +140,7 @@ func (s *DrivingStop) onRoute(base Journey, leg, vertex int) bool {
 			break
 		}
 		if vertex < len(e.Shape) {
-			if !s.reaches(e.Shape[vertex], e.WayID) {
+			if !s.permitsStop(e.Shape[vertex], e.WayID) {
 				return false
 			}
 			matched = true
@@ -104,10 +151,10 @@ func (s *DrivingStop) onRoute(base Journey, leg, vertex int) bool {
 }
 
 func (s *DrivingStop) arrival(in Leg) bool {
-	return len(in.Shape) > 0 && len(in.Edges) > 0 && s.reaches(in.Shape[len(in.Shape)-1], in.Edges[len(in.Edges)-1].WayID)
+	return len(in.Shape) > 0 && len(in.Edges) > 0 && s.permitsStop(in.Shape[len(in.Shape)-1], in.Edges[len(in.Edges)-1].WayID)
 }
 func (s *DrivingStop) departure(out Leg) bool {
-	return len(out.Shape) > 0 && len(out.Edges) > 0 && s.reaches(out.Shape[0], out.Edges[0].WayID)
+	return len(out.Shape) > 0 && len(out.Edges) > 0 && s.permitsStop(out.Shape[0], out.Edges[0].WayID)
 }
 
 func (l *AccessConnection) linkedTo(car *DrivingStop) bool {

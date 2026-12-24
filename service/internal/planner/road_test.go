@@ -14,7 +14,7 @@ import (
 func admittedRoad(t *testing.T) func(context.Context, StoppingPosition) (StoppingRoad, error) {
 	_, max := roadFixture(t)
 	return func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
-		return StoppingRoad{WayID: pos.Feature.OSMID, ClassAdmitted: true, EstablishedLimitKPH: max}, nil
+		return StoppingRoad{WayID: pos.DrivingWayID, ClassAdmitted: true, EstablishedLimitKPH: max}, nil
 	}
 }
 

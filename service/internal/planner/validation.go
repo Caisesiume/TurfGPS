@@ -111,7 +111,7 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		if c.walk.RoundTrip == 0 {
 			return nil
 		}
-	} else if v.DirectWayID != road.WayID || !v.LevelsCompatible || !v.BarrierFree {
+	} else if !v.directOn(road.WayID) {
 		return nil
 	}
 	if v.Class != required || level == checks.Labels.Uncertain {
@@ -120,6 +120,9 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	if walking && !checks.maximumWalk.allows(c.walk.OutboundMetres) {
 		c.class = AccessExcluded
 		return nil
+	}
+	if err := checks.network.checkJunction(ctx, c.Zone(), pos, checks, walking); err != nil {
+		return err
 	}
 	walk := c.walk.RoundTrip
 	stop, err := checks.BasePrice(ctx, c.Zone(), pos, required)
@@ -148,4 +151,8 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	}
 	c.class, c.position, c.estimate, c.confidence = required, pos, estimate, level
 	return nil
+}
+
+func (v AccessValidation) directOn(way int64) bool {
+	return v.DirectWayID == way && v.LevelsCompatible && v.BarrierFree
 }

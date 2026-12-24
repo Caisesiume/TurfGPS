@@ -119,7 +119,7 @@ func supportedAccess(z corridor.Zone, pos StoppingPosition, class AccessClass) A
 		link.WalkEnd = &to
 		link.Profile = []WalkSegment{{Metres: endDistance(pos.At, shops) + endDistance(shops, to), RiseMetres: new(float64)}}
 	}
-	return AccessValidation{Class: class, Drivable: true, DirectWayID: pos.Feature.OSMID, LevelsCompatible: true, BarrierFree: true, Connection: link, Terrain: fullTerrain()}
+	return AccessValidation{Class: class, Drivable: true, DirectWayID: pos.DrivingWayID, LevelsCompatible: true, BarrierFree: true, Connection: link, Terrain: fullTerrain()}
 }
 
 func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
