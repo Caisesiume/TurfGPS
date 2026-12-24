@@ -72,7 +72,7 @@ type AccessChecks struct {
 	// WalkingPosition searches for a different established place to stop.
 	// Return no point when there is no alternative.
 	WalkingPosition func(context.Context, corridor.Zone, StoppingPosition) (StopFeature, *Point, error)
-	Tolerance       DirectTolerance
+	tolerance       DirectTolerance
 	Labels          ConfidenceLabels
 	Identify        func(context.Context, corridor.Zone) (StopFeature, *Point, error)
 	Excluded        func(context.Context, corridor.Zone, StoppingPosition) (bool, error)
@@ -86,7 +86,8 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if checks.RoadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.Price == nil || !checks.Tolerance.valid() {
+	checks.tolerance = p.direct
+	if checks.RoadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.Price == nil || !checks.tolerance.valid() {
 		return nil, errors.New("incomplete access checks")
 	}
 	out := make([]ClassifiedCandidate, len(p.Zones))
@@ -149,7 +150,7 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 		return nil
 	}
 	if !checks.RoadPolicy.admits(road) {
-		if refused != nil || !checks.Tolerance.within(pos.At, target) {
+		if refused != nil || !checks.tolerance.within(pos.At, target) {
 			return nil
 		}
 		alternative, point, err := checks.WalkingPosition(ctx, c.Zone(), pos)

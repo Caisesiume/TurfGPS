@@ -90,6 +90,8 @@ Use positive plain decimals without signs, exponents or redundant leading zeros.
 
 #### Candidate promotion (#74)
 
+Set `TURFGPS_DIRECT_TOLERANCE_METRES` and `TURFGPS_DIRECT_TOLERANCE_ORIGIN` together for access classification. Supply a nonnegative decimal and its decision record. Startup refuses missing partners, invalid values and any increase above the [direct-access tolerance](CalculationSpecification.md#direct-access-tolerance). Omitting both leaves access classification unavailable. Ordinary routing remains available.
+
 Set `TURFGPS_PROMOTION_CAP` to a positive whole number of zones per road alternative and `TURFGPS_PROMOTION_CAP_ORIGIN` to the record supporting that choice. See [Bounding the candidate set](CalculationSpecification.md#bounding-the-candidate-set). There is no default. An incomplete or invalid pair stops startup. Omitting both leaves ordinary routing and corridor lookup available without promotion.
 
 The cap applies after the planner combines the zones from all legs of one road alternative. A corridor with more zones than the cap requires a candidate selector. No production ranking model is supplied here.
