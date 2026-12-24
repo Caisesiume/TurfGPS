@@ -4,21 +4,28 @@ import (
 	"context"
 	"math/big"
 	"os"
-	"regexp"
+
 	"strings"
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
 
-func admittedRoad(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
-	return StoppingRoad{WayID: pos.Feature.OSMID, ClassAdmitted: true, EstablishedLimitKPH: strings.TrimSpace(maxStoppingSpeed)}, nil
+func admittedRoad(t *testing.T) func(context.Context, StoppingPosition) (StoppingRoad, error) {
+	_, max := roadFixture(t)
+	return func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
+		return StoppingRoad{WayID: pos.Feature.OSMID, ClassAdmitted: true, EstablishedLimitKPH: max}, nil
+	}
 }
 
 func roadFixture(t *testing.T) (StoppingRoadPolicy, string) {
 	t.Helper()
-	maximum := strings.TrimSpace(maxStoppingSpeed)
-	policy, err := ParseStoppingRoadPolicy(maximum, "fixture")
+	spec, err := os.ReadFile("../../../docs/CalculationSpecification.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	maximum := stoppingBound(string(spec))
+	policy, err := ParseStoppingRoadPolicy(maximum, "fixture", string(spec))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,15 +114,16 @@ func testRoadPolicy(t *testing.T) StoppingRoadPolicy { p, _ := roadFixture(t); r
 func noWalkAlternative(context.Context, corridor.Zone, StoppingPosition) (StopFeature, *Point, error) {
 	return StopFeature{}, nil, nil
 }
-func TestStoppingPolicyMatchesSpecification(t *testing.T) {
+func TestStoppingPolicyRequiresUniqueBound(t *testing.T) {
 	doc, err := os.ReadFile("../../../docs/CalculationSpecification.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "## The maximum speed limit for a stopping road")
-	section, _, _ = strings.Cut(section, "\n## ")
-	match := regexp.MustCompile(`The constant is \*\*([0-9.]+) km/h\*\*`).FindStringSubmatch(section)
-	if !ok || len(match) != 2 || match[1] != strings.TrimSpace(maxStoppingSpeed) {
-		t.Fatal("regenerate road.max from the calculation specification")
+	spec := string(doc)
+	max := stoppingBound(spec)
+	for _, bad := range []string{"", spec + spec, strings.ReplaceAll(spec, "The constant is", "Unknown")} {
+		if _, err := ParseStoppingRoadPolicy(max, "fixture", bad); err == nil {
+			t.Fatal("missing or ambiguous policy accepted")
+		}
 	}
 }
