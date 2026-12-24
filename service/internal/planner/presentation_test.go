@@ -101,9 +101,9 @@ func TestPresentRecommendationsNoPartialResult(t *testing.T) {
 		err   error
 	}{
 		{"evaluator", nil, failure},
-		{"outside", []Stop{{Zone: 8, At: shops}}, nil},
-		{"duplicate", []Stop{{Zone: 7, At: shops}, {Zone: 7, At: shops}}, nil},
-		{"off road", []Stop{{Zone: 7, At: Point{}}}, nil},
+		{"outside", []Stop{{Zone: 8, At: shops, Time: time.Second}}, nil},
+		{"duplicate", []Stop{{Zone: 7, At: shops, Time: time.Second}, {Zone: 7, At: shops, Time: time.Second}}, nil},
+		{"off road", []Stop{{Zone: 7, At: Point{}, Time: time.Second}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, req := presentationFixture(t, nil, nil, []corridor.Zone{{ID: 7}, {ID: 8}})
@@ -121,7 +121,7 @@ func TestPresentRecommendationsNoPartialResult(t *testing.T) {
 					return nil
 				},
 			})
-			if err == nil || (tc.err != nil && !errors.Is(err, tc.err)) {
+			if errors.Is(err, ErrUnpricedStop) || err == nil || (tc.err != nil && !errors.Is(err, tc.err)) {
 				t.Fatalf("err %v", err)
 			}
 		})
