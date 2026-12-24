@@ -20,14 +20,18 @@ type ValidateAccess func(context.Context, corridor.Zone, StoppingPosition) (Acce
 // AccessValidation reports evidence for the selected regime. AccessExcluded
 // is reserved for an independent hard exclusion. A missing fact is unknown.
 type AccessValidation struct {
-	Class                         AccessClass
-	Connection                    *AccessConnection
-	Drivable                      bool
-	LevelsCompatible, BarrierFree bool // Required on the direct branch.
+	Class      AccessClass
+	Connection *AccessConnection
+	Drivable   bool
+	// DirectWayID identifies the stopping way actually examined for
+	// bridge, tunnel, layer and barrier evidence. Even at identical
+	// coordinates the approach cannot vouch for a bridge or tunnel.
+	DirectWayID                   int64
+	LevelsCompatible, BarrierFree bool
 	Terrain                       TerrainEvidence
 }
 
-func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks, pos StoppingPosition, forceWalk bool) error {
+func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks, pos StoppingPosition, road StoppingRoad, forceWalk bool) error {
 	target := Point{Latitude: c.zone.Latitude, Longitude: c.zone.Longitude}
 	if !validPoint(target) {
 		return errors.New("invalid zone coordinate")
@@ -60,7 +64,7 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 	if v.Class != required || !v.Drivable || v.Connection == nil || v.Connection.From != pos || v.Connection.To != target {
 		return nil
 	}
-	if !walking && (!v.LevelsCompatible || !v.BarrierFree) {
+	if !walking && (v.DirectWayID != road.WayID || !v.LevelsCompatible || !v.BarrierFree) {
 		return nil
 	}
 	if level == checks.Labels.Uncertain {

@@ -110,7 +110,7 @@ func fixtureChecks(t *testing.T, classes map[int32]AccessClass) AccessChecks {
 }
 
 func supportedAccess(z corridor.Zone, pos StoppingPosition, class AccessClass) AccessValidation {
-	return AccessValidation{Class: class, Drivable: true, LevelsCompatible: true, BarrierFree: true,
+	return AccessValidation{Class: class, Drivable: true, DirectWayID: pos.Feature.OSMID, LevelsCompatible: true, BarrierFree: true,
 		Connection: &AccessConnection{From: pos, To: Point{Latitude: z.Latitude, Longitude: z.Longitude}},
 		Terrain:    fullTerrain()}
 }

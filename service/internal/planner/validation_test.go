@@ -143,3 +143,59 @@ func TestPriceCannotOverrideAccessEvidence(t *testing.T) {
 		t.Fatal("price contradicted the evidence")
 	}
 }
+
+// FR-070. A node on the approach and the stopping way can share coordinates.
+// Only evidence about the admitted stopping way can establish direct access.
+func TestDirectEvidenceOnStoppingWay(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                      string
+		way                       int64
+		compatible, clear, direct bool
+	}{
+		{"incompatible bridge, tunnel or layer", 103, false, true, false},
+		{"recorded barrier", 103, true, false, false},
+		{"clear approach instead of bridge", 104, true, true, false},
+		{"unidentified way", 0, true, true, false},
+		{"compatible and clear", 103, true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Promotion{direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
+			checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad})
+			road := checks.Road
+			checks.Road = func(ctx context.Context, pos StoppingPosition) (StoppingRoad, error) {
+				r, err := road(ctx, pos)
+				r.WayID = 103
+				return r, err
+			}
+			checks.Walk = nil
+			called := false
+			checks.Direct = func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+				called = true
+				v := supportedAccess(z, pos, AccessDirectRoad)
+				v.DirectWayID = tc.way
+				v.LevelsCompatible = tc.compatible
+				v.BarrierFree = tc.clear
+				return v, nil
+			}
+			price := checks.Price
+			checks.Price = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, a AccessClass) (Stop, error) {
+				if !tc.direct {
+					t.Fatal("priced without compatible levels and clear barriers on the stopping way")
+				}
+				return price(ctx, z, pos, a)
+			}
+			got, err := p.ClassifyAccess(t.Context(), checks)
+			if err != nil || !called || len(got) != 1 {
+				t.Fatalf("direct check %v, error %v", called, err)
+			}
+			want := AccessUncertain
+			if tc.direct {
+				want = AccessDirectRoad
+			}
+			if _, priced := got[0].Estimate(); priced != tc.direct || got[0].Class() != want {
+				t.Fatalf("class %v, priced %v", got[0].Class(), priced)
+			}
+		})
+	}
+}
