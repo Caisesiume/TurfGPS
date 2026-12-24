@@ -18,6 +18,12 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
+const (
+	journeyLocations = `"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}`
+	journeyStart     = `{"additional_time_seconds":0.012345678901234567890,`
+	directJourney    = journeyStart + journeyLocations + `}`
+)
+
 // straightRouting routes every leg as a line through a midpoint of its own, so
 // the route's vertices are never the locations a journey is planned between.
 type straightRouting struct{}
@@ -114,7 +120,7 @@ const (
 // field even when false so dropping it cannot masquerade as a current copy.
 func TestJourneyZoneCurrency(t *testing.T) {
 	t.Parallel()
-	const valid = `{"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`
+	const valid = directJourney
 	now := time.Unix(1700000000, 0)
 	ago := func(age time.Duration) *time.Time {
 		at := now.Add(-age)
@@ -158,7 +164,7 @@ func TestJourneyZoneCurrency(t *testing.T) {
 func TestNoJourneyIsPlannedWhereNoZoneCopyIsHeld(t *testing.T) {
 	t.Parallel()
 
-	const valid = `{"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`
+	const valid = directJourney
 
 	for _, tc := range []struct {
 		name  string
@@ -191,7 +197,7 @@ func TestAPlanningRequestReturnsAJourneyFromTheOriginToTheDestination(t *testing
 	t.Parallel()
 
 	rec := postJourney(t,
-		`{"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`,
+		directJourney,
 		withFakePlanner(t, straightRouting{}))
 
 	if rec.Code != http.StatusOK {
@@ -252,7 +258,7 @@ func TestAPlanningRequestReturnsItsIntermediateDestinationsInTheEnteredOrder(t *
 			t.Parallel()
 
 			rec := postJourney(t,
-				`{"origin":`+stockholm+tc.intermediates+`,"destination":`+goteborg+`}`,
+				journeyStart+`"origin":`+stockholm+tc.intermediates+`,"destination":`+goteborg+`}`,
 				withFakePlanner(t, straightRouting{}))
 
 			if rec.Code != http.StatusOK {
@@ -306,7 +312,7 @@ func TestAReturnToTheOriginNeedsADistinctIntermediateDestination(t *testing.T) {
 			t.Parallel()
 
 			rec := postJourney(t,
-				`{"origin":`+home+tc.intermediates+`,"destination":`+home+`}`,
+				journeyStart+`"origin":`+home+tc.intermediates+`,"destination":`+home+`}`,
 				withFakePlanner(t, straightRouting{}))
 
 			if rec.Code != tc.want {
@@ -333,7 +339,7 @@ func TestAReturnToTheOriginNeedsADistinctIntermediateDestination(t *testing.T) {
 func TestAPlanningRequestThatCannotBePlannedIsRefused(t *testing.T) {
 	t.Parallel()
 
-	const valid = `{"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`
+	const valid = directJourney
 
 	for _, tc := range []struct {
 		name   string
@@ -345,25 +351,25 @@ func TestAPlanningRequestThatCannotBePlannedIsRefused(t *testing.T) {
 		{name: "no routing provider is configured", body: valid, noPlan: true, want: http.StatusServiceUnavailable},
 		{name: "a provider that fails", body: valid, fail: true, want: http.StatusBadGateway},
 		{name: "a body that is not JSON", body: `origin=here`, want: http.StatusBadRequest},
-		{name: "an absent destination", body: `{"origin":{"latitude":59.3293,"longitude":18.0686}}`, want: http.StatusBadRequest},
-		{name: "an absent origin", body: `{"destination":{"latitude":57.7089,"longitude":11.9746}}`, want: http.StatusBadRequest},
-		{name: "a field this shape cannot express", body: `{"origin":{"latitude":59.3,"longitude":18.0},"destination":{"latitude":57.7,"longitude":11.9},"via":[]}`, want: http.StatusBadRequest},
+		{name: "an absent destination", body: journeyStart + `"origin":{"latitude":59.3293,"longitude":18.0686}}`, want: http.StatusBadRequest},
+		{name: "an absent origin", body: journeyStart + `"destination":{"latitude":57.7089,"longitude":11.9746}}`, want: http.StatusBadRequest},
+		{name: "a field this shape cannot express", body: journeyStart + `"origin":{"latitude":59.3,"longitude":18.0},"destination":{"latitude":57.7,"longitude":11.9},"via":[]}`, want: http.StatusBadRequest},
 		{name: "two requests in one body", body: valid + valid, want: http.StatusBadRequest},
-		{name: "a location that is not a coordinate", body: `{"origin":{"latitude":91,"longitude":18.0},"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
+		{name: "a location that is not a coordinate", body: journeyStart + `"origin":{"latitude":91,"longitude":18.0},"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
 		// An absent or null axis would decode as 0 and plan from a coordinate
 		// nobody entered.
-		{name: "an origin with no latitude", body: `{"origin":{"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`, want: http.StatusBadRequest},
-		{name: "an origin with no longitude", body: `{"origin":{"latitude":59.3293},"destination":{"latitude":57.7089,"longitude":11.9746}}`, want: http.StatusBadRequest},
-		{name: "a destination with no latitude", body: `{"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"longitude":11.9746}}`, want: http.StatusBadRequest},
-		{name: "a destination with no longitude", body: `{"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"latitude":57.7089}}`, want: http.StatusBadRequest},
-		{name: "a null latitude", body: `{"origin":{"latitude":null,"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`, want: http.StatusBadRequest},
-		{name: "an empty location", body: `{"origin":{},"destination":{"latitude":57.7089,"longitude":11.9746}}`, want: http.StatusBadRequest},
-		{name: "an intermediate destination with no latitude", body: `{"origin":{"latitude":59.3,"longitude":18.0},"intermediates":[{"longitude":13.0}],"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
-		{name: "an intermediate destination with no longitude", body: `{"origin":{"latitude":59.3,"longitude":18.0},"intermediates":[{"latitude":55.6,"longitude":13.0},{"latitude":57.8}],"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
-		{name: "a null intermediate destination", body: `{"origin":{"latitude":59.3,"longitude":18.0},"intermediates":[null],"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
-		{name: "an intermediate destination that is not a coordinate", body: `{"origin":{"latitude":59.3,"longitude":18.0},"intermediates":[{"latitude":55.6,"longitude":181}],"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
-		{name: "intermediates that are not a list", body: `{"origin":{"latitude":59.3,"longitude":18.0},"intermediates":{"latitude":55.6,"longitude":13.0},"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
-		{name: "a body over the bound", body: `{"origin":` + strings.Repeat(" ", maxJourneyRequestBytes) + `null}`, want: http.StatusRequestEntityTooLarge},
+		{name: "an origin with no latitude", body: journeyStart + `"origin":{"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`, want: http.StatusBadRequest},
+		{name: "an origin with no longitude", body: journeyStart + `"origin":{"latitude":59.3293},"destination":{"latitude":57.7089,"longitude":11.9746}}`, want: http.StatusBadRequest},
+		{name: "a destination with no latitude", body: journeyStart + `"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"longitude":11.9746}}`, want: http.StatusBadRequest},
+		{name: "a destination with no longitude", body: journeyStart + `"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"latitude":57.7089}}`, want: http.StatusBadRequest},
+		{name: "a null latitude", body: journeyStart + `"origin":{"latitude":null,"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`, want: http.StatusBadRequest},
+		{name: "an empty location", body: journeyStart + `"origin":{},"destination":{"latitude":57.7089,"longitude":11.9746}}`, want: http.StatusBadRequest},
+		{name: "an intermediate destination with no latitude", body: journeyStart + `"origin":{"latitude":59.3,"longitude":18.0},"intermediates":[{"longitude":13.0}],"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
+		{name: "an intermediate destination with no longitude", body: journeyStart + `"origin":{"latitude":59.3,"longitude":18.0},"intermediates":[{"latitude":55.6,"longitude":13.0},{"latitude":57.8}],"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
+		{name: "a null intermediate destination", body: journeyStart + `"origin":{"latitude":59.3,"longitude":18.0},"intermediates":[null],"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
+		{name: "an intermediate destination that is not a coordinate", body: journeyStart + `"origin":{"latitude":59.3,"longitude":18.0},"intermediates":[{"latitude":55.6,"longitude":181}],"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
+		{name: "intermediates that are not a list", body: journeyStart + `"origin":{"latitude":59.3,"longitude":18.0},"intermediates":{"latitude":55.6,"longitude":13.0},"destination":{"latitude":57.7,"longitude":11.9}}`, want: http.StatusBadRequest},
+		{name: "a body over the bound", body: journeyStart + `"origin":` + strings.Repeat(" ", maxJourneyRequestBytes) + `null}`, want: http.StatusRequestEntityTooLarge},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -456,7 +462,7 @@ func TestAPlanThatOutlivesItsDeadlineIsRefused(t *testing.T) {
 
 	const (
 		deadline = 100 * time.Millisecond
-		body     = `{"origin":{"latitude":57.70,"longitude":11.96},` +
+		body     = journeyStart + `"origin":{"latitude":57.70,"longitude":11.96},` +
 			`"intermediates":[{"latitude":57.71,"longitude":11.97},{"latitude":57.72,"longitude":11.98},{"latitude":57.73,"longitude":11.99}],` +
 			`"destination":{"latitude":57.74,"longitude":12.00}}`
 	)
@@ -558,7 +564,7 @@ func (gateOn9) Crossings(_ context.Context, edges []planner.Edge) ([]planner.Cro
 func TestAJourneyWithAWarnedLegIsAnsweredWithIt(t *testing.T) {
 	t.Parallel()
 
-	const body = `{"origin":{"latitude":59.3293,"longitude":18.0686},"destination":{"latitude":57.7089,"longitude":11.9746}}`
+	const body = directJourney
 
 	p, err := planner.New(gatedRouting{}, zoneCopy{held: true}, gateOn9{}, clearAccess{}, planner.AvoidUpTo(2), planner.EndsWithin(endsAnywhere))
 	if err != nil {

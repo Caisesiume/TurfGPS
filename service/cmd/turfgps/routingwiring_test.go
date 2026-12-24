@@ -21,9 +21,9 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
-const journeyBody = `{"origin":{"latitude":57.7036,"longitude":11.9611},"destination":{"latitude":57.7052,"longitude":11.9714}}`
+const journeyBody = `{"additional_time_seconds":0.012345678901234567890,"origin":{"latitude":57.7036,"longitude":11.9611},"destination":{"latitude":57.7052,"longitude":11.9714}}`
 
-// journeyRequest is journeyBody as the planner takes it.
+// journeyRequest carries journeyBody's locations for road routing tests.
 var journeyRequest = planner.Request{
 	Origin:      planner.Point{Latitude: 57.7036, Longitude: 11.9611},
 	Destination: planner.Point{Latitude: 57.7052, Longitude: 11.9714},

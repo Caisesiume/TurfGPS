@@ -219,9 +219,7 @@ type Point struct {
 	Longitude float64
 }
 
-// Request is what a journey is planned from: the location it starts at, the
-// locations it has to pass through on the way, and the location it has to end
-// at.
+// Request carries the required locations and the user's additional-time limit.
 type Request struct {
 	Origin Point
 
@@ -230,6 +228,10 @@ type Request struct {
 	Intermediates []Point
 
 	Destination Point
+
+	// Required at the user-facing boundary. Plan and GeneralRoutes also
+	// serve callers that only need the road route.
+	AdditionalTimeLimit TimeLimit
 }
 
 // Journey is a planned journey.
