@@ -38,30 +38,11 @@ func WalkingRecommendations(checks AccessChecks, between ValidateBetween, timing
 		if err != nil {
 			return nil, err
 		}
-		ordered := slices.Clone(candidates)
-		nearestFirst(ordered)
-		groups, err := b.groupWalks(ctx, checks, between, ordered)
+		groups, err := b.groupWalks(ctx, checks, between, candidates)
 		if err != nil {
 			return nil, err
 		}
 		return priceGroups(ctx, candidates, groups, takeover)
-	}
-}
-
-// At a common parking position, try the shorter routed approaches first.
-// An intermediate capture still needs an independently validated next leg.
-func nearestFirst(candidates []DetourCandidate) {
-	for i, d := range candidates {
-		c := d.Candidate()
-		if c.class != AccessParkAndWalk {
-			continue
-		}
-		for j := i + 1; j < len(candidates); j++ {
-			other := candidates[j].Candidate()
-			if other.class == AccessParkAndWalk && other.position == c.position && other.walk.OutboundMetres < candidates[i].candidate.walk.OutboundMetres {
-				candidates[i], candidates[j] = candidates[j], candidates[i]
-			}
-		}
 	}
 }
 
