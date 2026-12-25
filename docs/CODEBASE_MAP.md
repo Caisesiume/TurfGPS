@@ -172,6 +172,14 @@ the first walking candidate, then validates only that choice. A changed
 point or way fails correlation. Visits follow the chosen anchors in
 driving order and retain the stopping uncertainty notice.
 
+**Ground evidence (#407).** Discovery uses `CheckGround` for direct-range
+stops. The provider must examine the resolved driving way and link from
+stop to zone on the requested publication. `ground.go` checks the returned
+identity, surface coverage, structures, terrain and barriers before applying
+the normal validation and pricing checks. Positive separation triggers
+walking validation. Unresolved levels stay unpriced. The sample supplies
+synthetic evidence. A live geographic provider is still required.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls

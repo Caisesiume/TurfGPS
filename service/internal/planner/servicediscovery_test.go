@@ -16,7 +16,7 @@ func discoveryFixture(t *testing.T, n int) (DetourBase, AccessChecks) {
 	b.planner.markings = roadSample{b.planner.markings, func(_ context.Context, _ AccessLoad, id int64) (osmpbf.Way, error) {
 		return osmpbf.Way{ID: id, Tags: map[string]string{"highway": "service", "maxspeed": max}}, nil
 	}}
-	return b, checks.WithRouteServiceStops()
+	return b, checks.WithRouteServiceStops(sampleGround)
 }
 
 func TestDiscoveredVisitsFollowRoad(t *testing.T) {
@@ -27,7 +27,7 @@ func TestDiscoveredVisitsFollowRoad(t *testing.T) {
 	b.road.Zones = []corridor.Zone{{ID: 1, Latitude: last.Latitude, Longitude: last.Longitude}, {ID: 2, Latitude: first.Latitude, Longitude: first.Longitude}}
 	// Both also have earlier or later walking-range alternatives.
 	b.road.halfWidths[0] = 2 * endDistance(first, last)
-	checks := fixtureChecks(t, map[int32]AccessClass{1: AccessDirectRoad, 2: AccessDirectRoad}).WithRouteServiceStops()
+	checks := fixtureChecks(t, map[int32]AccessClass{1: AccessDirectRoad, 2: AccessDirectRoad}).WithRouteServiceStops(sampleGround)
 	source := b.planner.markings.(roadSample)
 	lookup := source.lookup
 	reads := 0
@@ -72,7 +72,7 @@ func TestDiscoveredWalkingAnchorKeepsVisitOrder(t *testing.T) {
 		direct := int32(n)
 		b.road.Zones[n-1] = corridor.Zone{ID: direct, Latitude: pivot.Latitude, Longitude: pivot.Longitude}
 		checks := fixtureChecks(t, map[int32]AccessClass{1: AccessParkAndWalk, 2: AccessParkAndWalk, direct: AccessDirectRoad})
-		evaluate := WalkingRecommendations(checks.WithRouteServiceStops(), func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) { return verifiedLink(a, z), nil }, testTimings, nil, false)
+		evaluate := WalkingRecommendations(checks.WithRouteServiceStops(sampleGround), func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) { return verifiedLink(a, z), nil }, testTimings, nil, false)
 		visits, err := evaluate(t.Context(), b)
 		if err != nil || len(visits) != 2 {
 			t.Fatalf("%d zones, visits=%d err=%v", n, len(visits), err)

@@ -82,6 +82,8 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // The planner adds walking exactly once.
 type AccessChecks struct {
 	routeServices bool
+	ground        CheckGround
+	load          AccessLoad
 	resolve       resolveStop
 	network       *DrivingStop
 	Walking       WalkingModel

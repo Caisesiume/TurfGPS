@@ -5413,3 +5413,23 @@ Rung:           n/a — Owner decision on accessibility classification.
 Affects:        SPECIFICATION.md § What establishes a stopping position
                 and DESIGN.md § Choosing a stop with uncertain access.
 ```
+
+## RD-101 — Can direct access be established without level tags?
+
+```
+Date:           2026-12-25
+Decided-by:     The Owner on #407, relayed at
+                https://github.com/Caisesiume/TurfGPS/issues/407#issuecomment-8076542973
+Question:       How can a discovered generic service stop and a zone
+                be shown to share a level without explicit vertical tags?
+Interpretation: Accept a shared mapped ground surface with independent
+                compatible terrain evidence when there is no conflicting
+                structure or layer evidence. Require the exact way,
+                position, zone and map publication. A shared coarse
+                elevation cell alone is insufficient. Ambiguity stays
+                uncertain. Established separation goes to walking
+                validation. Preserve the independent checks and RD-100.
+Rung:           n/a — Owner decision on accessibility classification.
+Affects:        FR-071, FR-072 and SPECIFICATION.md § Direct road-access
+                validation.
+```
