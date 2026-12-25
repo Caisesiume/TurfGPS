@@ -111,8 +111,8 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 	if err := p.checkDetourLoad(ctx, b.load); err != nil {
 		return 0, err
 	}
-	from := LegEnd{At: base.Locations[leg], EnteredByUser: true}
-	to := LegEnd{At: base.Locations[leg+1], EnteredByUser: true}
+	from := base.LocationEnd(leg)
+	to := base.LocationEnd(leg+1)
 	at := LegEnd{At: pos.At}
 	in, err := p.PlanLeg(ctx, from, at)
 	if err != nil {

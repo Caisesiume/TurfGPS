@@ -24,7 +24,7 @@ func RemoveDuplicate(produced []Alternative, i int) (bool, error) {
 }
 
 func sameGeneralRoute(a, b Journey) bool {
-	return slices.Equal(a.Locations, b.Locations) && slices.EqualFunc(a.Legs, b.Legs, func(x, y Leg) bool {
+	return a.sameVisits(b) && slices.EqualFunc(a.Legs, b.Legs, func(x, y Leg) bool {
 		// Reuse the planner's exact leg comparison, ignoring changes in
 		// driving estimates on these local copies.
 		x.Duration, y.Duration = 0, 0
