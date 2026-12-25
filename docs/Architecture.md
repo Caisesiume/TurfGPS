@@ -812,7 +812,7 @@ Ten things. The first is the one that matters most, and it disqualifies this sec
 
 ### What this section does not cover
 
-**OSM-derived features are absent, deliberately.** They are the third data surface — barriers, `layer`/`bridge`/`tunnel` relationships, parking, access restrictions, `maxspeed` — and the enforceable exclusions in access classification depend on them entirely, which makes their correctness a safety concern rather than a modelling one. They get their own design and their own review, not a paragraph appended here. What this section fixes on their behalf is the convention every later spatial table must share: `geography`, SRID 4326 written explicitly, and the same three-assertion coordinate guard.
+**OSM-derived features have their own design and review.** See *The access-marking tables* below for access restrictions and stopping road evidence. Later spatial tables share the same convention of `geography`, SRID 4326 written explicitly, and the same three-assertion coordinate guard.
 
 Also outside it: the elevation surface, which cannot be designed until *§ D6* settles between `godal` and PostGIS raster; solve-session residency, which is an open question this document already carries and which decides whether unconfirmed sessions touch the database at all; connection pooling, and any role beyond the single `app_role` named above; and backup, restore and retention of the database itself as distinct from the plans inside it.
 
@@ -838,6 +838,20 @@ The migration, the loader and the check are #255's: `migrations/0003_access_mark
 | `access_way_exit` | node of a marked way where a highway way not marked meets it | `way_id`, `node_id`; primary key `(way_id, node_id)` |
 | `access_area` | area feature carrying any of the twelve access keys | `osm_type char(1)` and `osm_id bigint`, the primary key · `geom geography(MultiPolygon, 4326)` · `marked boolean`, generated |
 | `osm_extract_load` | load of an extract | `extract_sha256` · `classification_revision text`, the access rules used for the load (`NULL` for legacy loads, `migrations/0007_access_classification.sql`) · the extract's own timestamp where its header carries one · `loaded_at` · each table's row count, and the count of features in the extract that table takes, for `access_way` the ways whose line was built and for `access_area` the areas read whole and drawn · `areas_skipped` and `ways_skipped`, the features the load skipped (ADR-0009, `migrations/0005_access_load_skips.sql`) · `current boolean`, true on exactly one row |
+
+**Stopping ways (#399).** `stopping_way` is separate from the marking tables.
+Its primary key is the resolved OSM way ID. A way with a highway key and
+a base, forward or backward speed key contributes its highway, motorroad,
+expressway and maxspeed tag families, including all qualifiers, as JSONB.
+This includes roads without access keys. Only the planner interprets those
+tags. Missing evidence cannot admit a road.
+
+The offline loader stages batches during the third digest-checked pass and
+publishes them under the new load ID in the same transaction. The keyed
+lookup checks the current ID, revision and file digest in one statement.
+An older publication cannot vouch for a new one even with the same digest.
+An access-only publication provides no stopping evidence. This does not
+establish a stopping position, its restrictions or the connection to a zone.
 
 The twelve access keys are twelve `text` columns: `motorcar`, `motor_vehicle`, `vehicle` and `access`, and each of them with `:forward` and with `:backward`, each the tag's value exactly as the extract holds it, or null where the feature does not carry it.
 
@@ -951,7 +965,7 @@ The **deployment model** left this list on 14 August 2026, having been handed to
 
 The **schema** left this list on 6 August 2026, and only for the two tables *§ The schema* proposes — the synced zone table and the plan store behind `PlanStore`. The **OSM-derived feature tables** of *§ D4* are still owed and sit deliberately outside that section: they carry the enforceable exclusions in access classification, which makes them a safety surface owed its own design and its own review rather than an appendix to this one. What else that section leaves open is listed in *§ What this section does not cover*.
 
-The **access markings** among the OSM-derived feature tables left this list on 14 November 2026, designed in *§ The access-marking tables* on ADR-0008 (#248). The rest of those tables — barriers as obstacles to access, `layer`/`bridge`/`tunnel` relationships, parking areas and `maxspeed` — is still owed, on the same terms.
+The **access markings** were designed in *§ The access-marking tables* on ADR-0008 (#248). Road class and speed evidence are covered under *Stopping ways* (#399). Barriers as obstacles to access, `layer`/`bridge`/`tunnel` relationships and parking features still need their own design and review.
 
 ---
 

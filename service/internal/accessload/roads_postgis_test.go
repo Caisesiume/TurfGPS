@@ -1,0 +1,80 @@
+//go:build postgis
+
+package accessload
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/accessstore"
+	"github.com/Caisesiume/TurfGPS/service/internal/planner"
+)
+
+func TestStoppingPublication(t *testing.T) {
+	pool := migratedScratch(t, "turfgps_stopping_publication")
+	ctx := t.Context()
+	store, err := accessstore.New(pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "../valhalla/testdata/goteborg-inom-vallgraven.osm.pbf"
+	publish := func() planner.AccessLoad {
+		t.Helper()
+		rec, err := LoadFile(ctx, pool, path, &SkipMargin{Origin: "fixture"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		load, err := store.CurrentLoad(ctx)
+		if err != nil || load.ID != rec.ID || load.SHA256 != rec.SHA256 || rec.StoppingWays == 0 {
+			t.Fatalf("publication %+v, %+v, %v", load, rec, err)
+		}
+		return load
+	}
+	first := publish()
+	var ramp, ordinary int64
+	if err := pool.QueryRow(ctx, `SELECT min(s.way_id) FILTER (WHERE tags->>'highway'='trunk_link'),
+ min(s.way_id) FILTER (WHERE tags->>'highway'='residential')
+ FROM public.stopping_way s LEFT JOIN public.access_way a USING (way_id)
+ WHERE a.way_id IS NULL AND s.load_id=$1 AND tags ? 'maxspeed'`, first.ID).Scan(&ramp, &ordinary); err != nil {
+		t.Fatal(err)
+	}
+	check := func(load planner.AccessLoad) {
+		t.Helper()
+		for id, admit := range map[int64]bool{ramp: false, ordinary: true} {
+			w, err := store.StoppingWay(ctx, load, id)
+			r := planner.StoppingRoadFromWay(w, planner.Roadside)
+			if err != nil || r.WayID != id || r.ClassAdmitted != admit || r.EstablishedLimitKPH == "" {
+				t.Fatalf("road %d: %+v %v", id, r, err)
+			}
+		}
+	}
+	check(first)
+	w, err := store.StoppingWay(ctx, first, 9223372036854775807)
+	if err != nil || w.ID != 9223372036854775807 || len(w.Tags) != 0 {
+		t.Fatalf("missing way %+v %v", w, err)
+	}
+	if _, err := store.StoppingWay(ctx, planner.AccessLoad{ID: first.ID, SHA256: strings.Repeat("0", 64)}, ordinary); !errors.Is(err, accessstore.ErrNoCurrentLoad) {
+		t.Fatalf("wrong digest: %v", err)
+	}
+	// Fail after retirement and before commit. Both old roads must survive.
+	if _, err := pool.Exec(ctx, `ALTER TABLE public.stopping_way ADD CONSTRAINT fail_reload CHECK (load_id=`+fmt.Sprint(first.ID)+`)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(ctx, pool, path, &SkipMargin{Origin: "fixture"}, nil); err == nil || !strings.Contains(err.Error(), "fail_reload") {
+		t.Fatalf("expected insert refusal: %v", err)
+	}
+	check(first)
+	if _, err := pool.Exec(ctx, `ALTER TABLE public.stopping_way DROP CONSTRAINT fail_reload`); err != nil {
+		t.Fatal(err)
+	}
+	second := publish()
+	if second.ID == first.ID || second.SHA256 != first.SHA256 {
+		t.Fatal("missing same-file reload")
+	}
+	if _, err := store.StoppingWay(ctx, first, ordinary); !errors.Is(err, accessstore.ErrNoCurrentLoad) {
+		t.Fatalf("stale publication: %v", err)
+	}
+	check(second)
+}
