@@ -775,7 +775,7 @@ Sizing is estimated rather than measured, because the plan format does not exist
 
 ### Round rollover
 
-**For the zone table, round rollover is a non-event — and that is a property to preserve deliberately, not a happy accident.** It holds because nothing round-scoped is stored: `GET /v7/zones/all` carries neither `currentOwner` nor `dateLastTaken` on any of the 154,845 records, no column exists for either, and the set-equality test fails if one appears. Round boundaries therefore need no invalidation, no cache flush, and no rollover job on this surface.
+**For the zone table, round rollover is a non-event — and that is a property to preserve deliberately, not a happy accident.** It holds because nothing round-scoped is stored: the sync stores neither `currentOwner` nor `dateLastTaken` from `GET /v7/zones/all`. No column exists for either, and the set-equality test guards the schema. Round boundaries therefore need no invalidation, no cache flush, and no rollover job on this surface.
 
 The user's held-zone list is round-scoped and is deliberately **not** in the database at all: *§ The user's held zones are already known* establishes that one call to `POST /v7/users` answers the ownership question for every zone in a route, and that no cache is required. Nothing to expire.
 
