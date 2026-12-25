@@ -16,7 +16,7 @@ func TestWriteStopNotices(t *testing.T) {
 	if err := view.showOffers(t.Context(), offers, ""); err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"routes":[[{"zone":7,"notices":["A","B"]},{"zone":8,"notices":[]}],[{"zone":7,"notices":["B"]}]],"routeInfo":[{"stretch":false},{"stretch":false}],"candidateLimitNotice":""}`
+	const want = `{"routes":[[{"zone":7,"notices":["A","B"]},{"zone":8,"notices":[]}],[{"zone":7,"notices":["B"]}]],"routeInfo":[{"zoneDataStale":false,"stretch":false},{"zoneDataStale":false,"stretch":false}],"candidateLimitNotice":""}`
 	if buf.String() != want+"\n" {
 		t.Fatal(buf.String())
 	}

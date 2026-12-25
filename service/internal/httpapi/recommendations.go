@@ -69,7 +69,7 @@ func recommendations(open OpenRecommendations, timeout time.Duration) http.Handl
 		// Bound slow uploads as well as planning. Test recorders have no socket.
 		rc := http.NewResponseController(w)
 		if err := rc.SetReadDeadline(deadline); err == nil {
-			defer rc.SetReadDeadline(time.Time{})
+			defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
 		}
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
