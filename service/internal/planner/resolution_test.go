@@ -90,6 +90,7 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 				return Route{Edges: lineOf(from, to, []int64{way}), Duration: time.Minute}, nil
 			})
 			p, req := detourPlanner(t, engine)
+			p.markings = &gapTable{}
 			p.direct = tol
 			p.stopping = testRoadPolicy(t)
 			if err := EndsWithin(tol.metres)(p); err != nil {

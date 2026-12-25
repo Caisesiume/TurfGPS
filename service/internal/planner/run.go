@@ -39,8 +39,10 @@ import (
 // position the system chose is not one (`RD-052`, `RD-061`), and #256 passes
 // false for it.
 type legEnds struct {
-	fromEntered bool
-	toEntered   bool
+	fromEntered  bool
+	toEntered    bool
+	fromUserStop bool
+	toUserStop   bool
 }
 
 // accessRun holds the ways that must stay open and the node, if
@@ -132,7 +134,7 @@ func (p *Planner) checkRuns(ctx context.Context, a *answer, ends legEnds) error 
 
 		for j, c := range crossings {
 			switch {
-			case slices.Contains(order[:k], c.Edge) && c.Kind != "area":
+			case slices.Contains(order[:k], c.Edge) && (c.Kind == "way" || c.Kind == "barrier"):
 				admitted[j] = true
 			case c.Edge == after && c.Kind == "barrier" && measure.Exit != 0 && c.OSMID == measure.Exit && passes(crossings, last, c.OSMID):
 				admitted[j] = true

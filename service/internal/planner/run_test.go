@@ -363,10 +363,10 @@ func TestNoRunIsAdmittedThatIsNotBounded(t *testing.T) {
 		table *tableFake
 		ends  legEnds
 	}{
-		{"a least that is undefined", []int64{8, 1}, &tableFake{marked: map[int64]bool{8: true}}, legEnds{true, true}},
-		{"a leg along marked ways alone", []int64{8, 9}, &tableFake{marked: map[int64]bool{8: true, 9: true}, run: admitted(1)}, legEnds{true, true}},
-		{"a run crossing a marked area", []int64{8, 1}, &tableFake{marked: map[int64]bool{8: true}, areas: map[int64]bool{8: true}, run: admitted(1)}, legEnds{true, true}},
-		{"a run measuring NaN", []int64{8, 1}, &tableFake{marked: map[int64]bool{8: true}, run: nan}, legEnds{true, true}},
+		{"a least that is undefined", []int64{8, 1}, &tableFake{marked: map[int64]bool{8: true}}, legEnds{fromEntered: true, toEntered: true}},
+		{"a leg along marked ways alone", []int64{8, 9}, &tableFake{marked: map[int64]bool{8: true, 9: true}, run: admitted(1)}, legEnds{fromEntered: true, toEntered: true}},
+		{"a run crossing a marked area", []int64{8, 1}, &tableFake{marked: map[int64]bool{8: true}, areas: map[int64]bool{8: true}, run: admitted(1)}, legEnds{fromEntered: true, toEntered: true}},
+		{"a run measuring NaN", []int64{8, 1}, &tableFake{marked: map[int64]bool{8: true}, run: nan}, legEnds{fromEntered: true, toEntered: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

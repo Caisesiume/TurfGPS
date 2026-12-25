@@ -1,10 +1,32 @@
 package planner
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 )
+
+// StopGapChecker checks the segment without a way ID between a stop and
+// the engine's placement. It is required whenever those points differ.
+type StopGapChecker interface {
+	StopGapBlocked(ctx context.Context, stop, end Point) (bool, error)
+}
+
+func (p *Planner) stopGapBlocked(ctx context.Context, stop, end Point) (bool, error) {
+	if stop == end {
+		return false, nil
+	}
+	check, ok := p.markings.(StopGapChecker)
+	if !ok {
+		return false, fmt.Errorf("%w: cannot check a gap at a stop", ErrAccessUnchecked)
+	}
+	blocked, err := check.StopGapBlocked(ctx, stop, end)
+	if err != nil {
+		return false, fmt.Errorf("%w: gap at stop: %w", ErrAccessUnchecked, err)
+	}
+	return blocked, nil
+}
 
 // The end tolerance (#250, `CalculationSpecification.md § Enforcement
 // constants that do not yet exist`, `Architecture.md § The route check`).
