@@ -40,6 +40,8 @@ func TestGroundFeatureSelection(t *testing.T) {
 		{"area denied", map[string]string{"area:highway": "service", "area": "no"}, false, false},
 		{"conflicting road", map[string]string{"area:highway": "service", "highway": "trunk"}, false, false},
 		{"structure", map[string]string{"amenity": "parking", "parking": "surface", "building": "parking"}, false, false},
+		{"parking bridge", map[string]string{"amenity": "parking", "parking": "surface", "man_made": "bridge"}, false, false},
+		{"road bridge", map[string]string{"area:highway": "service", "man_made": "bridge"}, false, false},
 		{"layer", map[string]string{"area:highway": "service", "layer:forward": "1"}, false, false},
 		{"inactive", map[string]string{"area:highway": "service", "disused": "yes"}, false, false},
 		{"grass", map[string]string{"amenity": "parking", "parking": "surface", "landuse": "grass"}, false, false},
@@ -78,6 +80,7 @@ func TestGroundRequiresAreaIdentity(t *testing.T) {
 	}
 	for _, change := range []func(*osmpbf.Relation){
 		func(r *osmpbf.Relation) { r.Tags["type"] = "boundary" },
+		func(r *osmpbf.Relation) { r.ConflictingTags = true },
 		func(r *osmpbf.Relation) { r.ID = 0 },
 		func(r *osmpbf.Relation) { r.Members = r.Members[1:] },
 		func(r *osmpbf.Relation) { r.Members[1].Type = osmpbf.MemberRelation },

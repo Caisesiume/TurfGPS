@@ -41,7 +41,7 @@ func GroundWay(load AccessLoad, w osmpbf.Way) (GroundSurface, bool) {
 // missing pieces, holes and conflicts must be checked before CoversLink.
 func GroundRelation(load AccessLoad, r osmpbf.Relation) (GroundSurface, bool) {
 	s, ok := selectGround(load, "r", r.ID, r.Tags)
-	if !ok || r.Tags["type"] != "multipolygon" {
+	if !ok || r.ConflictingTags || r.Tags["type"] != "multipolygon" {
 		return GroundSurface{}, false
 	}
 	seen := make(map[int64]bool)
@@ -90,7 +90,7 @@ func selectGround(load AccessLoad, kind string, id int64, tags map[string]string
 			if kind != "r" || key != "type" || value != "multipolygon" {
 				return GroundSurface{}, false
 			}
-		case "service", "building", "barrier", "natural", "water", "waterway", "landuse", "landcover", "railway", "leisure",
+		case "service", "building", "man_made", "barrier", "natural", "water", "waterway", "landuse", "landcover", "railway", "leisure",
 			"construction", "proposed", "abandoned", "disused", "demolished", "razed", "removed":
 			return GroundSurface{}, false
 		}
