@@ -1,10 +1,6 @@
 package planner
 
-import (
-	"strings"
-
-	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
-)
+import "github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 
 // GroundSurface is a candidate from one map publication. Only the two
 // selectors below construct it. Neither selection nor a closed outline
@@ -68,30 +64,46 @@ func selectGround(load AccessLoad, kind string, id int64, tags map[string]string
 	if road == parking {
 		return GroundSurface{}, false
 	}
+	// The candidate drops the raw tags. Do not lose contradictions such
+	// as not:amenity=parking, lifecycle prefixes or extra feature types.
+	// Accept only understood combinations and non-classifying metadata.
 	for key, value := range tags {
-		family, _, _ := strings.Cut(key, ":")
-		switch family {
+		switch key {
 		case "area":
-			if key == "area" && value == "yes" {
-				continue
+			if value != "yes" {
+				return GroundSurface{}, false
 			}
-			if key != "area:highway" || !road {
+		case "area:highway":
+			if !road {
 				return GroundSurface{}, false
 			}
 		case "amenity", "parking":
-			if !parking || key != family {
+			if !parking {
 				return GroundSurface{}, false
 			}
 		case "highway":
-			if !road || key != "highway" || value != "service" {
+			if !road || value != "service" {
 				return GroundSurface{}, false
 			}
 		case "type":
-			if kind != "r" || key != "type" || value != "multipolygon" {
+			if kind != "r" || value != "multipolygon" {
 				return GroundSurface{}, false
 			}
-		case "service", "building", "man_made", "barrier", "natural", "water", "waterway", "landuse", "landcover", "railway", "leisure",
-			"construction", "proposed", "abandoned", "disused", "demolished", "razed", "removed":
+		case "name", "ref", "operator", "source", "wikidata", "capacity", "lit", "fee":
+			continue
+		case "access":
+			// Still subject to the independent access checks.
+			if value != "yes" {
+				return GroundSurface{}, false
+			}
+		case "surface":
+			// Recognised material metadata never proves continuity.
+			switch value {
+			case "asphalt", "concrete", "paved", "paving_stones", "sett", "cobblestone", "compacted", "fine_gravel", "gravel", "unpaved":
+			default:
+				return GroundSurface{}, false
+			}
+		default:
 			return GroundSurface{}, false
 		}
 	}

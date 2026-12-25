@@ -185,6 +185,8 @@ synthetic evidence. A live geographic provider is still required.
 with `area:highway=service` or both `amenity=parking` and `parking=surface`.
 Use the full tags from the checked publication and retain the relation
 reader's conflict flag. A last-value map loses duplicate-key conflicts.
+The selector withholds unrecognised tags, including negations, and
+accepts only a conservative subset of metadata. This can reduce coverage.
 The provider must verify
 geometry, holes, coverage of the entire link and conflicting features.
 When `NeedsDetail()` is true, supply `ParkingDetail` from independent,

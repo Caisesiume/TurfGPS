@@ -26,6 +26,13 @@ func TestGroundFeatureSelection(t *testing.T) {
 	}{
 		{"service surface", map[string]string{"area:highway": "service", "area": "yes", "surface": "asphalt"}, true, false},
 		{"surface parking", map[string]string{"amenity": "parking", "parking": "surface"}, true, true},
+		{"parking with metadata", map[string]string{"amenity": "parking", "parking": "surface", "name": "P", "source": "survey", "capacity": "8", "surface": "paving_stones", "access": "yes"}, true, true},
+		{"negated amenity", map[string]string{"amenity": "parking", "parking": "surface", "not:amenity": "parking"}, false, false},
+		{"negated parking", map[string]string{"amenity": "parking", "parking": "surface", "not:parking": "surface"}, false, false},
+		{"negated road", map[string]string{"area:highway": "service", "not:area:highway": "service"}, false, false},
+		{"qualifier", map[string]string{"area:highway": "service", "unknown:area:highway": "service"}, false, false},
+		{"conflicting material", map[string]string{"area:highway": "service", "surface": "water"}, false, false},
+		{"uninterpreted feature", map[string]string{"amenity": "parking", "parking": "surface", "unknown_feature": "value"}, false, false},
 		{"outline alone", map[string]string{"amenity": "parking"}, false, false},
 		{"parking alone", map[string]string{"parking": "surface"}, false, false},
 		{"material", map[string]string{"surface": "asphalt"}, false, false},
