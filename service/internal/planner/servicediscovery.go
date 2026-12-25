@@ -43,6 +43,9 @@ func (p Promotion) serviceStop(ctx context.Context, z corridor.Zone, checks Acce
 				if err != nil {
 					return nil, 0, err
 				}
+				if err := ctx.Err(); err != nil {
+					return nil, 0, err
+				}
 				if road.service != NoRestrictionRecorded || !p.stopping.admits(road) {
 					continue
 				}
@@ -54,7 +57,7 @@ func (p Promotion) serviceStop(ctx context.Context, z corridor.Zone, checks Acce
 				}
 				pos := &StoppingPosition{At: at, Feature: StopFeature{Kind: MappedServiceRoad, OSMType: "w", OSMID: edge.WayID, Restriction: road.service}}
 				if direct {
-					return pos, offset + vertex, nil
+					return pos, offset + vertex, ctx.Err()
 				}
 				walking, walkIndex = pos, offset+vertex
 			}

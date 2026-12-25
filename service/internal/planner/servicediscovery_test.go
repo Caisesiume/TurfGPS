@@ -91,6 +91,32 @@ func TestDiscoveredWalkingAnchorKeepsVisitOrder(t *testing.T) {
 	}
 }
 
+func TestDirectDiscoveryStopsAfterCancelledLookup(t *testing.T) {
+	t.Parallel()
+	b, checks := discoveryFixture(t, 1)
+	at := b.road.Route.Legs[0].Shape[0]
+	b.road.Zones[0] = corridor.Zone{ID: 1, Latitude: at.Latitude, Longitude: at.Longitude}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	source := b.planner.markings.(roadSample)
+	lookup := source.lookup
+	source.lookup = func(ctx context.Context, load AccessLoad, id int64) (osmpbf.Way, error) {
+		w, err := lookup(ctx, load, id)
+		cancel()
+		return w, err
+	}
+	b.planner.markings = source
+	calls := 0
+	checks.Excluded = func(context.Context, corridor.Zone, StoppingPosition) (bool, error) {
+		calls++
+		return false, errors.New("exclusion store unavailable")
+	}
+	got, err := b.ClassifyAccess(ctx, checks)
+	if !errors.Is(err, context.Canceled) || got != nil || calls != 0 {
+		t.Fatalf("got %v, exclusions %d, err %v", got, calls, err)
+	}
+}
+
 func TestRouteServiceDiscovery(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []string{"walk", "outside", "shift", "other way", "join", "excluded", "failed lookup", "cancel", "no publication", "restricted", "speed unknown"} {
