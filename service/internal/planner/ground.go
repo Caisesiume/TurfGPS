@@ -3,9 +3,9 @@ package planner
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
+	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 )
 
 // GroundSite identifies the complete link. Publication identity includes
@@ -59,9 +59,7 @@ type GroundEvidence struct {
 // value or a direction-specific tag needs a separate interpretation.
 func untaggedLevel(tags map[string]string) bool {
 	for k := range tags {
-		family, _, _ := strings.Cut(k, ":")
-		switch family {
-		case "bridge", "tunnel", "covered", "indoor", "location", "cutting", "embankment", "layer", "level", "ele":
+		if osmpbf.LevelTag(k) {
 			return false
 		}
 	}

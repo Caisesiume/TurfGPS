@@ -194,6 +194,13 @@ guarded file load is required for generic service-road suggestions. Stop
 the new readers and writers before rolling 0009 back. Its rollback discards
 service tag provenance. Reapply and reload to restore it.
 
+**Ground evidence (#409).** The new reader accepts service access checks
+from revisions 1 and 2. Update the reader before the writer. Run the normal
+guarded file load below to publish revision 2 before using tag absence for
+direct access. Never relabel existing loads. Revision 1 omitted structure
+and level tags. A reader rolled back to revision 1 withholds generic stops
+on revision 2 loads until a compatible file load. No new DDL is needed.
+
 **The act, in order.** Each step starts only once the one before it has succeeded.
 
 1. **Fix the file.** The `.osm.pbf` file is copied once, into a directory of the act's own. The SHA-256 is computed from the copy, not from its source, the copy is renamed to that SHA-256 as 64 lower-case hexadecimal digits followed by `.osm.pbf`, and its write permission is removed. That path is the **act's file**, and it is the only file the act reads from here on: the act derives it here and passes it to steps 2 and 3, and no later step is given a path by hand. From the SHA-256 comes the **tile stamp**: the SHA-256's first 16 hexadecimal digits, read as an unsigned 64-bit integer. A file whose stamp is zero cannot be served, because the engine omits a zero stamp from what it reports ([`serializers.cc:120`](https://github.com/valhalla/valhalla/blob/3.9.1/src/tyr/serializers.cc#L120)).

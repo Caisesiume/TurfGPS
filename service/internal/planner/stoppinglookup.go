@@ -13,6 +13,9 @@ import (
 type StoppingWayEvidence struct {
 	osmpbf.Way
 	ServiceRestriction StopRestriction
+	// Only a publication retaining every osmpbf.LevelTag family can
+	// establish that no such tag was present on a service way.
+	LevelTagsComplete bool
 }
 
 // Only an unqualified service way can establish a generic stop (#403).
@@ -63,7 +66,7 @@ func publishedRoad(source stoppingWays, load AccessLoad) func(context.Context, S
 		}
 		road := StoppingRoadFromWay(way.Way, 0)
 		road.service = way.genericService()
-		road.untaggedLevel = untaggedLevel(way.Tags)
+		road.untaggedLevel = way.LevelTagsComplete && untaggedLevel(way.Tags)
 		seen[id] = road
 		return road, nil
 	}

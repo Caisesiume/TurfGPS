@@ -51,7 +51,7 @@ func TestStoppingPublication(t *testing.T) {
 			48425048:  {"access": "yes"},
 		} {
 			w, err := store.StoppingWay(ctx, load, id)
-			if err != nil || w.ID != id || w.Tags["highway"] != "service" {
+			if err != nil || w.ID != id || w.Tags["highway"] != "service" || !w.LevelTagsComplete {
 				t.Fatalf("service way %d: %+v %v", id, w, err)
 			}
 			want := planner.NoRestrictionRecorded
@@ -70,14 +70,14 @@ func TestStoppingPublication(t *testing.T) {
 		for id, admit := range map[int64]bool{ramp: false, ordinary: true} {
 			w, err := store.StoppingWay(ctx, load, id)
 			r := planner.StoppingRoadFromWay(w.Way, planner.Roadside)
-			if err != nil || r.WayID != id || r.ClassAdmitted != admit || r.EstablishedLimitKPH == "" {
+			if err != nil || w.LevelTagsComplete || r.WayID != id || r.ClassAdmitted != admit || r.EstablishedLimitKPH == "" {
 				t.Fatalf("road %d: %+v %v", id, r, err)
 			}
 		}
 	}
 	check(first)
 	w, err := store.StoppingWay(ctx, first, 9223372036854775807)
-	if err != nil || w.ID != 9223372036854775807 || len(w.Tags) != 0 {
+	if err != nil || w.LevelTagsComplete || w.ID != 9223372036854775807 || len(w.Tags) != 0 {
 		t.Fatalf("missing way %+v %v", w, err)
 	}
 	if _, err := store.StoppingWay(ctx, planner.AccessLoad{ID: first.ID, SHA256: strings.Repeat("0", 64)}, ordinary); !errors.Is(err, accessstore.ErrNoCurrentLoad) {
@@ -102,12 +102,23 @@ func TestStoppingPublication(t *testing.T) {
 		t.Fatalf("stale publication: %v", err)
 	}
 	check(second)
+	// Revision 1 supports the service access check only. Neither an
+	// older nor an unknown revision proves absent vertical tags.
+	for revision, want := range map[int]planner.StopRestriction{1: planner.NoRestrictionRecorded, 3: 0} {
+		if _, err := pool.Exec(ctx, `UPDATE public.osm_extract_load SET service_tags_revision=$1 WHERE current`, revision); err != nil {
+			t.Fatal(err)
+		}
+		way, err := store.StoppingWay(ctx, second, 48425048)
+		if err != nil || way.LevelTagsComplete || way.ServiceRestriction != want {
+			t.Fatalf("revision %d: %+v %v", revision, way, err)
+		}
+	}
 	// A legacy, same-file publication has no proof that qualifiers survived.
 	if _, err := pool.Exec(ctx, `UPDATE public.osm_extract_load SET service_tags_revision=NULL WHERE current`); err != nil {
 		t.Fatal(err)
 	}
 	legacy, err := store.StoppingWay(ctx, second, 48425048)
-	if err != nil || legacy.ServiceRestriction != 0 {
+	if err != nil || legacy.LevelTagsComplete || legacy.ServiceRestriction != 0 {
 		t.Fatalf("legacy service evidence %+v %v", legacy, err)
 	}
 }

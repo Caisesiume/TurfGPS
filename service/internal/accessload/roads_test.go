@@ -65,6 +65,9 @@ func TestServiceTagsStayOnTheirWay(t *testing.T) {
 		"parking:both": "no", "parking:left:restriction:conditional": "no_stopping @ (Mo-Fr)",
 		"stopping": "", "amenity": "parking", "access": "customers",
 		"motorcar:forward": "no", "motor_vehicle:conditional": "no @ (wet)", "vehicle": "private",
+		"bridge": "yes", "bridge:structure": "beam", "tunnel": "", "covered": "no",
+		"indoor": "yes", "location": "underground", "cutting": "yes", "embankment": "left",
+		"layer": "-1", "level:forward": "1", "ele": "20",
 	}
 	in := maps.Clone(want)
 	in["name"] = "omitted"
