@@ -853,7 +853,9 @@ Missing tags cannot prove that a restriction is absent.
 Migration 0009 records `service_tags_revision` on the publication. Only
 revision 1 supplies the service-road access check, using the existing
 `access_feature_marked` rule. The generic case requires the exact same
-OSM way and no subtype, amenity, parking or stopping tag family. More
+OSM way and no subtype, amenity, parking or stopping tag family. A shared
+node can support a pedestrian connection but cannot transfer the stop to
+another driving way. More
 specific features need their own interpretation. A lower confidence label
 and a per-stop disclosure accompany an otherwise eligible generic stop
 (RD-100). The ordinary speed, road class and independent access checks remain.

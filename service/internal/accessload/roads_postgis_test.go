@@ -45,7 +45,8 @@ func TestStoppingPublication(t *testing.T) {
 		// Independent examples from the committed Göteborg PBF. The
 		// subtype, car access and parking restrictions are separate facts.
 		for id, fields := range map[int64]map[string]string{
-			107135256: {"service": "parking_aisle", "access": "no"},
+			107135256: {"service": "parking_aisle", "access": "no", "motor_vehicle": "designated"},
+			8110834:   {"access": "no"},
 			366853915: {"parking:both": "no"},
 			48425048:  {"access": "yes"},
 		} {
@@ -54,7 +55,7 @@ func TestStoppingPublication(t *testing.T) {
 				t.Fatalf("service way %d: %+v %v", id, w, err)
 			}
 			want := planner.NoRestrictionRecorded
-			if id == 107135256 {
+			if id == 8110834 {
 				want = planner.RestrictionRecorded
 			}
 			if w.ServiceRestriction != want {

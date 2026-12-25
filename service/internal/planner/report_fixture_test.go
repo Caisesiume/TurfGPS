@@ -14,6 +14,11 @@ import (
 // test only. Each call to open gets its own mutable corridor query state.
 func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, EvaluatePromoted, AttributeRanking) {
 	t.Helper()
+	return reportAtServiceWay(t, stale, 3)
+}
+
+func reportAtServiceWay(t *testing.T, stale bool, wayID int64) (Request, func() *Planner, EvaluatePromoted, AttributeRanking) {
+	t.Helper()
 	b, checks := chainFixture(t, 3)
 	b.road.Zones[0].TypeID = new(int16(23))
 	p, req := presentationFixture(t, nil, b.road.Zones, nil)
@@ -51,7 +56,7 @@ func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, Evaluate
 	checks.road = nil
 	checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
 		at := shops
-		return StopFeature{Kind: MappedServiceRoad, OSMType: "w", OSMID: 42, Restriction: NoRestrictionRecorded}, &at, nil
+		return StopFeature{Kind: MappedServiceRoad, OSMType: "w", OSMID: wayID, Restriction: NoRestrictionRecorded}, &at, nil
 	}
 	checks.Manoeuvre = func(context.Context, StoppingPosition) (Manoeuvre, error) { return Roadside, nil }
 	evaluate := WalkingRecommendations(checks, func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) {

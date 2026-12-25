@@ -2,11 +2,38 @@ package planner
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 )
+
+func TestServiceStopCannotTransferToJoiningRoad(t *testing.T) {
+	t.Parallel()
+	// The sample route drives way 3. Way 42 meets it at the stopping
+	// point, but only 42 supplies the feature that supports this stop.
+	req, open, evaluate, _ := reportAtServiceWay(t, false, 42)
+	req.AdditionalTimeLimit = testLimit(t, "1800")
+	p := open()
+	source := p.markings.(roadSample)
+	lookup := source.lookup
+	source.lookup = func(ctx context.Context, l AccessLoad, id int64) (osmpbf.Way, error) {
+		w, err := lookup(ctx, l, id)
+		if id != 42 {
+			w.Tags["stopping"] = "no"
+		}
+		return w, err
+	}
+	p.markings = source
+	shown := false
+	err := p.PresentRecommendations(t.Context(), req, nil, evaluate, func(int32) (float64, error) { return 1, nil }, RecommendationView{
+		Show: func(context.Context, []PresentedAlternative, string) error { shown = true; return nil },
+	})
+	if !errors.Is(err, ErrStopNotOnRoute) || shown {
+		t.Fatalf("joined service stop shown=%v, err=%v", shown, err)
+	}
+}
 
 type serviceSample struct {
 	AccessMarkings
@@ -92,6 +119,12 @@ func TestGenericServiceStop(t *testing.T) {
 					return
 				}
 				wantNotice := tc == "eligible"
+				if wantNotice {
+					s := e.Stop()
+					if !s.network.reaches(s.At, 1) || s.network.permitsStop(s.At, 1) || !s.network.permitsStop(s.At, 42) {
+						t.Fatal("joined connectivity changed the stopping way")
+					}
+				}
 				level := checks.Labels.Supported
 				if wantNotice {
 					level = checks.Labels.Uncertain
