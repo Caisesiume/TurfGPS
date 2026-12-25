@@ -137,8 +137,12 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks,
 		if err != nil || pos == nil {
 			return err
 		}
+		if err := c.checkPosition(ctx, checks, pos.Feature, &pos.At, nil); err != nil {
+			return err
+		}
+		// Walking validation can replace the candidate with the chosen walk.
 		c.routeIndex = index
-		return c.checkPosition(ctx, checks, pos.Feature, &pos.At, nil)
+		return nil
 	}
 	feature, at, err := checks.Identify(ctx, c.Zone())
 	if err != nil {

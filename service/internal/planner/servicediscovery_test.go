@@ -63,6 +63,34 @@ func TestDiscoveredVisitsFollowRoad(t *testing.T) {
 	}
 }
 
+func TestDiscoveredWalkingAnchorKeepsVisitOrder(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{2, 3} {
+		b, _ := discoveryFixture(t, n)
+		// Promote the walk(s) to shops before the earlier direct visit.
+		pivot := b.road.Route.Legs[0].Shape[1]
+		direct := int32(n)
+		b.road.Zones[n-1] = corridor.Zone{ID: direct, Latitude: pivot.Latitude, Longitude: pivot.Longitude}
+		checks := fixtureChecks(t, map[int32]AccessClass{1: AccessParkAndWalk, 2: AccessParkAndWalk, direct: AccessDirectRoad})
+		evaluate := WalkingRecommendations(checks.WithRouteServiceStops(), func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) { return verifiedLink(a, z), nil }, testTimings, nil, false)
+		visits, err := evaluate(t.Context(), b)
+		if err != nil || len(visits) != 2 {
+			t.Fatalf("%d zones, visits=%d err=%v", n, len(visits), err)
+		}
+		var stops []Stop
+		for _, v := range visits {
+			estimate, ok := v.Candidate().Estimate()
+			if !ok || !estimate.Stop().Uncertainty.StoppingUnverified {
+				t.Fatal("missing visit or warning")
+			}
+			stops = append(stops, estimate.Stop())
+		}
+		if err := checkOnRoute(b.road.Route, stops); err != nil || stops[0].At != pivot || stops[1].At != shops {
+			t.Errorf("%d zones, visits at %v then %v, err=%v", n, stops[0].At, stops[1].At, err)
+		}
+	}
+}
+
 func TestRouteServiceDiscovery(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []string{"walk", "outside", "shift", "other way", "join", "excluded", "failed lookup", "cancel", "no publication", "restricted", "speed unknown"} {
