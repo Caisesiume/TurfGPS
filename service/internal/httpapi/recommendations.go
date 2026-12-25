@@ -59,24 +59,26 @@ func recommendations(open OpenRecommendations, timeout time.Duration) http.Handl
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		const unavailable = "recommendations are unavailable"
-		if open == nil || timeout <= 0 {
+		if timeout <= 0 {
 			http.Error(w, unavailable, http.StatusServiceUnavailable)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		deadline, _ := ctx.Deadline()
-		// Bound slow uploads as well as planning. Test recorders have no socket.
-		rc := http.NewResponseController(w)
-		if err := rc.SetReadDeadline(deadline); err == nil {
-			defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+		// Keep the read deadline until net/http finishes draining unread
+		// request bytes, including on an early media-type refusal.
+		_ = http.NewResponseController(w).SetReadDeadline(deadline)
+		if open == nil {
+			http.Error(w, unavailable, http.StatusServiceUnavailable)
+			return
 		}
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
 			http.Error(w, "expected a JSON journey", http.StatusUnsupportedMediaType)
 			return
 		}
-		req, ok := decodeJourneyRequest(w, r)
+		req, ok := readJourneyRequest(w, r, true)
 		if !ok {
 			return
 		}

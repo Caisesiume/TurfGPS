@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
@@ -290,11 +291,19 @@ func planJourney(plans *planner.Planner, timeout time.Duration, log *slog.Logger
 // destinations under another name — and planning the journey without it would
 // answer a question it did not ask.
 func decodeJourneyRequest(w http.ResponseWriter, r *http.Request) (planner.Request, bool) {
+	return readJourneyRequest(w, r, false)
+}
+
+func readJourneyRequest(w http.ResponseWriter, r *http.Request, reportTimeout bool) (planner.Request, bool) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJourneyRequestBytes))
 
 	var body journeyRequest
 
 	if err := dec.Decode(&body); err != nil {
+		if reportTimeout && errors.Is(err, os.ErrDeadlineExceeded) {
+			http.Error(w, "journey upload timed out", http.StatusRequestTimeout)
+			return planner.Request{}, false
+		}
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			http.Error(w, "the request body is too large", http.StatusRequestEntityTooLarge)
@@ -308,6 +317,10 @@ func decodeJourneyRequest(w http.ResponseWriter, r *http.Request) (planner.Reque
 	}
 
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		if reportTimeout && errors.Is(err, os.ErrDeadlineExceeded) {
+			http.Error(w, "journey upload timed out", http.StatusRequestTimeout)
+			return planner.Request{}, false
+		}
 		http.Error(w, "the request body holds more than one journey request", http.StatusBadRequest)
 
 		return planner.Request{}, false

@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,6 +32,41 @@ func TestRecommendationsUnavailable(t *testing.T) {
 	w := postRecommendations(t, directJourney, "application/json", withFakePlanner(t, straightRouting{}))
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("missing recommendation provider: %d", w.Code)
+	}
+}
+
+// Keep the request incomplete until the response arrives. A cleared
+// deadline would allow net/http's final body drain to wait on this client.
+func TestRecommendationSlowUpload(t *testing.T) {
+	t.Parallel()
+	open := WithRecommendations(func(context.Context, planner.Request) (RecommendationSession, error) {
+		t.Error("opened a session before the upload finished")
+		return RecommendationSession{}, errors.New("unexpected call")
+	})
+	server := httptest.NewServer(NewHandler(nil, open, WithPlanTimeout(100*time.Millisecond)))
+	defer server.Close()
+	for media, want := range map[string]int{"application/json": http.StatusRequestTimeout, "text/plain": http.StatusUnsupportedMediaType} {
+		t.Run(media, func(t *testing.T) {
+			conn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fmt.Fprintf(conn, "POST /recommendations HTTP/1.1\r\nHost: localhost\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n{", media, len(directJourney)); err != nil {
+				t.Fatal(err)
+			}
+			res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != want {
+				t.Fatalf("got %d, want %d", res.StatusCode, want)
+			}
+		})
 	}
 }
 
