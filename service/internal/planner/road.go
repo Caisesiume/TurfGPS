@@ -24,9 +24,8 @@ func stoppingBound(spec string) string {
 	return matches[0][1]
 }
 
-// StoppingRoad reports the way at the identified feature. The map source
-// establishes ClassAdmitted under SPECIFICATION.md § Enforceable exclusions
-// and supplies the resolved highest applicable numeric limit in km/h.
+// StoppingRoad reports the way at the identified feature. Use
+// StoppingRoadFromWay for OSM class and speed evidence.
 // A missing decision or unestablished limit never admits the way.
 type StoppingRoad struct {
 	WayID               int64

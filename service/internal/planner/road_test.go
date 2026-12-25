@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
+	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 )
 
 func admittedRoad(t *testing.T) func(context.Context, StoppingPosition) (StoppingRoad, error) {
@@ -101,7 +102,11 @@ func TestStoppingRoadFallbackRechecksPosition(t *testing.T) {
 			if sameRoad {
 				id = 1
 			}
-			return StoppingRoad{WayID: id, ClassAdmitted: pos.Feature.OSMID == 2, EstablishedLimitKPH: max}, nil
+			class := "trunk_link"
+			if pos.Feature.OSMID == 2 {
+				class = "service"
+			}
+			return StoppingRoadFromWay(osmpbf.Way{ID: id, Tags: map[string]string{"highway": class, "maxspeed": max}}, ParkingOrRest), nil
 		}
 		p := Promotion{resolve: fixtureDrive, stopping: policy, direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 		got, err := p.ClassifyAccess(t.Context(), checks)

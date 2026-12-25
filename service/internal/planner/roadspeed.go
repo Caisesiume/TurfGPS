@@ -8,10 +8,36 @@ import (
 )
 
 // StoppingRoadFromWay takes the complete tags of the resolved driving way.
-// The provider still owes independent evidence of class and stop context.
-// A missing numeric limit leaves the road ineligible under StoppingRoadPolicy.
-func StoppingRoadFromWay(way osmpbf.Way, classAdmitted bool, manoeuvre Manoeuvre) StoppingRoad {
-	return StoppingRoad{WayID: way.ID, ClassAdmitted: classAdmitted, Manoeuvre: manoeuvre, EstablishedLimitKPH: wayLimit(way.Tags)}
+// Both checks use that same way. The provider still owes stop context.
+func StoppingRoadFromWay(way osmpbf.Way, manoeuvre Manoeuvre) StoppingRoad {
+	return StoppingRoad{WayID: way.ID, ClassAdmitted: stoppingClass(way.Tags), Manoeuvre: manoeuvre, EstablishedLimitKPH: wayLimit(way.Tags)}
+}
+
+// SPECIFICATION.md § Enforceable exclusions. This check is only for
+// stopping. It neither restricts traversal nor establishes drivability.
+func stoppingClass(tags map[string]string) bool {
+	switch tags["highway"] {
+	case "primary", "secondary", "tertiary", "primary_link", "secondary_link", "tertiary_link",
+		"unclassified", "residential", "living_street", "service", "track":
+	default:
+		// Includes motorway and trunk roads and their ramps (#397),
+		// as well as unknown or ambiguous classes.
+		return false
+	}
+	for k, v := range tags {
+		switch k {
+		case "motorroad", "expressway":
+			if v != "no" {
+				return false
+			}
+		default:
+			// A directional or conditional flag can apply at the stop.
+			if strings.HasPrefix(k, "motorroad:") || strings.HasPrefix(k, "expressway:") || strings.HasPrefix(k, "highway:") {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // SPECIFICATION.md § An unknown speed limit fails the check. Cover both
