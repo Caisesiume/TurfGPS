@@ -174,6 +174,12 @@ Uncertain zones are the reserve the replacement draws on once the confident cand
 
 ### Choosing a stop with uncertain access
 
+For an automatically suggested generic service-road stop (RD-100), show
+**“We’re unsure whether you can stop here.”** alongside the stop. A visit
+shared by several zones gets the line once. Keep it with that visit when
+the driver changes stops or routes. The separate choice below applies to
+restricted locations.
+
 In review, show an optional place on the map with one line beside it, **“We’re unsure whether you can stop here.”** Keep that line with the stop after placement. Omit access tags and explanations.
 
 Selecting the place opens **Confirm access and add stop** and **Cancel**. Only the first action places the driver's stop and lets routing to it begin. Cancel or dismissal leaves the plan unchanged. A change of point clears the confirmation. Accepting a zone never confirms access. Keep any required warning about the route itself separate.

@@ -124,7 +124,7 @@ func supportedAccess(z corridor.Zone, pos StoppingPosition, class AccessClass) A
 
 func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []StopFeatureKind{MappedParking, MappedLayBy, MappedRestArea, MappedServiceRoad, MappedPermission} {
+	for _, kind := range []StopFeatureKind{MappedParking, MappedLayBy, MappedRestArea, MappedPermission} {
 		for _, class := range []AccessClass{AccessDirectRoad, AccessParkAndWalk} {
 			p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 			if class == AccessDirectRoad {

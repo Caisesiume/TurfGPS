@@ -33,6 +33,11 @@ func (s *DrivingStop) permitsStop(at Point, way int64) bool {
 
 func (s *DrivingStop) checkJunction(ctx context.Context, z corridor.Zone, pos StoppingPosition, checks AccessChecks, walking bool) error {
 	s.admitted = nil
+	// A generic service stop is established by this exact driving way
+	// (#403). Keep joined ways for pedestrian connectivity only.
+	if pos.Feature.Kind == MappedServiceRoad {
+		return ctx.Err()
+	}
 	for _, way := range s.JoinedWays {
 		if way == s.WayID || !s.reaches(pos.At, way) || slices.Contains(s.admitted, way) {
 			continue

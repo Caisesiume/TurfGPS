@@ -843,8 +843,22 @@ The migration, the loader and the check are #255's: `migrations/0003_access_mark
 Its primary key is the resolved OSM way ID. A way with a highway key and
 a base, forward or backward speed key contributes its highway, motorroad,
 expressway and maxspeed tag families, including all qualifiers, as JSONB.
-This includes roads without access keys. Only the planner interprets those
-tags. Missing evidence cannot admit a road.
+This includes roads without access keys. For `highway=service`, imports
+from #403 also preserve the service, parking, stopping, amenity, access,
+vehicle, motor_vehicle and motorcar tag families on the same way. These
+are raw observations. They neither establish a stopping place nor replace
+the route and feature restriction checks. Older imports lack these fields.
+Missing tags cannot prove that a restriction is absent.
+
+Migration 0009 records `service_tags_revision` on the publication. Only
+revision 1 supplies the service-road access check, using the existing
+`access_feature_marked` rule. The generic case requires the exact same
+OSM way and no subtype, amenity, parking or stopping tag family. A shared
+node can support a pedestrian connection but cannot transfer the stop to
+another driving way. More
+specific features need their own interpretation. A lower confidence label
+and a per-stop disclosure accompany an otherwise eligible generic stop
+(RD-100). The ordinary speed, road class and independent access checks remain.
 
 The offline loader stages batches during the third digest-checked pass and
 publishes them under the new load ID in the same transaction. The keyed

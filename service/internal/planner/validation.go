@@ -170,6 +170,13 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	if stop.Uncertainty != (AccessUncertainty{}) {
 		return errors.New("priced stop contradicts supported terrain evidence")
 	}
+	// #403 permits an otherwise verified stop with a lower confidence
+	// in stopping permission. Weak access evidence still failed above.
+	if pos.Feature.Kind == MappedServiceRoad {
+		level = checks.Labels.Uncertain
+		c.uncertainty.StoppingUnverified = true
+		stop.Uncertainty = c.uncertainty
+	}
 	if stop.Time <= 0 || stop.Time > math.MaxInt64-walk {
 		return errors.New("invalid or overflowing stop time")
 	}

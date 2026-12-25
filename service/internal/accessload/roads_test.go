@@ -58,6 +58,34 @@ func TestStoppingBatchFailure(t *testing.T) {
 	}
 }
 
+func TestServiceTagsStayOnTheirWay(t *testing.T) {
+	t.Parallel()
+	want := map[string]string{
+		"highway": "service", "maxspeed": "40", "service": "parking_aisle",
+		"parking:both": "no", "parking:left:restriction:conditional": "no_stopping @ (Mo-Fr)",
+		"stopping": "", "amenity": "parking", "access": "customers",
+		"motorcar:forward": "no", "motor_vehicle:conditional": "no @ (wet)", "vehicle": "private",
+	}
+	in := maps.Clone(want)
+	in["name"] = "omitted"
+	ordinary := map[string]string{"highway": "service", "maxspeed": "40"}
+	b := roadBatch{copyRows: func(rows [][]any) (int64, error) {
+		if len(rows) != 2 || rows[0][0] != int64(1) || !maps.Equal(rows[0][1].(map[string]string), want) ||
+			rows[1][0] != int64(2) || !maps.Equal(rows[1][1].(map[string]string), ordinary) {
+			t.Fatalf("changed or misplaced service tags: %v", rows)
+		}
+		return int64(len(rows)), nil
+	}}
+	for i, tags := range []map[string]string{in, ordinary} {
+		if err := b.add(osmpbf.Way{ID: int64(i + 1), Tags: tags}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.flush(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStoppingEvidenceExtract(t *testing.T) {
 	t.Parallel()
 	var ramps, roads int

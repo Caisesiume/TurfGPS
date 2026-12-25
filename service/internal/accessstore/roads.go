@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 	"github.com/jackc/pgx/v5"
 )
@@ -13,21 +12,36 @@ import (
 // StoppingWay reads the resolved way and its publication in one snapshot.
 // Missing evidence on a current load returns a way with no tags so the
 // planner can try another place. A missing or replaced load aborts the lookup.
-func (s *Store) StoppingWay(ctx context.Context, load planner.AccessLoad, id int64) (osmpbf.Way, error) {
+func (s *Store) StoppingWay(ctx context.Context, load planner.AccessLoad, id int64) (planner.StoppingWayEvidence, error) {
+	var way planner.StoppingWayEvidence
 	if id <= 0 || load.ID <= 0 || load.SHA256 == "" {
-		return osmpbf.Way{}, errors.New("missing stopping way or publication")
+		return way, errors.New("missing stopping way or publication")
 	}
-	way := osmpbf.Way{ID: id}
+	way.ID = id
+	var marked *bool
 	err := s.pool.QueryRow(ctx, `
- SELECT w.tags FROM public.osm_extract_load l
+ SELECT w.tags,
+        CASE WHEN l.service_tags_revision=1 AND w.tags->>'highway'='service'
+             THEN public.access_feature_marked(
+                 w.tags->>'motorcar',w.tags->>'motor_vehicle',w.tags->>'vehicle',w.tags->>'access',
+                 w.tags->>'motorcar:forward',w.tags->>'motor_vehicle:forward',w.tags->>'vehicle:forward',w.tags->>'access:forward',
+                 w.tags->>'motorcar:backward',w.tags->>'motor_vehicle:backward',w.tags->>'vehicle:backward',w.tags->>'access:backward')
+        END
+ FROM public.osm_extract_load l
  LEFT JOIN public.stopping_way w ON w.load_id=l.id AND w.way_id=$3
  WHERE l.current AND l.id=$1 AND l.extract_sha256=$2 AND l.classification_revision='RD-088'`,
-		load.ID, load.SHA256, id).Scan(&way.Tags)
+		load.ID, load.SHA256, id).Scan(&way.Tags, &marked)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return osmpbf.Way{}, ErrNoCurrentLoad
+		return planner.StoppingWayEvidence{}, ErrNoCurrentLoad
 	}
 	if err != nil {
-		return osmpbf.Way{}, fmt.Errorf("reading stopping evidence: %w", err)
+		return planner.StoppingWayEvidence{}, fmt.Errorf("reading stopping evidence: %w", err)
+	}
+	if marked != nil {
+		way.ServiceRestriction = planner.NoRestrictionRecorded
+		if *marked {
+			way.ServiceRestriction = planner.RestrictionRecorded
+		}
 	}
 	return way, nil
 }

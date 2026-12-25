@@ -943,6 +943,13 @@ Where the available data is insufficient to establish safe access, the system sh
 
 ### What establishes a stopping position
 
+Under [RD-100](Requirements/DECISIONS.md#rd-100--can-a-generic-service-road-support-a-suggested-stop),
+a mapped generic service road may itself support an automatic suggestion
+on that same way when every other check passes. The driver sees
+“We’re unsure whether you can stop here.” alongside that stop.
+Permission to stop remains unverified. A recorded restriction still
+prevents automatic selection, and the rules for driver placement still apply.
+
 The rule immediately above leaves a choice open — exclude the zone, or classify it uncertain — and this section decides it. It also settles an object that several sections turn on and none defines. *§ Accessibility principle* requires a connection between *a legal stopping location* and the zone's coordinate; *§ Directly road-accessible zones* has the car stop legally and safely; *§ Park-and-walk zones* has the user stop at a road, parking area, or other suitable access point. Nothing said what makes a position one of those, and a condition on an undefined object cannot fail. Settled on 7 August 2026.
 
 **A stopping position is established only where the map data carries a feature that is itself a place to stop** — a mapped parking area, a lay-by, a rest area, a service road, or an attribute explicitly recording that stopping is permitted. The *kinds* of feature are named here and the attributes identifying each of them deliberately are not: that detail belongs to the OSM-derived feature tables owed under *Architecture.md § Still owed by this document*, which records them as a safety surface owed their own design and their own review. This document is not their home.

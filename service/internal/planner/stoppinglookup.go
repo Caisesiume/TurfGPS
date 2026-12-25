@@ -3,13 +3,40 @@ package planner
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 )
 
+// StoppingWayEvidence keeps the service-road restriction check tied to
+// the same publication as the raw way. Zero means it was not checked.
+type StoppingWayEvidence struct {
+	osmpbf.Way
+	ServiceRestriction StopRestriction
+}
+
+// Only an unqualified service way can establish a generic stop (#403).
+// Subtypes, amenities and parking rules need their own interpretation.
+func (w StoppingWayEvidence) genericService() StopRestriction {
+	if w.Tags["highway"] != "service" {
+		return 0
+	}
+	if w.ServiceRestriction != NoRestrictionRecorded {
+		return w.ServiceRestriction
+	}
+	for k := range w.Tags {
+		family, _, _ := strings.Cut(k, ":")
+		switch family {
+		case "service", "amenity", "parking", "stopping":
+			return 0
+		}
+	}
+	return NoRestrictionRecorded
+}
+
 // The access store that checked the journey must also supply its ways.
 type stoppingWays interface {
-	StoppingWay(context.Context, AccessLoad, int64) (osmpbf.Way, error)
+	StoppingWay(context.Context, AccessLoad, int64) (StoppingWayEvidence, error)
 }
 
 // Cache only class and speed for one classification pass on this publication.
@@ -34,7 +61,8 @@ func publishedRoad(source stoppingWays, load AccessLoad) func(context.Context, S
 		if way.ID != id {
 			return StoppingRoad{}, fmt.Errorf("%w: different stopping way returned", ErrAccessUnchecked)
 		}
-		road := StoppingRoadFromWay(way, 0)
+		road := StoppingRoadFromWay(way.Way, 0)
+		road.service = way.genericService()
 		seen[id] = road
 		return road, nil
 	}

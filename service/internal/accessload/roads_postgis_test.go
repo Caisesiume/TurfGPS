@@ -42,9 +42,34 @@ func TestStoppingPublication(t *testing.T) {
 	}
 	check := func(load planner.AccessLoad) {
 		t.Helper()
+		// Independent examples from the committed Göteborg PBF. The
+		// subtype, car access and parking restrictions are separate facts.
+		for id, fields := range map[int64]map[string]string{
+			107135256: {"service": "parking_aisle", "access": "no", "motor_vehicle": "designated"},
+			8110834:   {"access": "no"},
+			366853915: {"parking:both": "no"},
+			48425048:  {"access": "yes"},
+		} {
+			w, err := store.StoppingWay(ctx, load, id)
+			if err != nil || w.ID != id || w.Tags["highway"] != "service" {
+				t.Fatalf("service way %d: %+v %v", id, w, err)
+			}
+			want := planner.NoRestrictionRecorded
+			if id == 8110834 {
+				want = planner.RestrictionRecorded
+			}
+			if w.ServiceRestriction != want {
+				t.Fatalf("service way %d: got restriction %v want %v", id, w.ServiceRestriction, want)
+			}
+			for key, want := range fields {
+				if got := w.Tags[key]; got != want {
+					t.Fatalf("way %d %s=%q, want %q", id, key, got, want)
+				}
+			}
+		}
 		for id, admit := range map[int64]bool{ramp: false, ordinary: true} {
 			w, err := store.StoppingWay(ctx, load, id)
-			r := planner.StoppingRoadFromWay(w, planner.Roadside)
+			r := planner.StoppingRoadFromWay(w.Way, planner.Roadside)
 			if err != nil || r.WayID != id || r.ClassAdmitted != admit || r.EstablishedLimitKPH == "" {
 				t.Fatalf("road %d: %+v %v", id, r, err)
 			}
@@ -77,4 +102,12 @@ func TestStoppingPublication(t *testing.T) {
 		t.Fatalf("stale publication: %v", err)
 	}
 	check(second)
+	// A legacy, same-file publication has no proof that qualifiers survived.
+	if _, err := pool.Exec(ctx, `UPDATE public.osm_extract_load SET service_tags_revision=NULL WHERE current`); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := store.StoppingWay(ctx, second, 48425048)
+	if err != nil || legacy.ServiceRestriction != 0 {
+		t.Fatalf("legacy service evidence %+v %v", legacy, err)
+	}
 }

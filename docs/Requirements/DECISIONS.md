@@ -5394,3 +5394,22 @@ Affects:        FR-136, FR-138, FR-139, FR-140 and FR-141 on #275 to #278.
                 SPECIFICATION.md § What establishes a stopping position
                 and DESIGN.md § Choosing a stop with uncertain access.
 ```
+
+## RD-100 — Can a generic service road support a suggested stop?
+
+```
+Date:           2026-12-25
+Decided-by:     The Owner on #403, relayed at
+                https://github.com/Caisesiume/TurfGPS/issues/403#issuecomment-8075376973
+Question:       Does a generic service road need another mapped feature
+                before the planner can suggest a stop on it?
+Interpretation: The service road itself may qualify if every other check
+                passes. Show “We’re unsure whether you can stop here.”
+                beside each such stop. The uncertainty concerns stopping
+                permission. It does not waive access checks, establish
+                an unknown speed or allow a restricted location to be
+                picked automatically. RD-099 still governs driver choices.
+Rung:           n/a — Owner decision on accessibility classification.
+Affects:        SPECIFICATION.md § What establishes a stopping position
+                and DESIGN.md § Choosing a stop with uncertain access.
+```

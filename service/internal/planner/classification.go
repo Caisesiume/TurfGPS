@@ -217,6 +217,15 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 	if road.WayID != pos.DrivingWayID {
 		return nil
 	}
+	if feature.Kind == MappedServiceRoad {
+		if feature.OSMType != "w" || feature.OSMID != road.WayID {
+			return nil
+		}
+		if road.service != NoRestrictionRecorded {
+			c.restricted = road.service == RestrictionRecorded
+			return nil
+		}
+	}
 	if err := c.validate(ctx, checks, pos, road, refused != nil); err != nil {
 		return err
 	}

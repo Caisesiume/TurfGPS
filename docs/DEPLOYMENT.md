@@ -188,6 +188,12 @@ the other evidence providers are ready. For rollback, stop the new loader
 and readers before applying `0008_stopping_way.down.sql`. This discards
 derived road tags. Reapply and reload to restore them.
 
+**Generic service roads (#403).** Rehearse and apply 0009 after 0008
+before updating the loader and reader. Leave old revisions null. A new
+guarded file load is required for generic service-road suggestions. Stop
+the new readers and writers before rolling 0009 back. Its rollback discards
+service tag provenance. Reapply and reload to restore it.
+
 **The act, in order.** Each step starts only once the one before it has succeeded.
 
 1. **Fix the file.** The `.osm.pbf` file is copied once, into a directory of the act's own. The SHA-256 is computed from the copy, not from its source, the copy is renamed to that SHA-256 as 64 lower-case hexadecimal digits followed by `.osm.pbf`, and its write permission is removed. That path is the **act's file**, and it is the only file the act reads from here on: the act derives it here and passes it to steps 2 and 3, and no later step is given a path by hand. From the SHA-256 comes the **tile stamp**: the SHA-256's first 16 hexadecimal digits, read as an unsigned 64-bit integer. A file whose stamp is zero cannot be served, because the engine omits a zero stamp from what it reports ([`serializers.cc:120`](https://github.com/valhalla/valhalla/blob/3.9.1/src/tyr/serializers.cc#L120)).

@@ -44,7 +44,8 @@ func stageRoads(ctx context.Context, tx pgx.Tx, path string, log *slog.Logger) (
 	return ex, batch.count, nil
 }
 
-// Preserve the complete key families consumed by StoppingRoadFromWay.
+// Preserve the key families consumed by StoppingRoadFromWay and the
+// service road's own evidence. These raw tags cannot grant a stop.
 // Even unreadable or empty qualifiers must survive to the planner.
 // Without both a highway and some speed evidence a way cannot qualify.
 func (b *roadBatch) add(w osmpbf.Way) error {
@@ -62,11 +63,17 @@ func (b *roadBatch) add(w osmpbf.Way) error {
 		family, _, _ := strings.Cut(key, ":")
 		switch family {
 		case "highway", "maxspeed", "expressway", "motorroad":
-			if !utf8.ValidString(key) || !utf8.ValidString(value) {
-				return errors.New("invalid UTF-8 in stopping evidence")
+		case "service", "parking", "stopping", "amenity", "access", "vehicle", "motor_vehicle", "motorcar":
+			if w.Tags["highway"] != "service" {
+				continue
 			}
-			tags[key] = value
+		default:
+			continue
 		}
+		if !utf8.ValidString(key) || !utf8.ValidString(value) {
+			return errors.New("invalid UTF-8 in stopping evidence")
+		}
+		tags[key] = value
 	}
 	b.rows = append(b.rows, []any{w.ID, tags})
 	b.count++
