@@ -11,7 +11,8 @@ import (
 // Do not export locations, journey geometry, user information or costs.
 func WriteStopNotices(w io.Writer) func(context.Context, []PresentedAlternative, string) error {
 	type routeInfo struct {
-		Stretch bool `json:"stretch"`
+		Stretch bool    `json:"stretch"`
+		Gain    []int32 `json:"gain,omitempty"`
 	}
 	type visit struct {
 		Zone            int32    `json:"zone"`
@@ -23,6 +24,7 @@ func WriteStopNotices(w io.Writer) func(context.Context, []PresentedAlternative,
 		info := make([]routeInfo, len(offers))
 		for i, a := range offers {
 			info[i].Stretch = a.Stretch
+			info[i].Gain = a.Gain
 			routes[i] = make([]visit, len(a.Stops))
 			for j, s := range a.Stops {
 				routes[i][j] = visit{Zone: s.Zone, AdditionalZones: s.ZoneIDs()[1:], Notices: append([]string{}, s.AccessNotices...)}

@@ -23,6 +23,7 @@ type PresentedStop struct {
 // PresentedAlternative keeps the curated route and visit order.
 type PresentedAlternative struct {
 	Stretch bool
+	Gain    []int32
 	Journey Journey
 	Stops   []PresentedStop
 	Base    Journey
@@ -120,7 +121,7 @@ func (view RecommendationView) showOffers(ctx context.Context, result []Alternat
 			}
 			stops[j] = PresentedStop{Stop: s, AccessNotices: notices}
 		}
-		presented[i] = PresentedAlternative{Stretch: a.Stretch, Journey: a.Journey, Stops: stops, Base: a.Base}
+		presented[i] = PresentedAlternative{Stretch: a.Stretch, Gain: a.Gain, Journey: a.Journey, Stops: stops, Base: a.Base}
 	}
 	if err := ctx.Err(); err != nil {
 		return err

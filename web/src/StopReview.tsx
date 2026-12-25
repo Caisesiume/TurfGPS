@@ -1,7 +1,30 @@
 import { useRef, useState } from 'react'
 
 type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
-type Report = { routes: StopNotice[][]; routeInfo?: { stretch: boolean }[]; candidateLimitNotice: string }
+type Report = { routes: StopNotice[][]; routeInfo?: { stretch: boolean; gain?: number[] }[]; candidateLimitNotice: string }
+
+function explanations(report: Report) {
+  const captures = report.routes.map(route =>
+    new Set(route.flatMap(stop => [stop.zone, ...stop.additionalZones ?? []])))
+  const within = captures.filter((_, i) => report.routeInfo?.[i]?.stretch === false)
+  const union = new Set(within.flatMap(ids => [...ids]))
+  return report.routeInfo?.map(({ stretch, gain }, i) => {
+    if (gain === undefined) return
+    const visits = captures[i]
+    if (!stretch || !visits || !within.length || !Array.isArray(gain) || !gain.length) throw new Error('Invalid gain')
+    const claimed = new Set(gain)
+    const ordered = [...visits].filter(id => claimed.has(id))
+    if (gain.length !== ordered.length || gain.some((id, j) => id !== ordered[j])) throw new Error('Invalid gain')
+    const zones = new Intl.ListFormat('en').format(gain.map(String))
+    if (gain.every(id => !union.has(id))) {
+      return `The extra time adds ${gain.length === 1 ? 'zone' : 'zones'} ${zones}.`
+    }
+    if (!gain.every(id => union.has(id)) || within.some(ids => gain.every(id => ids.has(id)))) {
+      throw new Error('Invalid combination')
+    }
+    return `The extra time lets you capture zones ${zones} together.`
+  })
+}
 
 function validVisit(value: unknown): value is StopNotice {
   if (!value || typeof value !== 'object') return false
@@ -14,7 +37,7 @@ function validVisit(value: unknown): value is StopNotice {
     visit.notices.every((text: unknown) => typeof text === 'string' && text.trim() !== '')
 }
 
-function parse(text: string): Report {
+function parse(text: string) {
   const report: Partial<Report> | null = JSON.parse(text)
   if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
     (report.candidateLimitNotice !== '' && (!report.candidateLimitNotice.trim() || /\p{Number}/u.test(report.candidateLimitNotice))) ||
@@ -24,10 +47,11 @@ function parse(text: string): Report {
       !report.routeInfo.every(info => typeof info?.stretch === 'boolean')))) {
     throw new Error('Unsupported report')
   }
-  return report as Report
+  const data = report as Report
+  return { ...data, reasons: explanations(data) }
 }
 
-function Visits({ report }: { report: Report }) {
+function Visits({ report }: { report: ReturnType<typeof parse> }) {
   const [route, setRoute] = useState(0)
   const [index, setIndex] = useState(0)
   const visits = report.routes[route] ?? []
@@ -62,6 +86,7 @@ function Visits({ report }: { report: Report }) {
             Stretch route exceeds your additional-time limit.
           </p>
         )}
+        {report.reasons?.[route] && <p className="text-sm">{report.reasons[route]}</p>}
         {current ? <>
           <h3 className="font-semibold wrap-anywhere">
             {current.additionalZones?.length
@@ -85,7 +110,7 @@ function Visits({ report }: { report: Report }) {
 }
 
 export default function StopReview() {
-  const [report, setReport] = useState<{ data: Report; id: number }>()
+  const [report, setReport] = useState<{ data: ReturnType<typeof parse>; id: number }>()
   const [failed, setFailed] = useState(false)
   const revision = useRef(0)
 
