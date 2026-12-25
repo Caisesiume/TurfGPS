@@ -55,6 +55,31 @@ func grants(rec *httptest.ResponseRecorder) []string {
 	return found
 }
 
+func TestRecommendationPreflight(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path, origin, headers string
+		want                  int
+	}{
+		{"/recommendations", clientOrigin, "content-type", 204},
+		{"/journeys", clientOrigin, "Content-Type", 403},
+		{"/recommendations", clientOrigin, "Content-Type, X-Other", 403},
+		{"/recommendations", "https://elsewhere.example", "Content-Type", 403},
+	} {
+		rec := serveCORS(t, []string{clientOrigin}, http.MethodOptions, tc.path, preflightHeader(tc.origin, http.MethodPost, tc.headers))
+		if rec.Code != tc.want {
+			t.Errorf("%+v: status %d", tc, rec.Code)
+		}
+		if tc.want == 204 {
+			if rec.Header().Get("Access-Control-Allow-Methods") != "POST" || rec.Header().Get("Access-Control-Allow-Headers") != "Content-Type" || rec.Header().Get("Access-Control-Allow-Origin") != clientOrigin {
+				t.Error(rec.Header())
+			}
+		} else if len(grants(rec)) != 0 {
+			t.Error(rec.Header())
+		}
+	}
+}
+
 func varies(rec *httptest.ResponseRecorder, name string) bool {
 	for _, line := range rec.Header().Values("Vary") {
 		for v := range strings.SplitSeq(line, ",") {
@@ -119,10 +144,7 @@ func TestAC1AWildcardIsNeverSent(t *testing.T) {
 	}
 }
 
-// TestAC2TheGrantIsWhatTheClientUses pins the explicit lists to the client's
-// calls. Its one call is a GET that sets no request header of its own (#26), so
-// a preflight may be granted GET and no header. Widening either list is a
-// deliberate change to this test, made beside the client call that needs it.
+// The greeting's grant stays narrow even with the separate JSON POST.
 func TestAC2TheGrantIsWhatTheClientUses(t *testing.T) {
 	t.Parallel()
 
@@ -131,7 +153,7 @@ func TestAC2TheGrantIsWhatTheClientUses(t *testing.T) {
 	}
 
 	if len(corsRequestHeaders) != 0 {
-		t.Errorf("corsRequestHeaders = %q, want none: no client call sets a request header of its own", corsRequestHeaders)
+		t.Errorf("corsRequestHeaders = %q, want none for the greeting", corsRequestHeaders)
 	}
 }
 

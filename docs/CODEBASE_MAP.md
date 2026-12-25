@@ -160,6 +160,15 @@ for a foreground sample at `127.0.0.1:8080`. Stop it with Ctrl+C.
 Only the fixture from (57, 11) to (57, 11.1) is accepted. All zones,
 roads and access evidence are synthetic. No external services are used.
 
+**Local browser comparison (#389).** With the sample running, leave
+`VITE_API_BASE_URL` unset and run
+`npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort`
+from the repository root. Open `http://127.0.0.1:5173/`. Try 9 minutes
+and select the stretch, then try 30 minutes on the same journey.
+The development form calls the API directly and uses only the fixed
+fixture locations. Production builds omit the sample. Stop each process
+with Ctrl+C. Local report files are never sent to the service.
+
 **General road routes (#68, FR-058).** `internal/planner.GeneralRoutes`
 uses the optional `RouteOptions` port for each consecutive pair of entered
 locations. Repeated directed pairs share checked choices and warning

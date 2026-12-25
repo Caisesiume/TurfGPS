@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import App from './App'
 import { apiBaseUrl } from './api'
+import { LOCAL_SERVICE } from './apiBaseUrl'
 
 afterEach(() => {
   cleanup()
@@ -29,6 +30,7 @@ test('renders what the service answered', async () => {
   render(<App />)
 
   expect(await screen.findByText('TurfGPS service')).toBeDefined()
+  expect(Boolean(screen.queryByText('Sample journey'))).toBe(import.meta.env.DEV && apiBaseUrl === LOCAL_SERVICE)
 })
 
 test('says the service could not be reached when the call fails, and keeps the error as detail', async () => {
