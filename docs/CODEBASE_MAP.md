@@ -180,6 +180,15 @@ the normal validation and pricing checks. Positive separation triggers
 walking validation. Unresolved levels stay unpriced. The sample supplies
 synthetic evidence. A live geographic provider is still required.
 
+**Surface candidates (#411).** `planner.GroundWay` and
+`planner.GroundRelation` select closed ways and explicit multipolygons
+with `area:highway=service` or both `amenity=parking` and `parking=surface`.
+Use the full tags from the checked publication. The provider must verify
+geometry, holes, coverage of the entire link and conflicting features.
+When `NeedsDetail()` is true, supply `ParkingDetail` from independent,
+finer mapping for the same site and feature. Selection proves none of
+these facts.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls

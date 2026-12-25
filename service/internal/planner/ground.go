@@ -46,9 +46,12 @@ type GroundEvidence struct {
 	Drivable, KnownSurface bool
 	Structures             StructureResult
 	Barriers               BarrierResult
-	SurfaceType            string // OSM closed way ("w") or relation ("r")
-	SurfaceID              int64
-	CoversLink             bool
+	Surface                GroundSurface
+	// CoversLink requires complete, valid geometry covering the entire
+	// link without a gap or hole. ConflictsClear requires a separate
+	// check for conflicting features. Neither follows from selection.
+	CoversLink, ConflictsClear bool
+	ParkingDetail              *ParkingDetail
 	// Independent terrain evidence across the link. A single shared coarse
 	// raster cell, endpoint proximity or an incomplete profile is insufficient.
 	CompleteProfile, CompatibleTerrain bool
@@ -97,8 +100,8 @@ func (checks AccessChecks) directEvidence(ctx context.Context, z corridor.Zone, 
 		return v, nil
 	}
 	// FR-072. A barrier alone cannot settle an unresolved level.
-	if !road.untaggedLevel || e.Structures != StructuresClear || !e.CoversLink || e.SurfaceID <= 0 ||
-		(e.SurfaceType != "w" && e.SurfaceType != "r") || !e.CompleteProfile || !e.CompatibleTerrain || e.SharedCellOnly {
+	if !road.untaggedLevel || e.Structures != StructuresClear || !e.continuousSurface() ||
+		!e.CompleteProfile || !e.CompatibleTerrain || e.SharedCellOnly {
 		return v, nil
 	}
 	v.Class = AccessDirectRoad

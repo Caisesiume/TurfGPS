@@ -10,8 +10,9 @@ import (
 )
 
 func sampleGround(_ context.Context, site GroundSite) (GroundEvidence, error) {
+	surface, _ := GroundWay(site.Load, sampleSurfaceWay())
 	return GroundEvidence{Site: site, Drivable: true, KnownSurface: true,
-		Structures: StructuresClear, Barriers: BarriersClear, SurfaceType: "w", SurfaceID: 72, CoversLink: true,
+		Structures: StructuresClear, Barriers: BarriersClear, Surface: surface, CoversLink: true, ConflictsClear: true,
 		CompatibleTerrain: true, CompleteProfile: true}, nil
 }
 
@@ -31,15 +32,17 @@ func TestGroundEvidenceAtServiceStop(t *testing.T) {
 		want   AccessClass
 	}{
 		{"shared surface", nil, AccessDirectRoad},
-		{"relation", func(e *GroundEvidence) { e.SurfaceType = "r" }, AccessDirectRoad},
+		{"relation", func(e *GroundEvidence) { e.Surface, _ = GroundRelation(e.Site.Load, sampleSurfaceRelation()) }, AccessDirectRoad},
 		{"unresolved crossing", func(e *GroundEvidence) { e.Structures = 0; e.Barriers = BarrierBetween }, AccessUncertain},
 		{"structure separation", func(e *GroundEvidence) { e.Structures = LevelsSeparated; e.CoversLink = false }, AccessParkAndWalk},
 		{"barrier", func(e *GroundEvidence) { e.Barriers = BarrierBetween }, AccessParkAndWalk},
 		{"unknown barrier", func(e *GroundEvidence) { e.Barriers = 0 }, AccessUncertain},
 		{"unknown surface", func(e *GroundEvidence) { e.KnownSurface = false }, AccessUncertain},
 		{"no driving", func(e *GroundEvidence) { e.Drivable = false }, AccessUncertain},
-		{"point", func(e *GroundEvidence) { e.SurfaceType = "n" }, AccessUncertain},
-		{"no mapped feature", func(e *GroundEvidence) { e.SurfaceID = 0 }, AccessUncertain},
+		{"point", func(e *GroundEvidence) { e.Surface.osmType = "n" }, AccessUncertain},
+		{"no mapped feature", func(e *GroundEvidence) { e.Surface = GroundSurface{} }, AccessUncertain},
+		{"surface from old load", func(e *GroundEvidence) { e.Surface.load.ID++ }, AccessUncertain},
+		{"conflicting surfaces", func(e *GroundEvidence) { e.ConflictsClear = false }, AccessUncertain},
 		{"gap", func(e *GroundEvidence) { e.CoversLink = false }, AccessUncertain},
 		{"coarse cell", func(e *GroundEvidence) { e.SharedCellOnly = true }, AccessUncertain},
 		{"partial terrain", func(e *GroundEvidence) { e.CompleteProfile = false; e.Barriers = BarrierBetween }, AccessUncertain},

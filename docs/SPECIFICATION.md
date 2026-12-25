@@ -256,6 +256,8 @@ Where elevation or structural data is ambiguous, the zone should be downgraded t
 
 For a discovered generic service stop without structure or level tags, a continuous mapped ground surface covering the full link and independent compatible terrain evidence can establish a shared level (RD-101). Check the exact driving way, stop and zone against the same map publication. A shared coarse elevation cell alone is insufficient. An unresolved crossing stays uncertain even if a barrier is recorded. Established separation requires walking validation. All other checks and the stopping notice still apply.
 
+The mapped surface may be a service-road footprint or an explicitly marked surface car park (RD-102). A car park also requires independent, finer map evidence of continuous ground from the stop to the zone. A perimeter alone is insufficient. A hole along that link, conflicting features or missing evidence leave continuity unresolved. The stop stays on the checked service road. A surface supplies no permission to enter or stop.
+
 ### User-configurable terrain tolerance
 
 The user should be able to configure their general tolerance for physical access effort.
