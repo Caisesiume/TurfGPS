@@ -1,6 +1,10 @@
 package planner
 
-import "github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
+import (
+	"encoding/binary"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
+)
 
 // GroundSurface is a candidate from one map publication. Only the two
 // selectors below construct it. Neither selection nor a closed outline
@@ -10,6 +14,9 @@ type GroundSurface struct {
 	osmType string
 	id      int64
 	parking bool
+	// Immutable ordered references. Comparing a surface must catch a
+	// provider dropping a vertex or an entire inner ring at the same ID.
+	refs string
 }
 
 // NeedsDetail lets the provider request separate local mapping for a
@@ -17,24 +24,36 @@ type GroundSurface struct {
 func (s GroundSurface) NeedsDetail() bool { return s.parking }
 
 // GroundWay selects a closed way with at least three distinct nodes.
-// The provider still has to verify valid geometry and full coverage.
+// The planner checks the supplied geometry separately for full coverage.
 func GroundWay(load AccessLoad, w osmpbf.Way) (GroundSurface, bool) {
 	s, ok := selectGround(load, "w", w.ID, w.Tags)
-	if !ok || len(w.Nodes) < 4 || w.Nodes[0] != w.Nodes[len(w.Nodes)-1] {
+	if !ok || !simpleRing(w.Nodes) {
 		return GroundSurface{}, false
 	}
-	seen := make(map[int64]bool)
-	for _, id := range w.Nodes[:len(w.Nodes)-1] {
-		if id <= 0 || seen[id] {
-			return GroundSurface{}, false
-		}
-		seen[id] = true
+	var refs []byte
+	for _, ref := range w.Nodes {
+		refs = binary.AppendVarint(refs, ref)
 	}
+	s.refs = string(refs)
 	return s, true
 }
 
+func simpleRing(nodes []int64) bool {
+	if len(nodes) < 4 || nodes[0] != nodes[len(nodes)-1] {
+		return false
+	}
+	seen := make(map[int64]bool)
+	for _, id := range nodes[:len(nodes)-1] {
+		if id <= 0 || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
 // GroundRelation requires explicit multipolygon roles. Member assembly,
-// missing pieces, holes and conflicts must be checked before CoversLink.
+// missing pieces, holes and conflicts are checked separately.
 func GroundRelation(load AccessLoad, r osmpbf.Relation) (GroundSurface, bool) {
 	s, ok := selectGround(load, "r", r.ID, r.Tags)
 	if !ok || r.ConflictingTags || r.Tags["type"] != "multipolygon" {
@@ -42,16 +61,24 @@ func GroundRelation(load AccessLoad, r osmpbf.Relation) (GroundSurface, bool) {
 	}
 	seen := make(map[int64]bool)
 	outer := false
+	var refs []byte
 	for _, m := range r.Members {
 		if m.Type != osmpbf.MemberWay || m.Ref <= 0 || seen[m.Ref] || (m.Role != "outer" && m.Role != "inner") {
 			return GroundSurface{}, false
 		}
 		seen[m.Ref] = true
-		outer = outer || m.Role == "outer"
+		// All IDs are positive. Encode inner rings with a negative sign.
+		if m.Role == "outer" {
+			outer = true
+			refs = binary.AppendVarint(refs, m.Ref)
+		} else {
+			refs = binary.AppendVarint(refs, -m.Ref)
+		}
 	}
 	if !outer {
 		return GroundSurface{}, false
 	}
+	s.refs = string(refs)
 	return s, true
 }
 
@@ -123,7 +150,7 @@ type ParkingDetail struct {
 
 func (e GroundEvidence) continuousSurface() bool {
 	s := e.Surface
-	if s.load != e.Site.Load || s.id <= 0 || (s.osmType != "w" && s.osmType != "r") || !e.CoversLink || !e.ConflictsClear {
+	if !e.ConflictsClear || !e.Geometry.covers(s, e.Site) {
 		return false
 	}
 	if !s.parking {

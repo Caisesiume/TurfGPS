@@ -187,11 +187,24 @@ Use the full tags from the checked publication and retain the relation
 reader's conflict flag. A last-value map loses duplicate-key conflicts.
 The selector withholds unrecognised tags, including negations, and
 accepts only a conservative subset of metadata. This can reduce coverage.
-The provider must verify
-geometry, holes, coverage of the entire link and conflicting features.
+The provider supplies the complete referenced geometry and checks for
+conflicting features.
 When `NeedsDetail()` is true, supply `ParkingDetail` from independent,
 finer mapping for the same site and feature. Selection proves none of
 these facts.
+
+**Ground coverage (#413).** `planner.GroundGeometry` checks the selected
+feature, publication, member roles and ordered references. The full local
+longitude/latitude segment must stay strictly inside a valid polygon and
+clear of every ring. Coincident endpoints use a point. A separation
+within one floating-point step at the full longitude span is treated
+as ambiguous, including a vertex nearly touching a non-adjacent edge
+in the same ring. The planner checks holes as filled polygons for overlap
+or contact, independently of vertex order. The planner uses
+the pinned pure Go `simplefeatures/geom` package for polygon validation
+and intersection. It withholds ambiguous shapes, including dateline
+crossings, multiple exteriors, split rings and tagged relation members.
+`TestGroundLinkGoteborg` exercises a mapped lot in the committed extract.
 
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
