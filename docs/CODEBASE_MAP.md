@@ -156,8 +156,10 @@ from the validated walking profile. The sample uses synthetic car actions.
 checks class and speed from the same resolved driving way with all its
 tags. Manoeuvre context and drivability need separate evidence.
 See [OSM speed syntax](https://wiki.openstreetmap.org/wiki/Key:maxspeed)
-and `TestOSMSpeedExtract` for the committed Göteborg sample. The live
-feature lookup remains unwired.
+and `TestOSMSpeedExtract` for the committed Göteborg sample.
+`accessload.LoadFile` stages the tags during the third read and
+`accessstore.Store.StoppingWay` retrieves them by publication and way
+(#399). The live recommendation session remains unwired.
 
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped

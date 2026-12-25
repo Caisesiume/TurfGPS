@@ -338,6 +338,10 @@ func cannotDraw(reason SkipReason, member int64, format string, args ...any) err
 // every read must hash to the same SHA-256, so a file replaced between them
 // fails the read.
 func ReadFile(path string, log *slog.Logger) (*Extract, error) {
+	return readFile(path, log, nil)
+}
+
+func readFile(path string, log *slog.Logger, stageRoad func(osmpbf.Way) error) (*Extract, error) {
 	skips := newSkipper(log, areaSkipped)
 	waySkips := newSkipper(log, waySkipped)
 	rels := &relationsPass{members: map[int64]bool{}, oldStyle: map[int64][]oldStyleRelation{}, skips: skips}
@@ -358,6 +362,7 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 	}
 
 	second := &nodesPass{
+		stageRoad:  stageRoad,
 		ways:       first.ways,
 		wayNodes:   first.nodesOf,
 		coords:     map[int64][2]float64{},
@@ -1048,6 +1053,7 @@ func (p *waysPass) Relation(osmpbf.Relation) error { return p.at(2, "relation") 
 // nodesPass collects the barriers, the coordinates of the first pass's ways'
 // nodes, the barriers' referencing ways and the junctions.
 type nodesPass struct {
+	stageRoad func(osmpbf.Way) error
 	order
 	ways      []Way
 	wayNodes  map[int64]bool
@@ -1097,6 +1103,11 @@ func (p *nodesPass) Node(n osmpbf.Node) error {
 func (p *nodesPass) Way(w osmpbf.Way) error {
 	if err := p.at(1, "way"); err != nil {
 		return err
+	}
+	if p.stageRoad != nil {
+		if err := p.stageRoad(w); err != nil {
+			return err
+		}
 	}
 
 	_, highway := w.Tags["highway"]

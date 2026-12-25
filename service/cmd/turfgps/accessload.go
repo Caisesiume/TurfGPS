@@ -33,7 +33,7 @@ import (
 // where none is, the load most recently made current (FR-145). It is a deliberate operator's act,
 // never run by the service and never on a timer, as `DEPLOYMENT.md` describes
 // the tile build; it applies no migration, and needs
-// `migrations/0003_access_markings.sql` applied first.
+// migrations through 0008 applied first.
 //
 // IT IS A SUBCOMMAND, NOT A SECOND EXECUTABLE, so that starting the service on
 // a clean host still takes exactly one file (`NFR-003` AC1,
@@ -69,8 +69,7 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	ex, err := accessload.ReadFile(*extract, slog.Default())
-	if err != nil {
+	if _, err := os.Stat(*extract); err != nil {
 		return err
 	}
 
@@ -80,7 +79,7 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	}
 	defer pool.Close()
 
-	rec, err := accessload.Load(ctx, pool, ex, margin, slog.Default())
+	rec, err := accessload.LoadFile(ctx, pool, *extract, margin, slog.Default())
 
 	var jump *accessload.SkipJumpError
 	if errors.As(err, &jump) && jump.Margin == nil {
@@ -93,6 +92,7 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 
 	slog.Info("the access markings are loaded and current",
 		"extract_sha256", rec.SHA256, "load", rec.ID,
+		"stopping_ways", rec.StoppingWays,
 		"ways", rec.WayRows, "barriers", rec.BarrierRows, "areas", rec.AreaRows,
 		"barrier_ways", rec.BarrierWayRows, "way_exits", rec.WayExitRows,
 		skippedAttr("areas_skipped", rec.AreasSkipped), skippedAttr("ways_skipped", rec.WaysSkipped))

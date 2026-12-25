@@ -1,0 +1,83 @@
+package accessload
+
+import (
+	"errors"
+	"maps"
+	"testing"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
+)
+
+func TestStoppingBatch(t *testing.T) {
+	t.Parallel()
+	want := map[string]string{"highway": "residential", "highway:conditional": "trunk @ (wet)", "maxspeed:forward": "30 mph", "maxspeed:backward": "50", "maxspeed:lanes": "", "expressway": "no", "motorroad:forward:conditional": "yes @ (wet)"}
+	tags := maps.Clone(want)
+	tags["name"] = "omitted"
+	copied, calls := 0, 0
+	b := roadBatch{copyRows: func(rows [][]any) (int64, error) {
+		calls++
+		if len(rows) > roadBatchSize {
+			t.Fatal("unbounded copy")
+		}
+		for _, row := range rows {
+			copied++
+			if row[0] != int64(copied) || !maps.Equal(row[1].(map[string]string), want) {
+				t.Fatalf("row %d: %+v", copied, row)
+			}
+		}
+		return int64(len(rows)), nil
+	}}
+	for _, skip := range []map[string]string{{"highway": "service"}, {"maxspeed": "50"}} {
+		if err := b.add(osmpbf.Way{Tags: skip}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= roadBatchSize+1; i++ {
+		if err := b.add(osmpbf.Way{ID: int64(i), Tags: tags}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 || len(b.rows) != 1 {
+		t.Fatal("did not stream full batch")
+	}
+	if err := b.flush(); err != nil || calls != 2 || copied != roadBatchSize+1 || b.count != int64(copied) {
+		t.Fatalf("calls %d copied %d read %d err %v", calls, copied, b.count, err)
+	}
+}
+
+func TestStoppingBatchFailure(t *testing.T) {
+	t.Parallel()
+	for _, failure := range []error{nil, errors.New("copy failed")} {
+		b := roadBatch{copyRows: func([][]any) (int64, error) { return 0, failure }}
+		if err := b.add(osmpbf.Way{ID: 1, Tags: map[string]string{"highway": "trunk", "maxspeed": "50"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.flush(); err == nil {
+			t.Fatal("accepted failed or incomplete copy")
+		}
+	}
+}
+
+func TestStoppingEvidenceExtract(t *testing.T) {
+	t.Parallel()
+	var ramps, roads int
+	b := roadBatch{copyRows: func(rows [][]any) (int64, error) {
+		for _, row := range rows {
+			tags := row[1].(map[string]string)
+			switch tags["highway"] {
+			case "trunk_link":
+				ramps++
+			case "residential":
+				roads++
+			}
+		}
+		return int64(len(rows)), nil
+	}}
+	if _, err := readFile("../valhalla/testdata/goteborg-inom-vallgraven.osm.pbf", nil, b.add); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.flush(); err != nil || ramps == 0 || roads == 0 {
+		t.Fatalf("ramps %d roads %d err %v", ramps, roads, err)
+	}
+	t.Logf("staged %d ways including %d ramps and %d residential ways", b.count, ramps, roads)
+}

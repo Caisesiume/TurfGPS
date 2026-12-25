@@ -11,6 +11,10 @@ and nothing here is compiled into the Go module.
 
 ## Files
 
+`0008_stopping_way.sql` creates a separate lookup by OSM way ID for
+stopping evidence (#399). No existing table is altered. Rehearse on a
+disposable copy and follow `docs/DEPLOYMENT.md` before using the new loader.
+
 | File | What it is |
 |---|---|
 | `NNNN_name.sql` | the forward migration; one transaction unless a statement forbids it |

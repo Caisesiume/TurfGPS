@@ -13,6 +13,7 @@ import (
 
 // Record is what one load wrote.
 type Record struct {
+	StoppingWays                               int64
 	ID                                         int64
 	SHA256                                     string
 	WayRows, BarrierRows, AreaRows             int64
@@ -135,7 +136,7 @@ func column(key string) string {
 // load as current. The axis order is named: ST_MakePoint takes longitude, then
 // latitude.
 const (
-	truncateFeatures = `TRUNCATE public.access_way_exit, public.access_barrier_way, public.access_area, public.access_barrier, public.access_way`
+	truncateFeatures = `TRUNCATE public.access_way_exit, public.access_barrier_way, public.access_area, public.access_barrier, public.access_way, public.stopping_way`
 
 	insertWays = `
 INSERT INTO public.access_way (way_id, ` + keyColumns + `, geom, nodes)
@@ -253,12 +254,23 @@ func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, margin *SkipMarg
 	if ex == nil {
 		return Record{}, errors.New("no extract to load")
 	}
+	return load(ctx, pool, ex, "", margin, log)
+}
 
+func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, margin *SkipMargin, log *slog.Logger) (Record, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return Record{}, fmt.Errorf("opening the load's transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	var roads int64
+	if ex == nil {
+		ex, roads, err = stageRoads(ctx, tx, path, log)
+		if err != nil {
+			return Record{}, fmt.Errorf("staging stopping ways: %w", err)
+		}
+	}
 
 	for _, stmt := range staging {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
@@ -352,6 +364,18 @@ func Load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, margin *SkipMarg
 	if err := tx.QueryRow(ctx, insertRecord, ex.SHA256, timestamp, ex.WayFeatures, rec.WayRows, ex.BarrierFeatures,
 		rec.BarrierRows, rec.BarrierWayRows, rec.WayExitRows, rec.AreaFeatures, rec.AreaRows, areasSkipped, waysSkipped).Scan(&rec.ID); err != nil {
 		return Record{}, fmt.Errorf("recording the load: %w", err)
+	}
+
+	if roads > 0 {
+		tag, err := tx.Exec(ctx, `INSERT INTO public.stopping_way (way_id,load_id,tags)
+			SELECT way_id,$1,tags FROM pg_temp.staged_stopping_way`, rec.ID)
+		if err != nil {
+			return Record{}, fmt.Errorf("publishing stopping ways: %w", err)
+		}
+		rec.StoppingWays = tag.RowsAffected()
+		if rec.StoppingWays != roads {
+			return Record{}, fmt.Errorf("stopping ways: %d read, %d written", roads, rec.StoppingWays)
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
