@@ -48,6 +48,10 @@ type EvaluatePromoted func(context.Context, DetourBase) ([]DetourCandidate, erro
 // Any binding shaped this journey, even on a road removed by curation.
 // Never infer a binding from the number of offers, stops or candidates.
 func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choose SelectCandidates, evaluate EvaluatePromoted, value ZoneValue, view RecommendationView) error {
+	return p.present(ctx, req, choose, evaluate, func([]Promotion) ZoneValue { return value }, view)
+}
+
+func (p *Planner) present(ctx context.Context, req Request, choose SelectCandidates, evaluate EvaluatePromoted, bind func([]Promotion) ZoneValue, view RecommendationView) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -66,6 +70,7 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	if err != nil {
 		return err
 	}
+	value := bind(batch)
 	var notice string
 	bases := make([]Journey, len(batch))
 	for i, road := range batch {

@@ -10,9 +10,10 @@ import (
 
 // ReportFixture exposes synthetic evidence to the external HTTP integration
 // test only. Each call to open gets its own mutable corridor query state.
-func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, EvaluatePromoted, ZoneValue) {
+func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, EvaluatePromoted, AttributeRanking) {
 	t.Helper()
 	b, checks := chainFixture(t, 3)
+	b.road.Zones[0].TypeID = new(int16(23))
 	p, req := presentationFixture(t, nil, b.road.Zones, nil)
 	setTestCap(t, p, len(b.road.Zones))
 	p.direct, p.stopping = testDirectTolerance(t), testRoadPolicy(t)
@@ -34,7 +35,7 @@ func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, Evaluate
 	evaluate := WalkingRecommendations(checks, func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) {
 		return verifiedLink(a, z), nil
 	}, testTimings, nil, false)
-	return req, open, evaluate, func(id int32) (float64, error) { return float64(id), nil }
+	return req, open, evaluate, fixtureRanking(t, []int16{23, 22, 21, 16, 15, 14, 13, 9, 8, 6, 3})
 }
 
 type currentSample struct{}

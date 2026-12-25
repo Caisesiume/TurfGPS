@@ -20,12 +20,12 @@ var serveSample = flag.Bool("serve-sample", false, "serve the synthetic recommen
 
 func sampleHandler(t *testing.T, stale bool) http.Handler {
 	t.Helper()
-	req, open, evaluate, value := planner.ReportFixture(t, stale)
+	req, open, evaluate, ranking := planner.ReportFixture(t, stale)
 	session := httpapi.WithRecommendations(func(_ context.Context, r planner.Request) (httpapi.RecommendationSession, error) {
 		if r.Origin != req.Origin || r.Destination != req.Destination || len(r.Intermediates) != 0 || len(r.PlacedStops) != 0 {
 			return httpapi.RecommendationSession{}, errors.New("sample journey only")
 		}
-		return httpapi.RecommendationSession{Planner: open(), Evaluate: evaluate, Value: value}, nil
+		return httpapi.RecommendationSession{Planner: open(), Evaluate: evaluate, Ranking: ranking}, nil
 	})
 	return httpapi.NewHandler([]string{"http://127.0.0.1:5173", "http://localhost:5173"}, session, httpapi.WithPlanTimeout(5*time.Second))
 }
