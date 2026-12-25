@@ -4,10 +4,35 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
+
+// FR-048 / #382. Neither shared walks nor repeated visits change attribution.
+func TestStretchGain(t *testing.T) {
+	t.Parallel()
+	first := Alternative{Stops: []Stop{{Zone: 7}}}
+	second := Alternative{Stops: []Stop{{Zone: 8}}}
+	both := Alternative{Stops: []Stop{{Zone: 8, additional: &walkCaptures{ids: []int32{7}}}}}
+	combo := Alternative{Stretch: true, Stops: both.Stops}
+	extra := Alternative{Stretch: true, Stops: []Stop{{Zone: 7, additional: &walkCaptures{ids: []int32{10, 9}}}, {Zone: 10}, {Zone: 11}}}
+	for _, tc := range []struct {
+		offers []Alternative
+		want   []int32
+	}{
+		{[]Alternative{extra, first, second}, []int32{10, 9}},
+		{[]Alternative{combo, first, second}, []int32{8, 7}},
+		{[]Alternative{combo, both}, nil},
+		{[]Alternative{combo}, nil},
+	} {
+		explainStretch(tc.offers, map[int32]bool{7: true, 8: true, 9: true, 10: true, 11: false})
+		if got := tc.offers[0].Gain; !slices.Equal(got, tc.want) {
+			t.Fatalf("gain %v, want %v", got, tc.want)
+		}
+	}
+}
 
 // FR-047. The first road is over the ceiling. Of the two survivors
 // one exactly meets the request, the other only exceeds it because
@@ -53,7 +78,10 @@ func TestStretchDisclosureFollowsSurvivingRoad(t *testing.T) {
 		}
 		var report struct {
 			Routes    [][]struct{ Zone int32 }
-			RouteInfo []struct{ Stretch *bool }
+			RouteInfo []struct {
+				Stretch *bool
+				Gain    []int32
+			}
 		}
 		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
 			t.Fatal(err)
@@ -63,6 +91,13 @@ func TestStretchDisclosureFollowsSurvivingRoad(t *testing.T) {
 		}
 		for i, visits := range report.Routes {
 			stretch := report.RouteInfo[i].Stretch
+			var want []int32
+			if len(visits) > 0 && visits[0].Zone == 8 {
+				want = []int32{8}
+			}
+			if !slices.Equal(report.RouteInfo[i].Gain, want) {
+				t.Fatalf("incorrect stretch gain: %s", &out)
+			}
 			if len(visits) != 1 || visits[0].Zone == 9 || stretch == nil || *stretch != (visits[0].Zone == 8) {
 				t.Fatalf("incorrect stretch disclosure: %s", &out)
 			}

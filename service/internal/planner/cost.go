@@ -92,6 +92,8 @@ type Alternative struct {
 	// Stretch is set at the offer boundary from the whole journey's
 	// assessed additional time, including deviation from the fastest road.
 	Stretch bool
+	// Gain holds the added captures or new combination for a stretch (#382).
+	Gain []int32
 
 	// Journey is the alternative as it would be driven, through its Turf
 	// stops. Its Locations are the required locations the user entered, as

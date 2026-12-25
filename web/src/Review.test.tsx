@@ -40,8 +40,36 @@ test('marks only stretch routes before and after selection', async () => {
   expect(screen.queryByText(message)).toBeNull()
 })
 
+test('explains only added captures or a new combination, in visit order', async () => {
+  vi.stubGlobal('fetch', async () => new Response('ok'))
+  render(<App />)
+  const visit = (zone: number, ...additionalZones: number[]) => ({ zone, additionalZones, notices: [] })
+  open(JSON.stringify({
+    routes: [[visit(7)], [visit(8)], [visit(7, 10, 9)], [visit(8, 7)], [visit(7, 11)]],
+    routeInfo: [
+      { stretch: false }, { stretch: false },
+      { stretch: true, gain: [10, 9] },
+      { stretch: true, gain: [8, 7] },
+      { stretch: true, gain: [11] },
+    ],
+    candidateLimitNotice: '',
+  }))
+  const route = await screen.findByLabelText('Route')
+  fireEvent.change(route, { target: { value: '2' } })
+  screen.getByText('The extra time adds zones 10 and 9.')
+  fireEvent.change(route, { target: { value: '3' } })
+  screen.getByText('The extra time lets you capture zones 8 and 7 together.')
+  fireEvent.change(route, { target: { value: '4' } })
+  screen.getByText('The extra time adds zone 11.')
+  fireEvent.change(route, { target: { value: '0' } })
+  expect(screen.queryByText(/The extra time/)).toBeNull()
+})
+
 test.each([
   { routeInfo: [] },
+  { routeInfo: [{ stretch: false }, { stretch: true, gain: [999] }] },
+  { routeInfo: [{ stretch: false }, { stretch: true, gain: [7] }] },
+  { routeInfo: [{ stretch: false, gain: [7] }, { stretch: true }] },
   { routeInfo: [{ stretch: true }] },
   { routeInfo: [{ stretch: false }, { stretch: 'false' }] },
 ])('rejects mismatched stretch data %#', async ({ routeInfo }) => {
