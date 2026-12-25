@@ -22,6 +22,35 @@ const result = {
   candidateLimitNotice: '',
 }
 
+test('marks only stretch routes before and after selection', async () => {
+  vi.stubGlobal('fetch', async () => new Response('ok'))
+  render(<App />)
+  open(JSON.stringify({ ...result, routeInfo: [{ stretch: false }, { stretch: true }] }))
+  const message = 'Stretch route exceeds your additional-time limit.'
+  await screen.findByRole('option', { name: '2 — Stretch route' })
+  expect(screen.queryByText(message)).toBeNull()
+  fireEvent.change(screen.getByLabelText('Route'), { target: { value: '1' } })
+  screen.getByText(message)
+  fireEvent.change(screen.getByLabelText('Route'), { target: { value: '0' } })
+  expect(screen.queryByText(message)).toBeNull()
+  open(JSON.stringify({ ...result, routes: [[]], routeInfo: [{ stretch: true }] }))
+  await screen.findByText(message)
+  open(JSON.stringify(result))
+  await screen.findByText('Time-limit status unavailable in this report.')
+  expect(screen.queryByText(message)).toBeNull()
+})
+
+test.each([
+  { routeInfo: [] },
+  { routeInfo: [{ stretch: true }] },
+  { routeInfo: [{ stretch: false }, { stretch: 'false' }] },
+])('rejects mismatched stretch data %#', async ({ routeInfo }) => {
+  vi.stubGlobal('fetch', async () => new Response('ok'))
+  render(<App />)
+  open(JSON.stringify({ ...result, routeInfo }))
+  await screen.findByRole('alert')
+})
+
 test('one shared walk lists all its captures as one stop', async () => {
   vi.stubGlobal('fetch', async () => new Response('ok'))
   render(<App />)
