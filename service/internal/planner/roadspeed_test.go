@@ -55,7 +55,7 @@ func TestOSMSpeedExactMaximum(t *testing.T) {
 		t.Fatal(err)
 	}
 	for raw, want := range map[string]bool{"30 mph": true, "30.000000000001 mph": false, "29.999999999999 mph": true} {
-		road := StoppingRoadFromWay(osmpbf.Way{ID: 1, Tags: map[string]string{"maxspeed": raw}}, true, Roadside)
+		road := StoppingRoadFromWay(osmpbf.Way{ID: 1, Tags: map[string]string{"highway": "residential", "maxspeed": raw}}, Roadside)
 		if policy.admits(road) != want {
 			t.Errorf("%q resolved to %q", raw, road.EstablishedLimitKPH)
 		}
@@ -85,10 +85,14 @@ func TestOSMSpeedBeforePricing(t *testing.T) {
 			b, checks := chainFixture(t, 1)
 			checks.Road = func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
 				way := osmpbf.Way{ID: pos.DrivingWayID, Tags: tc.tags}
+				way.Tags["highway"] = "residential"
+				if tc.name == "refused class" {
+					way.Tags["highway"] = "trunk_link"
+				}
 				if tc.name == "wrong way" {
 					way.ID++
 				}
-				return StoppingRoadFromWay(way, tc.name != "refused class", Roadside), nil
+				return StoppingRoadFromWay(way, Roadside), nil
 			}
 			priced := false
 			evaluate := WalkingRecommendations(checks, func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) { return verifiedLink(a, z), nil },
@@ -111,7 +115,7 @@ func TestOSMSpeedBeforePricing(t *testing.T) {
 	}
 }
 
-type speedSample struct{ mph, symbolic, numeric int }
+type speedSample struct{ mph, symbolic, numeric, trunks, ramps, admitted, forbidden int }
 
 func (*speedSample) Header(osmpbf.Header) error     { return nil }
 func (*speedSample) Node(osmpbf.Node) error         { return nil }
@@ -120,7 +124,22 @@ func (s *speedSample) Way(w osmpbf.Way) error {
 	if w.ID >= 9e18 || w.Tags["highway"] == "" {
 		return nil
 	}
-	r := StoppingRoadFromWay(w, false, 0)
+	r := StoppingRoadFromWay(w, 0)
+	switch w.Tags["highway"] {
+	case "trunk", "trunk_link":
+		if r.ClassAdmitted {
+			s.forbidden++
+		}
+		if w.Tags["highway"] == "trunk" {
+			s.trunks++
+		} else {
+			s.ramps++
+		}
+	case "residential", "service":
+		if r.ClassAdmitted && r.EstablishedLimitKPH != "" {
+			s.admitted++
+		}
+	}
 	if r.EstablishedLimitKPH != "" {
 		s.numeric++
 	}
@@ -151,8 +170,9 @@ func TestOSMSpeedExtract(t *testing.T) {
 	if err := osmpbf.Read(f, &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.mph == 0 || s.symbolic == 0 || s.numeric <= s.mph {
+	if s.mph == 0 || s.symbolic == 0 || s.numeric <= s.mph || s.trunks == 0 || s.ramps == 0 || s.forbidden != 0 || s.admitted == 0 {
 		t.Fatalf("missing fixture evidence %+v", s)
 	}
 	t.Logf("Göteborg numeric %d incl. %d converted mph, %d unresolved walk", s.numeric, s.mph, s.symbolic)
+	t.Logf("Class refused %d trunks and %d ramps, %d ordinary ways with class and speed evidence", s.trunks, s.ramps, s.admitted)
 }

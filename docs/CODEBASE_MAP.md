@@ -152,9 +152,10 @@ Classification passes the checked road at the final stopping position.
 Walking adds explicit car actions and gets its round trip separately
 from the validated walking profile. The sample uses synthetic car actions.
 
-**Speed evidence (#395).** `planner.StoppingRoadFromWay` takes the resolved
-driving way with all its tags. It needs a separate class decision and
-manoeuvre context. See [OSM speed syntax](https://wiki.openstreetmap.org/wiki/Key:maxspeed)
+**Stopping road evidence (#395, #397).** `planner.StoppingRoadFromWay`
+checks class and speed from the same resolved driving way with all its
+tags. Manoeuvre context and drivability need separate evidence.
+See [OSM speed syntax](https://wiki.openstreetmap.org/wiki/Key:maxspeed)
 and `TestOSMSpeedExtract` for the committed Göteborg sample. The live
 feature lookup remains unwired.
 
