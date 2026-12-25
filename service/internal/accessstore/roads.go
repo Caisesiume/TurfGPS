@@ -21,7 +21,8 @@ func (s *Store) StoppingWay(ctx context.Context, load planner.AccessLoad, id int
 	var marked *bool
 	err := s.pool.QueryRow(ctx, `
  SELECT w.tags,
-        CASE WHEN l.service_tags_revision=1 AND w.tags->>'highway'='service'
+        COALESCE(l.service_tags_revision=2 AND w.tags->>'highway'='service', false),
+        CASE WHEN l.service_tags_revision IN (1,2) AND w.tags->>'highway'='service'
              THEN public.access_feature_marked(
                  w.tags->>'motorcar',w.tags->>'motor_vehicle',w.tags->>'vehicle',w.tags->>'access',
                  w.tags->>'motorcar:forward',w.tags->>'motor_vehicle:forward',w.tags->>'vehicle:forward',w.tags->>'access:forward',
@@ -30,7 +31,7 @@ func (s *Store) StoppingWay(ctx context.Context, load planner.AccessLoad, id int
  FROM public.osm_extract_load l
  LEFT JOIN public.stopping_way w ON w.load_id=l.id AND w.way_id=$3
  WHERE l.current AND l.id=$1 AND l.extract_sha256=$2 AND l.classification_revision='RD-088'`,
-		load.ID, load.SHA256, id).Scan(&way.Tags, &marked)
+		load.ID, load.SHA256, id).Scan(&way.Tags, &way.LevelTagsComplete, &marked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return planner.StoppingWayEvidence{}, ErrNoCurrentLoad
 	}

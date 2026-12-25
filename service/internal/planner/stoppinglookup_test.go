@@ -17,7 +17,7 @@ type roadSample struct {
 
 func (s roadSample) StoppingWay(ctx context.Context, load AccessLoad, id int64) (StoppingWayEvidence, error) {
 	w, err := s.lookup(ctx, load, id)
-	return StoppingWayEvidence{Way: w, ServiceRestriction: NoRestrictionRecorded}, err
+	return StoppingWayEvidence{Way: w, ServiceRestriction: NoRestrictionRecorded, LevelTagsComplete: true}, err
 }
 
 type changedPublication struct {

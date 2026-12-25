@@ -68,7 +68,9 @@ func (b *roadBatch) add(w osmpbf.Way) error {
 				continue
 			}
 		default:
-			continue
+			if w.Tags["highway"] != "service" || !osmpbf.LevelTag(key) {
+				continue
+			}
 		}
 		if !utf8.ValidString(key) || !utf8.ValidString(value) {
 			return errors.New("invalid UTF-8 in stopping evidence")

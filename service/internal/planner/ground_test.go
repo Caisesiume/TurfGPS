@@ -82,6 +82,31 @@ func TestGroundEvidenceAtServiceStop(t *testing.T) {
 	}
 }
 
+func TestLegacyServicePublicationCannotProveGround(t *testing.T) {
+	t.Parallel()
+	for _, direct := range []bool{true, false} {
+		b, checks := discoveryFixture(t, 1)
+		if direct {
+			b.road.Zones[0] = corridor.Zone{ID: 1, Latitude: shops.Latitude, Longitude: shops.Longitude}
+			checks.Walk = nil // Uncertain level must not fall through to walking.
+		}
+		_, max := roadFixture(t)
+		b.planner.markings = serviceSample{b.planner.markings, StoppingWayEvidence{
+			Way:                osmpbf.Way{Tags: map[string]string{"highway": "service", "maxspeed": max}},
+			ServiceRestriction: NoRestrictionRecorded,
+		}}
+		got, err := b.ClassifyAccess(t.Context(), checks)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("classifying: %v", err)
+		}
+		c := got[0].Candidate()
+		_, priced := c.Estimate()
+		if direct && (priced || c.Class() != AccessUncertain) || !direct && (!priced || c.Class() != AccessParkAndWalk) {
+			t.Fatalf("direct range %v, class %v, priced %v", direct, c.Class(), priced)
+		}
+	}
+}
+
 func TestGroundDoesNotOverrideTaggedWay(t *testing.T) {
 	t.Parallel()
 	for _, tag := range []string{"bridge", "tunnel", "layer", "level", "covered", "indoor", "location", "cutting", "embankment", "ele", "bridge:structure", "layer:forward"} {

@@ -850,9 +850,14 @@ are raw observations. They neither establish a stopping place nor replace
 the route and feature restriction checks. Older imports lack these fields.
 Missing tags cannot prove that a restriction is absent.
 
-Migration 0009 records `service_tags_revision` on the publication. Only
-revision 1 supplies the service-road access check, using the existing
-`access_feature_marked` rule. The generic case requires the exact same
+Migration 0009 records `service_tags_revision` on the publication.
+Revisions 1 and 2 supply the service-road access check using the existing
+`access_feature_marked` rule. Revision 2 also preserves the bridge, tunnel,
+covered, indoor, location, cutting, embankment, layer, level and ele tag
+families on service ways, including blank values and qualifiers (#409).
+Only revision 2 establishes absence of those tags for RD-101. The ground
+provider still has to examine surrounding structures, terrain, mapped
+surface coverage and barriers independently. The generic case requires the exact same
 OSM way and no subtype, amenity, parking or stopping tag family. A shared
 node can support a pedestrian connection but cannot transfer the stop to
 another driving way. More
