@@ -157,6 +157,68 @@ func TestSharedWalkIntermediateCaptureDoesNotBacktrack(t *testing.T) {
 	}
 }
 
+func TestSharedWalkComparesAllValidatedExtensions(t *testing.T) {
+	t.Parallel()
+	b, checks := chainFixture(t, 4)
+	d := testDirectTolerance(t).metres
+	flat := func(metres float64) WalkSegment {
+		return WalkSegment{Metres: metres, RiseMetres: new(float64)}
+	}
+	path := []WalkSegment{flat(3 * d), flat(4 * d), flat(2 * d), flat(2 * d)}
+	index := map[int32]int{1: 1, 4: 2, 3: 3, 2: 4}
+	checks.Walk = singleWalk(func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+		v := supportedAccess(z, pos, AccessParkAndWalk)
+		v.Connection.Profile = path[:index[z.ID]]
+		return v, nil
+	})
+	for _, missing := range []bool{false, true} {
+		price := func(ids ...int32) Stop {
+			t.Helper()
+			road := *b.road
+			road.Zones = nil
+			for _, id := range ids {
+				road.Zones = append(road.Zones, b.road.Zones[id-1])
+			}
+			base := b
+			base.road = &road
+			seen := map[[2]int32]bool{}
+			between := func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) {
+				key := [2]int32{a.ID, z.ID}
+				if seen[key] {
+					t.Fatalf("repeated directed leg %v", key)
+				}
+				seen[key] = true
+				leg := verifiedLink(a, z)
+				i, j := index[a.ID], index[z.ID]
+				leg.Profile = slices.Clone(path[min(i, j):max(i, j)])
+				if i > j {
+					slices.Reverse(leg.Profile)
+				}
+				if min(a.ID, z.ID) == 1 && max(a.ID, z.ID) == 3 {
+					leg.Profile = []WalkSegment{flat(11 * d)}
+					leg.BarrierFree = !missing
+				}
+				return leg, nil
+			}
+			candidates, err := WalkingRecommendations(checks, between, testTimings, nil, false)(t.Context(), base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stops, err := base.admittedStops(candidates)
+			if err != nil || len(stops) != 1 || len(stops[0].ZoneIDs()) != len(ids) {
+				t.Fatalf("expected one walk for %v, got %+v %v", ids, stops, err)
+			}
+			return stops[0]
+		}
+		before := price(4, 2, 1)
+		for _, after := range []Stop{price(4, 3, 2, 1), price(1, 2, 3, 4)} {
+			if after.walk != before.walk || after.Time-before.Time != takeoverTime(nil, false) {
+				t.Fatalf("walk %v -> %v, price %v -> %v", before.walk.RoundTrip, after.walk.RoundTrip, before.Time, after.Time)
+			}
+		}
+	}
+}
+
 func TestSharedWalkReachesTheOfferAsOneStop(t *testing.T) {
 	t.Parallel()
 	b, checks := chainFixture(t, 3)

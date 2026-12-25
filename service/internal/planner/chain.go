@@ -125,13 +125,19 @@ func (c ClassifiedCandidate) canShare(ctx context.Context, z corridor.Zone, chec
 func (b DetourBase) extendWalk(ctx context.Context, stop *WalkingStop, remaining map[int32]ClassifiedCandidate, checks AccessChecks, between ValidateBetween) error {
 	first := stop.anchor.Candidate()
 	visits := []walkVisit{{first, first.outbound}}
+	links := &walkLinks{between: between, model: checks.Walking, profiles: make(map[[2]int32][]WalkSegment)}
+	shareable := make(map[int32]bool)
 	for len(remaining) > 0 {
 		last := visits[len(visits)-1].candidate
 		neighbours, err := b.road.WalkingNeighbours(last.zone.ID)
 		if err != nil {
 			return err
 		}
-		extended := false
+		// Coordinate proximity breaks ties only. A nearer zone can
+		// require a long detour while another lies on the current walk.
+		var extension []walkVisit
+		var chosen int32
+		var shortest WalkMeasurement
 		for _, n := range neighbours {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -140,28 +146,30 @@ func (b DetourBase) extendWalk(ctx context.Context, stop *WalkingStop, remaining
 			if !ok || next.class != AccessParkAndWalk {
 				continue
 			}
-			allowed, err := first.canShare(ctx, next.Zone(), checks)
-			if err != nil {
-				return err
+			allowed, checked := shareable[n.ZoneID]
+			if !checked {
+				allowed, err = first.canShare(ctx, next.Zone(), checks)
+				if err != nil {
+					return err
+				}
+				shareable[n.ZoneID] = allowed
 			}
 			if !allowed {
 				continue
 			}
-			best, measured, err := b.road.maximumWalk.insertVisit(ctx, visits, next, checks.Walking, between)
+			best, measured, err := b.road.maximumWalk.insertVisit(ctx, visits, next, links)
 			if err != nil {
 				return err
 			}
-			if best == nil {
-				continue
+			if best != nil && (extension == nil || measured.RoundTrip < shortest.RoundTrip) {
+				extension, chosen, shortest = best, n.ZoneID, measured
 			}
-			visits, stop.walk = best, measured
-			delete(remaining, n.ZoneID)
-			extended = true
+		}
+		if extension == nil {
 			break
 		}
-		if !extended {
-			break
-		}
+		visits, stop.walk = extension, shortest
+		delete(remaining, chosen)
 	}
 	stop.zones = make([]int32, len(visits))
 	for i, v := range visits {
@@ -177,12 +185,12 @@ type walkVisit struct {
 	profile   []WalkSegment
 }
 
-func (limit WalkingLimit) insertVisit(ctx context.Context, visits []walkVisit, next ClassifiedCandidate, model WalkingModel, between ValidateBetween) ([]walkVisit, WalkMeasurement, error) {
+func (limit WalkingLimit) insertVisit(ctx context.Context, visits []walkVisit, next ClassifiedCandidate, links *walkLinks) ([]walkVisit, WalkMeasurement, error) {
 	var best []walkVisit
 	var shortest WalkMeasurement
 	for i := len(visits); i > 0; i-- {
 		from := visits[i-1].candidate
-		incoming, err := validatedLink(ctx, between, model, from, next)
+		incoming, err := links.validated(ctx, from, next)
 		if err != nil {
 			return nil, WalkMeasurement{}, err
 		}
@@ -191,7 +199,7 @@ func (limit WalkingLimit) insertVisit(ctx context.Context, visits []walkVisit, n
 		}
 		trial := slices.Insert(slices.Clone(visits), i, walkVisit{next, incoming})
 		if i < len(visits) {
-			onward, err := validatedLink(ctx, between, model, next, visits[i].candidate)
+			onward, err := links.validated(ctx, next, visits[i].candidate)
 			if err != nil {
 				return nil, WalkMeasurement{}, err
 			}
@@ -204,7 +212,7 @@ func (limit WalkingLimit) insertVisit(ctx context.Context, visits []walkVisit, n
 		for _, visit := range trial {
 			path = append(path, visit.profile...)
 		}
-		walk := model.measureProfile(path)
+		walk := links.model.measureProfile(path)
 		if limit.permits(walk) && (best == nil || walk.RoundTrip < shortest.RoundTrip) {
 			best, shortest = trial, walk
 		}
@@ -212,16 +220,30 @@ func (limit WalkingLimit) insertVisit(ctx context.Context, visits []walkVisit, n
 	return best, shortest, nil
 }
 
-func validatedLink(ctx context.Context, between ValidateBetween, model WalkingModel, from, to ClassifiedCandidate) ([]WalkSegment, error) {
+// Cache only within one parking search. Reverse routing is a distinct
+// query, and a missing route is not permission to infer one.
+type walkLinks struct {
+	between  ValidateBetween
+	model    WalkingModel
+	profiles map[[2]int32][]WalkSegment
+}
+
+func (links *walkLinks) validated(ctx context.Context, from, to ClassifiedCandidate) ([]WalkSegment, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	leg, err := between(ctx, from.Zone(), to.Zone())
+	key := [2]int32{from.zone.ID, to.zone.ID}
+	if profile, seen := links.profiles[key]; seen {
+		return profile, nil
+	}
+	leg, err := links.between(ctx, from.Zone(), to.Zone())
 	if err != nil {
 		return nil, err
 	}
-	if !leg.supported(from.zone, to.zone, model) {
-		return nil, nil
+	var profile []WalkSegment
+	if leg.supported(from.zone, to.zone, links.model) {
+		profile = copyWalk(leg.Profile)
 	}
-	return copyWalk(leg.Profile), nil
+	links.profiles[key] = profile
+	return profile, nil
 }
