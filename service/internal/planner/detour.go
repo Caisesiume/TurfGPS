@@ -128,6 +128,9 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 	if stop.network == nil || stop.network.At != pos.At || stop.network.WayID != pos.DrivingWayID || !stop.network.arrival(in) || !stop.network.departure(out) {
 		return 0, fmt.Errorf("%w: driving legs disagree with resolved stop", ErrNotCorresponding)
 	}
+	if !base.holdsAreaDetour(leg, in, out) {
+		return 0, fmt.Errorf("%w: detour changes an area entrance", ErrCrossesMarking)
+	}
 	if err := p.checkDetourEntrances(ctx, base.Legs[leg], in, out, from, at, to); err != nil {
 		return 0, err
 	}
@@ -155,6 +158,39 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 		return 0, err
 	}
 	return via - baseline, nil
+}
+
+// PlanLeg searches independently. Bind an entrance to the requested
+// location, so a constraint from either half also holds on a return to
+// the same waypoint. The network checks already put both halves at stop.
+func (j Journey) holdsAreaDetour(i int, in, out Leg) bool {
+	stop := in.Shape[len(in.Shape)-1]
+	visits := [...]struct {
+		location, point Point
+		fixed           bool
+	}{
+		{j.Locations[i], in.Shape[0], in.areaFrom},
+		{stop, stop, in.areaTo || out.areaFrom},
+		{j.Locations[i+1], out.Shape[len(out.Shape)-1], out.areaTo},
+	}
+	for _, v := range visits {
+		for _, other := range visits {
+			if v.fixed && v.location == other.location && v.point != other.point {
+				return false
+			}
+		}
+		// A constraint may also originate on the base, including at a
+		// different visit to the new stop's coordinates.
+		for k, leg := range j.Legs {
+			if (v.fixed || leg.areaFrom) && j.Locations[k] == v.location && leg.Shape[0] != v.point {
+				return false
+			}
+			if (v.fixed || leg.areaTo) && j.Locations[k+1] == v.location && leg.Shape[len(leg.Shape)-1] != v.point {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // PlanLeg has its own entrance history. Replay the three checked edge

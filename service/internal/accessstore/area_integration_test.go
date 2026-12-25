@@ -9,13 +9,8 @@ package accessstore_test
 // extract read independently as OPL, as integration_test.go (#255) does, whose
 // helpers these share.
 //
-// AC1 IS READ FAIL-CLOSED, as the ruling reads it: a leg whose answer crosses
-// such an area is refused, so no leg runs inside the area. The planner does not
-// yet ask for a leg again avoiding an area (`planner.go`, #253's second phase),
-// so where a connection round the area exists the leg is still not produced:
-// a lost leg, never an unsafe one. AC6, and AC1 answered with a produced leg,
-// are that phase's; AC3 and AC4, the run and a stop inside such an area, the
-// third's.
+// These first-answer tests use zero retries to isolate the refusal.
+// The produced detour and the run beyond it are tested in #292.
 //
 // EACH TEST ESTABLISHES ITS PREMISE FROM THE EXTRACT FIRST: that the area
 // feature is there with its marking and no other access key, that the ways it
@@ -405,7 +400,11 @@ func (fx *fixture) refusedForTheArea(t *testing.T, ac areaCase) {
 		t.Errorf("access_area holds the case's area as held=%v marked=%v, want a marked row", held, isMarked)
 	}
 
-	p, routing := fx.avoiding(t)
+	routing := &counting{RoutingProvider: fx.routing}
+	p, err := planner.New(routing, heldCopy{}, fx.store, tilesFrom(fx.tiles), planner.AvoidUpTo(0), planner.EndsWithin(endsAnywhere))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	journey, err := p.Plan(t.Context(), planner.Request{Origin: ac.from(), Destination: ac.to()})
 	if journey.Legs != nil {

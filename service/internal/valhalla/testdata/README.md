@@ -34,10 +34,18 @@ cases*, below, says which and why.
 |---|---|
 | Area | 57.6980–57.7120 N, 11.9500–11.9850 E — Inom Vallgraven and the streets around it, about 1.6 km by 2.1 km (3.2 km²); seven small islands elsewhere, below; and the synthetic cases, in the Kattegat, 56.80–57.25 N |
 | Content | every way tagged `highway`, every `type=restriction` relation, and the nodes and member ways they reference, which reach slightly past the box; the box's area features carrying an access key (#253), with the member ways and nodes they reference; the access-marking cases below, with the nodes of their ways; and the synthetic cases |
-| Size | 209,976 bytes; SHA-256 `f1054a864ce5bd4662ec7dfee50924267bdf23b9201e9f181de9d18297ffe138` — 14,807 nodes, 4,403 ways, 64 relations |
+| Size | 210,030 bytes; SHA-256 `1e64b05d5895834d479eef9a295536286d77a130b3dfb28bccb17ec500c0841a` — 14,809 nodes, 4,405 ways, 64 relations |
 | Data as of | the box: `osm_base` 2026-10-22T07:05:28Z; the cases: `osm_base` 2026-11-14T22:32:02Z; the box's areas: `osm_base` 2026-11-15T22:56:51Z; each as the Overpass API reported it. The synthetic cases are no OpenStreetMap data and have no such date |
 | Retrieved | the box on 22 October 2026, the cases on 14 November 2026, the box's areas on 15 November 2026, from `https://overpass-api.de/api/interpreter` |
-| Query | the box: `goteborg-inom-vallgraven.overpassql`; the cases: `access-marking-cases.overpassql`; the box's areas: `access-area-cases.overpassql`; all beside this file. The synthetic cases are `access-marking-synthetic.osm` and `access-area-synthetic.osm`, beside it too |
+| Query | the box: `goteborg-inom-vallgraven.overpassql`; the cases: `access-marking-cases.overpassql`; the box's areas: `access-area-cases.overpassql`; all beside this file. The synthetic cases are `access-marking-synthetic.osm`, `access-area-synthetic.osm` and `access-area-runs.osm`, beside it too |
+
+For #292 AC6, `access-area-runs.osm` adds a private residential spur at
+the west end of #253 cases 0 and 16 (node 50, way 11 in each layout).
+They test the approach before a second marked area, with and without
+a public bypass. Merging with pyosmium 4.3.2 preserved all 19,274 objects
+of the previous 209,976-byte extract (SHA-256
+`f1054a864ce5bd4662ec7dfee50924267bdf23b9201e9f181de9d18297ffe138`)
+and added just two nodes and two ways.
 
 **The box alone** was 193,605 bytes, SHA-256
 `0b878c989152be85784eea44c01e67d363140937629f27813caa0a3ac4f9aab9`; that file is
@@ -399,7 +407,7 @@ python -c "import osmium, sys; w = osmium.SimpleWriter(sys.argv[2]); [w.add(o) f
 Then fetch the access-marking cases the same way, from
 `access-marking-cases.overpassql`, into `access-marking-cases.osm`, and the
 box's areas from `access-area-cases.overpassql`, into `access-area-cases.osm`,
-and merge them and both synthetic files into the box's PBF. pyosmium 4.3.2's merge sorts
+and merge them and the three synthetic files into the box's PBF. pyosmium 4.3.2's merge sorts
 and de-duplicates, and gave the committed file byte for byte on two runs (#248's
 cases were merged the same way into the file before them, which holds the box
 and #255's cases, and #271's into the file holding #248's, each with the same
@@ -407,7 +415,7 @@ result on two runs):
 
 ```bash
 python -c "import osmium, sys; r = osmium.MergeInputReader(); [r.add_file(f) for f in sys.argv[1:-1]]; h = osmium.WriteHandler(sys.argv[-1]); r.apply(h); h.close()" \
-  box.osm.pbf access-marking-cases.osm access-area-cases.osm access-marking-synthetic.osm access-area-synthetic.osm goteborg-inom-vallgraven.osm.pbf
+  box.osm.pbf access-marking-cases.osm access-area-cases.osm access-marking-synthetic.osm access-area-synthetic.osm access-area-runs.osm goteborg-inom-vallgraven.osm.pbf
 ```
 
 #253's areas and synthetic cases were merged the same way into the file before
