@@ -55,7 +55,7 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 	}
 	walking := forceWalk || !checks.tolerance.within(pos.At, target)
 	if walking {
-		return c.validateWalks(ctx, checks, pos, target)
+		return c.validateWalks(ctx, checks, pos, target, road)
 	}
 	if checks.Direct == nil {
 		return errors.New("missing direct validator")
@@ -68,7 +68,7 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 		return err
 	}
 	if v.establishedSeparation(pos, target) {
-		return c.validateWalks(ctx, checks, pos, target)
+		return c.validateWalks(ctx, checks, pos, target, road)
 	}
 	return c.validateEvidence(ctx, checks, pos, target, road, v, false)
 }
@@ -150,7 +150,7 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		return err
 	}
 	walk := c.walk.RoundTrip
-	stop, err := checks.BasePrice(ctx, c.Zone(), pos, required)
+	stop, err := checks.BasePrice(ctx, c.Zone(), pos, road, required)
 	if err != nil {
 		return err
 	}

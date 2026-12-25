@@ -90,11 +90,11 @@ func TestValidationRegimes(t *testing.T) {
 					}
 				}
 				price := checks.BasePrice
-				checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
+				checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, road StoppingRoad, class AccessClass) (Stop, error) {
 					if tc.weak || class != want || calls != 1 {
 						t.Fatal("unvalidated price")
 					}
-					return price(ctx, z, pos, class)
+					return price(ctx, z, pos, road, class)
 				}
 				got, err := p.ClassifyAccess(t.Context(), checks)
 				if err != nil || len(got) != 1 || calls != 1 {
@@ -150,8 +150,8 @@ func TestPriceCannotOverrideAccessEvidence(t *testing.T) {
 	t.Parallel()
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad})
 	original := checks.BasePrice
-	checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
-		stop, err := original(ctx, z, pos, class)
+	checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, road StoppingRoad, class AccessClass) (Stop, error) {
+		stop, err := original(ctx, z, pos, road, class)
 		stop.Uncertainty.UnmappedApproach = true
 		return stop, err
 	}
@@ -202,11 +202,11 @@ func TestDirectEvidenceOnStoppingWay(t *testing.T) {
 				return v, nil
 			}
 			price := checks.BasePrice
-			checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, a AccessClass) (Stop, error) {
+			checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, road StoppingRoad, a AccessClass) (Stop, error) {
 				if !tc.direct {
 					t.Fatal("priced without compatible levels and clear barriers on the stopping way")
 				}
-				return price(ctx, z, pos, a)
+				return price(ctx, z, pos, road, a)
 			}
 			got, err := p.ClassifyAccess(t.Context(), checks)
 			if err != nil || !called || len(got) != 1 {
@@ -340,11 +340,11 @@ func TestAmbiguousDirectRelationshipStopsEvaluation(t *testing.T) {
 				want, label = AccessDirectRoad, checks.Labels.Supported
 			}
 			price := checks.BasePrice
-			checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
+			checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, road StoppingRoad, class AccessClass) (Stop, error) {
 				if !supported {
 					t.Fatal("priced unresolved relationship")
 				}
-				return price(ctx, z, pos, class)
+				return price(ctx, z, pos, road, class)
 			}
 			got, err := p.ClassifyAccess(t.Context(), checks)
 			if err != nil || len(got) != 1 || calls != 1 {

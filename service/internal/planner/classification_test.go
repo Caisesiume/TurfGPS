@@ -104,7 +104,7 @@ func fixtureChecks(t *testing.T, classes map[int32]AccessClass) AccessChecks {
 		},
 		Excluded: func(context.Context, corridor.Zone, StoppingPosition) (bool, error) { return false, nil },
 		Direct:   validate, Walk: singleWalk(validate),
-		BasePrice: func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ AccessClass) (Stop, error) {
+		BasePrice: func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ StoppingRoad, _ AccessClass) (Stop, error) {
 			return Stop{Zone: z.ID, At: pos.At, Time: time.Minute}, nil
 		},
 	}
@@ -162,7 +162,7 @@ func TestClassifyAccessIdentifiesBeforeChecks(t *testing.T) {
 					source = home
 					return false, nil
 				},
-				BasePrice: func(_ context.Context, z corridor.Zone, pos StoppingPosition, gotClass AccessClass) (Stop, error) {
+				BasePrice: func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ StoppingRoad, gotClass AccessClass) (Stop, error) {
 					if pos != want || gotClass != class {
 						t.Fatal("priced another position or class")
 					}
@@ -220,7 +220,7 @@ func TestClassifyAccessNoEstablishment(t *testing.T) {
 					}
 					return tc.excluded, nil
 				},
-				BasePrice: func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error) {
+				BasePrice: func(context.Context, corridor.Zone, StoppingPosition, StoppingRoad, AccessClass) (Stop, error) {
 					t.Fatal("priced an unestablished stop")
 					return Stop{}, nil
 				},
@@ -248,9 +248,9 @@ func TestClassifyAccessRejectsMismatchedEstimates(t *testing.T) {
 	for _, s := range []Stop{{}, {Zone: 7, At: Point{}, Time: time.Minute}, {Zone: 8, At: home, Time: time.Minute}} {
 		checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad, 8: AccessDirectRoad})
 		original := checks.BasePrice
-		checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
+		checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, road StoppingRoad, class AccessClass) (Stop, error) {
 			if z.ID == 7 {
-				return original(ctx, z, pos, class)
+				return original(ctx, z, pos, road, class)
 			}
 			return s, nil
 		}
@@ -287,11 +287,11 @@ func TestClassifyAccessDoesNotPublishIncompleteEstimate(t *testing.T) {
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessDirectRoad, 8: AccessParkAndWalk})
 	failure := errors.New("source unavailable")
 	original := checks.BasePrice
-	checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
+	checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, road StoppingRoad, class AccessClass) (Stop, error) {
 		if z.ID == 8 {
 			return Stop{}, failure
 		}
-		return original(ctx, z, pos, class)
+		return original(ctx, z, pos, road, class)
 	}
 	if got, err := p.ClassifyAccess(t.Context(), checks); got != nil || !errors.Is(err, failure) {
 		t.Fatalf("partial results: %+v %v", got, err)

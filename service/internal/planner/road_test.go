@@ -56,7 +56,7 @@ func TestStoppingRoadRefusals(t *testing.T) {
 					retried = true
 					return StopFeature{}, nil, nil
 				}
-				checks.BasePrice = func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error) {
+				checks.BasePrice = func(context.Context, corridor.Zone, StoppingPosition, StoppingRoad, AccessClass) (Stop, error) {
 					t.Fatal("priced refused road")
 					return Stop{}, nil
 				}
@@ -74,6 +74,15 @@ func TestStoppingRoadFallbackRechecksPosition(t *testing.T) {
 	policy, max := roadFixture(t)
 	for _, sameRoad := range []bool{false, true} {
 		checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
+		price := checks.BasePrice
+		priced := false
+		checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, road StoppingRoad, class AccessClass) (Stop, error) {
+			if sameRoad || priced || road.WayID != 2 || pos.DrivingWayID != road.WayID || class != AccessParkAndWalk || !policy.admits(road) {
+				t.Fatalf("wrong replacement evidence %+v on %+v", road, pos)
+			}
+			priced = true
+			return price(ctx, z, pos, road, class)
+		}
 
 		checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
 			return StopFeature{Kind: MappedLayBy, OSMType: "n", OSMID: 1, Restriction: NoRestrictionRecorded}, &Point{}, nil
@@ -104,7 +113,7 @@ func TestStoppingRoadFallbackRechecksPosition(t *testing.T) {
 			if ok || got[0].Class() != AccessUncertain {
 				t.Fatal("refused road reentered")
 			}
-		} else if !ok || pos.At != shops || got[0].Class() != AccessParkAndWalk {
+		} else if !priced || !ok || pos.At != shops || got[0].Class() != AccessParkAndWalk {
 			t.Fatal("missed alternative stop")
 		}
 	}

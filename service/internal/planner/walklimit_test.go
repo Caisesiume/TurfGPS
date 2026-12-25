@@ -85,7 +85,7 @@ func TestWalkingBoundBeforeValue(t *testing.T) {
 		v.Connection.Profile = []WalkSegment{{Metres: lengths[z.ID], RiseMetres: new(float64)}}
 		return v, nil
 	})
-	checks.BasePrice = func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ AccessClass) (Stop, error) {
+	checks.BasePrice = func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ StoppingRoad, _ AccessClass) (Stop, error) {
 		if z.ID == 7 {
 			t.Fatal("priced beyond maximum")
 		}

@@ -44,7 +44,7 @@ func TestUncertainCandidateNeverCompetes(t *testing.T) {
 				}
 				return v, err
 			}
-			checks.BasePrice = func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ AccessClass) (Stop, error) {
+			checks.BasePrice = func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ StoppingRoad, _ AccessClass) (Stop, error) {
 				if z.ID == 99 {
 					t.Fatal("uncertain candidate reached price")
 				}
