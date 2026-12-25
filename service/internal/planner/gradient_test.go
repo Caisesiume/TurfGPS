@@ -137,11 +137,11 @@ func TestSafetyPrecedesTerrainAndAttributeValue(t *testing.T) {
 				return v, nil
 			})
 			price := checks.BasePrice
-			checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
+			checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, road StoppingRoad, class AccessClass) (Stop, error) {
 				if z.ID == 7 {
 					t.Fatal("priced excluded candidate")
 				}
-				return price(ctx, z, pos, class)
+				return price(ctx, z, pos, road, class)
 			}
 			excluded, shown := false, false
 			evaluate := func(ctx context.Context, b DetourBase) ([]DetourCandidate, error) {

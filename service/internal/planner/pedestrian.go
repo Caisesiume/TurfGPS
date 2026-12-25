@@ -41,7 +41,7 @@ func usableWays(ways []PedestrianWay) bool {
 
 // Check candidate-wide exclusions first. A partial connection must
 // never hide a later path that passes every check.
-func (c *ClassifiedCandidate) validateWalks(ctx context.Context, checks AccessChecks, pos StoppingPosition, target Point) error {
+func (c *ClassifiedCandidate) validateWalks(ctx context.Context, checks AccessChecks, pos StoppingPosition, target Point, road StoppingRoad) error {
 	if checks.Walk == nil {
 		return errors.New("missing walking validator")
 	}
@@ -71,7 +71,7 @@ func (c *ClassifiedCandidate) validateWalks(ctx context.Context, checks AccessCh
 			continue
 		}
 		trial := ClassifiedCandidate{zone: c.zone}
-		if err := trial.validateEvidence(ctx, checks, pos, target, StoppingRoad{}, v, true); err != nil {
+		if err := trial.validateEvidence(ctx, checks, pos, target, road, v, true); err != nil {
 			return err
 		}
 		if trial.Class() == AccessParkAndWalk {

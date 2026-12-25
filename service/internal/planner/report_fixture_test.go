@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -32,9 +33,25 @@ func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, Evaluate
 		instance.zones = &promotionCopy{ZoneCopy: snapshot, sets: [][]corridor.Zone{nil, nil, b.road.Zones}}
 		return &instance
 	}
+	spec, err := os.ReadFile("../../../docs/CalculationSpecification.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Preserve the synthetic exit and entry components of testTimings.
+	car := takeoverTime(nil, false)
+	timings, err := ProposedStopTimings(string(spec), p.stopping, car, car, "synthetic sample car actions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	road := checks.Road
+	checks.Road = func(ctx context.Context, pos StoppingPosition) (StoppingRoad, error) {
+		r, err := road(ctx, pos)
+		r.Manoeuvre = ParkingOrRest
+		return r, err
+	}
 	evaluate := WalkingRecommendations(checks, func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) {
 		return verifiedLink(a, z), nil
-	}, testTimings, nil, false)
+	}, timings, nil, false)
 	return req, open, evaluate, fixtureRanking(t, []int16{23, 22, 21, 16, 15, 14, 13, 9, 8, 6, 3})
 }
 

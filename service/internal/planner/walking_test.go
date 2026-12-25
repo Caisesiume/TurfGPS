@@ -30,7 +30,7 @@ func TestWalkingCost(t *testing.T) {
 	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}}}
 	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
 	base := takeoverTime(nil, false)
-	checks.BasePrice = func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ AccessClass) (Stop, error) {
+	checks.BasePrice = func(_ context.Context, z corridor.Zone, pos StoppingPosition, _ StoppingRoad, _ AccessClass) (Stop, error) {
 		return Stop{At: pos.At, Zone: z.ID, Time: base}, nil
 	}
 	var grades []float64

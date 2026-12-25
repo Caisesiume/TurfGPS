@@ -14,7 +14,7 @@ import (
 )
 
 // Synthetic components scale with the session. No manoeuvre defaults.
-func testTimings(_ context.Context, _ corridor.Zone, _ StoppingPosition, class AccessClass) (StopComponents, error) {
+func testTimings(_ context.Context, _ corridor.Zone, _ StoppingPosition, _ StoppingRoad, class AccessClass) (StopComponents, error) {
 	d := takeoverTime(nil, false)
 	c := StopComponents{Slowdown: d, Rejoin: d, Buffer: d}
 	if class == AccessParkAndWalk {

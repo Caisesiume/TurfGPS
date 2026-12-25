@@ -13,15 +13,15 @@ import (
 
 // StopTimings supplies the configured non-walking components. For a walking
 // stop include car exit and re-entry and leave RoundTrip unset.
-type StopTimings func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (StopComponents, error)
+type StopTimings func(context.Context, corridor.Zone, StoppingPosition, StoppingRoad, AccessClass) (StopComponents, error)
 
 // WalkingRecommendations binds pricing to one session for use as the
 // evaluator of PresentRecommendations. This supplies AccessChecks.BasePrice
 // so the first and all additional captures use the same takeover time.
 func WalkingRecommendations(checks AccessChecks, between ValidateBetween, timings StopTimings, player *ownership.Player, regionLord bool) EvaluatePromoted {
 	takeover := takeoverTime(player, regionLord)
-	checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
-		c, err := timings(ctx, z, pos, class)
+	checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, road StoppingRoad, class AccessClass) (Stop, error) {
+		c, err := timings(ctx, z, pos, road, class)
 		if err != nil {
 			return Stop{}, err
 		}

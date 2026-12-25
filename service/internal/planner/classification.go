@@ -95,7 +95,7 @@ type AccessChecks struct {
 	Excluded        func(context.Context, corridor.Zone, StoppingPosition) (bool, error)
 	Direct          ValidateAccess
 	Walk            ValidateWalk
-	BasePrice       func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error)
+	BasePrice       func(context.Context, corridor.Zone, StoppingPosition, StoppingRoad, AccessClass) (Stop, error)
 }
 
 // ClassifyAccess runs in promotion order. A bare class or coordinate

@@ -146,6 +146,12 @@ own figure-free notice once if any road was limited, including a road
 later removed from the offers. Presentation copy and rendering belong to
 the caller. The ordinary journey endpoint does not serve recommendations.
 
+**Manoeuvre pricing (#393).** `planner.ProposedStopTimings` reads the
+release's uncalibrated estimates from `CalculationSpecification.md`.
+Classification passes the checked road at the final stopping position.
+Walking adds explicit car actions and gets its round trip separately
+from the validated walking profile. The sample uses synthetic car actions.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls

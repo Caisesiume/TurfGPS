@@ -32,6 +32,8 @@ type StoppingRoad struct {
 	WayID               int64
 	ClassAdmitted       bool
 	EstablishedLimitKPH string
+	// Manoeuvre is timing evidence only. It never grants access.
+	Manoeuvre Manoeuvre
 }
 
 type StoppingRoadPolicy struct {
