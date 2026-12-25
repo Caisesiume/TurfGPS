@@ -149,7 +149,13 @@ the caller. The ordinary journey endpoint does not serve recommendations.
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls
-`Planner.PresentRecommendations` and returns the read-only stop report.
+`Planner.PresentRankedRecommendations` and returns the read-only stop report.
+The session binds the player's complete attribute order to the server's
+weight curve and its documented origin (#391). A per-search reader observes
+zone types before the union across legs. Only promoted, admitted captures
+inside the ceiling reach scoring. An absent type identifies an ordinary zone.
+A scored ID with missing or conflicting records, or an unsupported type,
+fails the search.
 It refuses a warned route because the report cannot convey the marked
 geometry and confirmation step. The production binary leaves the provider
 unset (503) pending live stop evidence, timing and player preferences.

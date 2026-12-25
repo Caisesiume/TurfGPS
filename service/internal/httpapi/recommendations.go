@@ -17,7 +17,7 @@ type RecommendationSession struct {
 	Planner  *planner.Planner
 	Choose   planner.SelectCandidates
 	Evaluate planner.EvaluatePromoted
-	Value    planner.ZoneValue
+	Ranking  planner.AttributeRanking
 	Notices  planner.RecommendationView
 }
 
@@ -35,7 +35,7 @@ func (s RecommendationSession) report(ctx context.Context, req planner.Request) 
 	var out bytes.Buffer
 	view := s.Notices
 	view.Show = safeReport(&out)
-	if err := s.Planner.PresentRecommendations(ctx, req, s.Choose, s.Evaluate, s.Value, view); err != nil {
+	if err := s.Planner.PresentRankedRecommendations(ctx, req, s.Choose, s.Evaluate, s.Ranking, view); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
@@ -88,7 +88,7 @@ func recommendations(open OpenRecommendations, timeout time.Duration) http.Handl
 		}
 		session, err := open(ctx, req)
 		var body []byte
-		ready := err == nil && session.Planner != nil && session.Evaluate != nil && session.Value != nil
+		ready := err == nil && session.Planner != nil && session.Evaluate != nil && session.Ranking.Valid()
 		if ready && ctx.Err() == nil {
 			body, err = session.report(ctx, req)
 		}
