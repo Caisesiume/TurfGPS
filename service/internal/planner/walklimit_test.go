@@ -9,6 +9,56 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
 
+func terrainLimits(t *testing.T, distance, gain, gradient float64) WalkingLimit {
+	t.Helper()
+	l, err := NewWalkingLimit(distance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err = l.WithMaximumGain(gain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err = l.WithMaximumGradient(gradient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func TestTerrainLimitsRecheckTheEntireOutAndBack(t *testing.T) {
+	t.Parallel()
+	d := testDirectTolerance(t).metres
+	segment := func(rise float64) []WalkSegment {
+		return []WalkSegment{{Metres: d, RiseMetres: &rise}}
+	}
+	link := &AccessConnection{
+		ToFootway: &FootwayConnection{Profile: segment(d / 2)},
+		Profile:   segment(0),
+		Unmapped:  &FinalApproach{Profile: segment(-d)},
+	}
+	walk := fixtureWalking(t).measure(link)
+	stop := Stop{access: AccessParkAndWalk, walk: walk}
+	gain, grade := d/2+d, d/d
+	for _, tc := range []struct {
+		name        string
+		gain, grade float64
+		want        int
+	}{
+		{"inclusive", gain, grade, 1},
+		{"return ascent", math.Nextafter(gain, 0), grade, 0},
+		{"steepest section", gain, math.Nextafter(grade, 0), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := terrainLimits(t, walk.OutboundMetres, tc.gain, tc.grade)
+			got, err := limits.admit([]Stop{stop})
+			if err != nil || len(got) != tc.want {
+				t.Fatalf("admitted %d, want %d, err=%v", len(got), tc.want, err)
+			}
+		})
+	}
+}
+
 func TestWalkingBoundBeforeValue(t *testing.T) {
 	t.Parallel()
 	tol := testDirectTolerance(t)
@@ -69,13 +119,29 @@ func TestWalkingBoundBeforeValue(t *testing.T) {
 func TestWalkingLimitIsOptionalAndInclusive(t *testing.T) {
 	t.Parallel()
 	for _, v := range []float64{-1, math.Inf(1), math.NaN()} {
+		if _, err := (WalkingLimit{}).WithMaximumGradient(v); err == nil {
+			t.Fatalf("accepted gradient %v", v)
+		}
+		if _, err := (WalkingLimit{}).WithMaximumGain(v); err == nil {
+			t.Fatalf("accepted gain %v", v)
+		}
 		if _, err := NewWalkingLimit(v); err == nil {
 			t.Fatalf("accepted %v", v)
 		}
 	}
 	zero, err := NewWalkingLimit(0)
-	if err != nil || zero.allows(testDirectTolerance(t).metres) || !(WalkingLimit{}).allows(math.MaxFloat64) {
+	walk := WalkMeasurement{OutboundMetres: testDirectTolerance(t).metres, RoundTrip: time.Second}
+	if err != nil || zero.permits(walk) || !(WalkingLimit{}).permits(walk) {
 		t.Fatal("explicit zero confused with absence")
+	}
+	for _, with := range []func(float64) (WalkingLimit, error){WalkingLimit{}.WithMaximumGain, WalkingLimit{}.WithMaximumGradient} {
+		flat, err := with(0)
+		if err != nil || !flat.permits(walk) {
+			t.Fatal("zero terrain tolerance must allow level paths")
+		}
+		if _, err := flat.admit([]Stop{{Time: time.Second}}); err == nil {
+			t.Fatal("terrain limit accepted an unclassified stop")
+		}
 	}
 }
 
