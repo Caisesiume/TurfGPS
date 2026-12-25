@@ -5433,3 +5433,21 @@ Rung:           n/a — Owner decision on accessibility classification.
 Affects:        FR-071, FR-072 and SPECIFICATION.md § Direct road-access
                 validation.
 ```
+
+## RD-102 — Which mapped surfaces can support a direct service stop?
+
+```
+Date:           2026-12-25
+Decided-by:     The Owner on #411, relayed at
+                https://github.com/Caisesiume/TurfGPS/issues/411#issuecomment-8077310088
+Question:       Can a mapped surface car park contribute to the
+                shared-ground check alongside a service-road surface?
+Interpretation: Yes, when explicitly mapped as surface parking and
+                finer independent map evidence establishes continuity
+                across the entire link. The perimeter alone cannot.
+                Withhold on holes along the link, conflicts or incomplete
+                evidence. Keep the stop on the resolved service way.
+                All RD-100 and RD-101 checks and warnings still apply.
+Rung:           n/a — Owner decision on accessibility classification.
+Affects:        SPECIFICATION.md § Direct road-access validation.
+```

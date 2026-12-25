@@ -91,6 +91,9 @@ type Relation struct {
 	ID      int64
 	Members []Member
 	Tags    map[string]string
+	// ConflictingTags means different values used the same decoded
+	// key. The final map alone cannot establish unambiguous evidence.
+	ConflictingTags bool
 }
 
 // Handler receives a file's contents in file order: the header first, then
@@ -409,40 +412,38 @@ func (b *block) degrees(offset, v int64) float64 {
 	return float64(offset+b.granularity*v) / 1e9
 }
 
-// tags pairs a message's keys and values.
-func (b *block) tags(keys, vals []uint64, rejectConflicts bool) (map[string]string, error) {
+// tags pairs keys and values and reports conflicting duplicates before
+// the map loses them. Different indices may name the same decoded key.
+func (b *block) tags(keys, vals []uint64) (map[string]string, bool, error) {
 	if len(keys) != len(vals) {
-		return nil, fmt.Errorf("%d keys and %d values", len(keys), len(vals))
+		return nil, false, fmt.Errorf("%d keys and %d values", len(keys), len(vals))
 	}
 
 	if len(keys) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 
 	out := make(map[string]string, len(keys))
+	conflict := false
 
 	for i := range keys {
 		k, err := b.str(keys[i])
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 
 		v, err := b.str(vals[i])
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 
-		// A later way tag must never erase an area or access marking (#302).
-		// Compare decoded strings because distinct indices may name the same key.
-		if rejectConflicts {
-			if prev, exists := out[k]; exists && prev != v {
-				return nil, errors.New("conflicting values for a duplicate way tag")
-			}
+		if prev, exists := out[k]; exists && prev != v {
+			conflict = true
 		}
 		out[k] = v
 	}
 
-	return out, nil
+	return out, conflict, nil
 }
 
 // group reads one PrimitiveGroup.
@@ -522,7 +523,7 @@ func (b *block) node(data []byte, h Handler) error {
 		return fmt.Errorf("node %d carries no coordinate", n.ID)
 	}
 
-	tags, err := b.tags(keys, vals, false)
+	tags, _, err := b.tags(keys, vals)
 	if err != nil {
 		return fmt.Errorf("node %d: %w", n.ID, err)
 	}
@@ -661,9 +662,13 @@ func (b *block) way(data []byte, h Handler) error {
 		}
 	}
 
-	tags, err := b.tags(keys, vals, true)
+	tags, conflict, err := b.tags(keys, vals)
 	if err != nil {
 		return fmt.Errorf("way %d: %w", w.ID, err)
+	}
+	// A later way tag must never erase an area or access marking (#302).
+	if conflict {
+		return fmt.Errorf("way %d: conflicting values for a duplicate way tag", w.ID)
 	}
 
 	w.Tags = tags
@@ -730,11 +735,12 @@ func (b *block) relation(data []byte, h Handler) error {
 		return fmt.Errorf("relation %d: %d member roles, %d member ids and %d member types", r.ID, len(roles), len(refs), len(types))
 	}
 
-	tags, err := b.tags(keys, vals, false)
+	tags, conflict, err := b.tags(keys, vals)
 	if err != nil {
 		return fmt.Errorf("relation %d: %w", r.ID, err)
 	}
 
+	r.ConflictingTags = conflict
 	r.Tags = tags
 	r.Members = make([]Member, len(refs))
 

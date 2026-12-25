@@ -135,6 +135,27 @@ func (c *collect) Node(n Node) error         { c.nodes = append(c.nodes, n); ret
 func (c *collect) Way(w Way) error           { c.ways = append(c.ways, w); return nil }
 func (c *collect) Relation(r Relation) error { c.rels = append(c.rels, r); return nil }
 
+func TestConflictingRelationTagsSurviveDecoding(t *testing.T) {
+	t.Parallel()
+	var table []byte
+	for _, s := range []string{"", "type", "multipolygon", "amenity", "parking", "parking", "surface", "underground", "outer"} {
+		table = append(table, pbBytes(1, []byte(s))...)
+	}
+	for _, values := range [][2]uint64{{6, 7}, {7, 6}, {6, 6}} {
+		rel := append(pbUint(1, 500), pbPacked(2, 1, 3, 4, 5)...)
+		rel = append(rel, pbPacked(3, 2, 4, values[0], values[1])...)
+		rel = append(rel, pbPacked(8, 8)...)
+		rel = append(rel, pbPacked(9, pbZig(14))...)
+		rel = append(rel, pbPacked(10, 1)...)
+		block := append(pbBytes(1, table), pbBytes(2, pbBytes(4, rel))...)
+		file := append(fileBlock("OSMHeader", headerBlock("OsmSchema-V0.6"), "raw"), fileBlock("OSMData", block, "raw")...)
+		var c collect
+		if err := Read(bytes.NewReader(file), &c); err != nil || len(c.rels) != 1 || c.rels[0].ConflictingTags != (values[0] != values[1]) {
+			t.Fatalf("parking values %v: %+v %v", values, c.rels, err)
+		}
+	}
+}
+
 // TestAFileIsReadAsWritten: the header's timestamp, dense nodes with their
 // coordinates and tags, and a way's delta-coded node ids, from raw and from
 // zlib blobs alike.
