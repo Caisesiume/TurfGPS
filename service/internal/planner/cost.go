@@ -199,7 +199,7 @@ func (a Alternative) corresponds() error {
 		return fmt.Errorf("%w: it has %d legs between %d locations", ErrNotCorresponding, len(base.Legs), len(base.Locations))
 	}
 
-	if !slices.Equal(base.Locations, a.Journey.Locations) {
+	if !base.sameVisits(a.Journey) {
 		return fmt.Errorf("%w: it visits other required locations than the alternative", ErrNotCorresponding)
 	}
 
@@ -210,7 +210,11 @@ func (a Alternative) corresponds() error {
 // and legs of the same shape, along the same ways, estimated as taking the
 // same time.
 func (j Journey) same(o Journey) bool {
-	return slices.Equal(j.Locations, o.Locations) && slices.EqualFunc(j.Legs, o.Legs, Leg.same)
+	return j.sameVisits(o) && slices.EqualFunc(j.Legs, o.Legs, Leg.same)
+}
+
+func (j Journey) sameVisits(o Journey) bool {
+	return slices.Equal(j.Locations, o.Locations) && slices.Equal(j.placed, o.placed)
 }
 
 func (l Leg) same(o Leg) bool {

@@ -89,6 +89,7 @@ func (p *Planner) buildAlternatives(ctx context.Context, load AccessLoad, bases 
 // Selection must not be able to rewrite checked evidence shared by routes.
 func selectionCopy(j Journey) Journey {
 	j.Locations = slices.Clone(j.Locations)
+	j.placed = slices.Clone(j.placed)
 	j.Legs = slices.Clone(j.Legs)
 	for i := range j.Legs {
 		l := &j.Legs[i]

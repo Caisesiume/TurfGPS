@@ -224,6 +224,8 @@ type Request struct {
 	// waypoints — in the order the user entered them. There may be none.
 	Intermediates []Point
 
+	PlacedStops []PlacedStop
+
 	Destination Point
 
 	// Required at the user-facing boundary. Plan and GeneralRoutes also
@@ -238,9 +240,10 @@ type Journey struct {
 	ZoneDataStale bool
 
 	// Locations are the journey's required locations in the order they are
-	// visited: the request's origin, its intermediate destinations in the order
-	// entered, and its destination.
+	// visited, including confirmed placements. LocationEnd distinguishes
+	// these from intermediate destinations even at identical points.
 	Locations []Point
+	placed    []bool
 
 	// Legs holds one leg per consecutive pair of Locations, in the same order.
 	Legs []Leg
@@ -747,10 +750,11 @@ func (p *Planner) GeneralRoutes(ctx context.Context, req Request) ([]Journey, er
 }
 
 func (p *Planner) plan(ctx context.Context, req Request, general bool) ([]Journey, error) {
-	locations := make([]Point, 0, len(req.Intermediates)+2)
-	locations = append(locations, req.Origin)
-	locations = append(locations, req.Intermediates...)
-	locations = append(locations, req.Destination)
+	visits, err := req.requiredVisits()
+	if err != nil {
+		return nil, err
+	}
+	locations := visits.Locations
 
 	for i, loc := range locations {
 		if !validPoint(loc) {
@@ -775,6 +779,10 @@ func (p *Planner) plan(ctx context.Context, req Request, general bool) ([]Journe
 	choices := make([][]Leg, len(locations)-1)
 	access := make(entrances)
 	pairs := make(map[[2]Point]*legEvidence)
+	var shared map[[2]Point]legEnds
+	if general && len(req.PlacedStops) > 0 {
+		shared = visits.sharedChecks()
+	}
 	for i := range choices {
 		pair := [2]Point{locations[i], locations[i+1]}
 		var known *legEvidence
@@ -787,7 +795,11 @@ func (p *Planner) plan(ctx context.Context, req Request, general bool) ([]Journe
 		}
 
 		// Every location of a request is one the user entered (`RD-056`).
-		legs, err := p.checkedLeg(ctx, i, pair[0], pair[1], legEnds{fromEntered: true, toEntered: true}, access, known)
+		ends := endsOf(visits.LocationEnd(i), visits.LocationEnd(i+1))
+		if shared != nil {
+			ends = shared[pair]
+		}
+		legs, err := p.checkedLeg(ctx, i, pair[0], pair[1], ends, access, known)
 		if err != nil {
 			return nil, err
 		}
@@ -824,7 +836,16 @@ func (p *Planner) plan(ctx context.Context, req Request, general bool) ([]Journe
 	if general && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return assembleRoutes(ctx, locations, choices, p.stale(snapshot))
+	if len(req.PlacedStops) > 0 {
+		for i, legs := range choices {
+			for _, leg := range legs {
+				if leg.warnedShort(visits.LocationEnd(i), visits.LocationEnd(i+1)) {
+					return nil, fmt.Errorf("leg %d: %w: warned leg falls short of a chosen stop", i, ErrCrossesMarking)
+				}
+			}
+		}
+	}
+	return assembleRoutes(ctx, visits, choices, p.stale(snapshot))
 }
 
 // LegEnd is one end of a leg told to the planner directly (PlanLeg).
@@ -882,7 +903,7 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 	// FR-127 admits a warned arrival or departure at a chosen stop only
 	// at the stop itself. The warning covers the driven shape alone.
 	leg := legs[0]
-	if leg.Warned && ((from.UserStop && from.At != leg.Shape[0]) || (to.UserStop && to.At != leg.Shape[len(leg.Shape)-1])) {
+	if leg.warnedShort(from, to) {
 		return Leg{}, fmt.Errorf("%w: warned leg falls short of a chosen stop", ErrCrossesMarking)
 	}
 

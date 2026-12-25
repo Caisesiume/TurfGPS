@@ -22,7 +22,7 @@ var ErrWaypointsNotPreserved = errors.New("the journey's mandatory waypoints are
 // waypoint and a nearby location beside one of them is refused, because that
 // location was substituted in, not merely visited. Turf stops are not mandatory
 // waypoints and are not held here: a journey's mandatory waypoints are its
-// Locations between the first and the last.
+// Locations between the first and the last excluding driver placements.
 //
 // The comparison counts each location, so a waypoint entered twice must be
 // held twice: a second visit is not removed because a first remains
@@ -32,6 +32,12 @@ var ErrWaypointsNotPreserved = errors.New("the journey's mandatory waypoints are
 // compared here; it is `FR-003`'s.
 func requireEnteredWaypoints(req Request, alternatives []Journey) error {
 	for i, alt := range alternatives {
+		if len(req.PlacedStops) > 0 || alt.placed != nil {
+			want, err := req.requiredVisits()
+			if err != nil || !alt.sameVisits(want) {
+				return fmt.Errorf("alternative %d changed the placed stops: %w", i, ErrWaypointsNotPreserved)
+			}
+		}
 		got, ok := mandatoryWaypoints(alt)
 		if !ok {
 			return fmt.Errorf("alternative %d has %d locations, want an origin and a destination: %w", i, len(alt.Locations), ErrWaypointsNotPreserved)
@@ -52,7 +58,19 @@ func mandatoryWaypoints(j Journey) ([]Point, bool) {
 		return nil, false
 	}
 
-	return j.Locations[1 : len(j.Locations)-1], true
+	if j.placed == nil {
+		return j.Locations[1 : len(j.Locations)-1], true
+	}
+	if len(j.placed) != len(j.Locations) {
+		return nil, false
+	}
+	var result []Point
+	for i := 1; i < len(j.Locations)-1; i++ {
+		if !j.placed[i] {
+			result = append(result, j.Locations[i])
+		}
+	}
+	return result, true
 }
 
 // sameLocations reports whether a and b hold the same locations, each as many

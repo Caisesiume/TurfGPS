@@ -11,8 +11,9 @@ import (
 // Preserve provider order and one-leg variations. Also retain the quickest
 // combination of checked legs without enumerating every possible journey.
 // The locations and the checked geometry shared by journeys are read-only.
-func assembleRoutes(ctx context.Context, locations []Point, choices [][]Leg, stale bool) ([]Journey, error) {
-	base := Journey{Locations: locations, Legs: make([]Leg, len(choices)), ZoneDataStale: stale}
+func assembleRoutes(ctx context.Context, base Journey, choices [][]Leg, stale bool) ([]Journey, error) {
+	base.Legs = make([]Leg, len(choices))
+	base.ZoneDataStale = stale
 	for i, legs := range choices {
 		if err := ctx.Err(); err != nil {
 			return nil, err

@@ -53,6 +53,8 @@ type journeyRequest struct {
 	// null and empty all name none. A null element lacks both axes.
 	Intermediates []*wireLocation
 
+	PlacedStops []wirePlacement
+
 	Destination *wireLocation
 
 	// RawMessage keeps the original number and distinguishes it from a
@@ -72,8 +74,25 @@ func (r *journeyRequest) UnmarshalJSON(data []byte) error {
 	return decodeJourneyObject(data, map[string]any{
 		"origin":                  &r.Origin,
 		"intermediates":           &r.Intermediates,
+		"placed_stops":            &r.PlacedStops,
 		"destination":             &r.Destination,
 		"additional_time_seconds": &r.AdditionalTimeSeconds,
+	})
+}
+
+// After counts earlier intermediate destinations, with zero meaning
+// after the origin. No candidate ID, zone or claimed access class is
+// accepted as evidence that the driver placed this stop.
+type wirePlacement struct {
+	After                 *int
+	At, AccessConfirmedAt *wireLocation
+}
+
+func (s *wirePlacement) UnmarshalJSON(data []byte) error {
+	return decodeJourneyObject(data, map[string]any{
+		"after":               &s.After,
+		"at":                  &s.At,
+		"access_confirmed_at": &s.AccessConfirmedAt,
 	})
 }
 
@@ -123,9 +142,10 @@ func (l *wireLocation) point() (planner.Point, bool) {
 }
 
 type journeyResponse struct {
-	ZoneDataStale bool        `json:"zone_data_stale"`
-	Locations     []wirePoint `json:"locations"`
-	Legs          []wireLeg   `json:"legs"`
+	PlacedStopIndices []int       `json:"placed_stop_indices,omitempty"`
+	ZoneDataStale     bool        `json:"zone_data_stale"`
+	Locations         []wirePoint `json:"locations"`
+	Legs              []wireLeg   `json:"legs"`
 }
 
 // wireLeg is a leg of the journey. warned is always written, so a client
@@ -208,6 +228,9 @@ func planJourney(plans *planner.Planner, timeout time.Duration, log *slog.Logger
 		var beyond *planner.EndBeyondToleranceError
 
 		switch {
+		case errors.Is(err, planner.ErrPlacement):
+			http.Error(w, planner.ErrPlacement.Error(), http.StatusBadRequest)
+			return
 		case errors.Is(err, planner.ErrNotACoordinate):
 			http.Error(w, "a location is not a coordinate", http.StatusBadRequest)
 
@@ -314,6 +337,17 @@ func decodeJourneyRequest(w http.ResponseWriter, r *http.Request) (planner.Reque
 		return planner.Request{}, false
 	}
 
+	var placements []planner.PlacedStop
+	for _, s := range body.PlacedStops {
+		at, hasPoint := s.At.point()
+		confirmed, hasConfirmation := s.AccessConfirmedAt.point()
+		if s.After == nil || !hasPoint || !hasConfirmation {
+			http.Error(w, planner.ErrPlacement.Error(), http.StatusBadRequest)
+			return planner.Request{}, false
+		}
+		placements = append(placements, planner.PlacedStop{After: *s.After, At: at, AccessConfirmedAt: &confirmed})
+	}
+
 	if body.AdditionalTimeSeconds == nil {
 		http.Error(w, "a journey request requires additional_time_seconds", http.StatusBadRequest)
 
@@ -330,6 +364,7 @@ func decodeJourneyRequest(w http.ResponseWriter, r *http.Request) (planner.Reque
 	return planner.Request{
 		Origin:              origin,
 		Intermediates:       intermediates,
+		PlacedStops:         placements,
 		Destination:         destination,
 		AdditionalTimeLimit: limit,
 	}, true
@@ -337,6 +372,11 @@ func decodeJourneyRequest(w http.ResponseWriter, r *http.Request) (planner.Reque
 
 func encodeJourney(j planner.Journey) journeyResponse {
 	out := journeyResponse{ZoneDataStale: j.ZoneDataStale, Locations: encodePoints(j.Locations), Legs: make([]wireLeg, len(j.Legs))}
+	for i := range j.Locations {
+		if j.LocationEnd(i).UserStop {
+			out.PlacedStopIndices = append(out.PlacedStopIndices, i)
+		}
+	}
 
 	for i, leg := range j.Legs {
 		out.Legs[i] = wireLeg{Shape: encodePoints(leg.Shape), Warned: leg.Warned}
