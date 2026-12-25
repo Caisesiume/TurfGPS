@@ -124,8 +124,9 @@ func (c ClassifiedCandidate) canShare(ctx context.Context, z corridor.Zone, chec
 
 func (b DetourBase) extendWalk(ctx context.Context, stop *WalkingStop, remaining map[int32]ClassifiedCandidate, checks AccessChecks, between ValidateBetween) error {
 	first := stop.anchor.Candidate()
-	last, path := first, first.outbound
+	visits := []walkVisit{{first, first.outbound}}
 	for len(remaining) > 0 {
+		last := visits[len(visits)-1].candidate
 		neighbours, err := b.road.WalkingNeighbours(last.zone.ID)
 		if err != nil {
 			return err
@@ -146,27 +147,81 @@ func (b DetourBase) extendWalk(ctx context.Context, stop *WalkingStop, remaining
 			if !allowed {
 				continue
 			}
-			leg, err := between(ctx, last.Zone(), next.Zone())
+			best, measured, err := b.road.maximumWalk.insertVisit(ctx, visits, next, checks.Walking, between)
 			if err != nil {
 				return err
 			}
-			if !leg.supported(last.zone, next.zone, checks.Walking) {
+			if best == nil {
 				continue
 			}
-			trial := slices.Concat(path, copyWalk(leg.Profile))
-			measured := checks.Walking.measureProfile(trial)
-			if !b.road.maximumWalk.permits(measured) {
-				continue
-			}
-			stop.walk = measured
-			stop.zones = append(stop.zones, n.ZoneID)
+			visits, stop.walk = best, measured
 			delete(remaining, n.ZoneID)
-			last, path, extended = next, trial, true
+			extended = true
 			break
 		}
 		if !extended {
 			break
 		}
 	}
+	stop.zones = make([]int32, len(visits))
+	for i, v := range visits {
+		stop.zones[i] = v.candidate.zone.ID
+	}
 	return nil
+}
+
+// Each profile starts at the preceding visit, or at the parking position
+// for the anchor. A new interior visit replaces exactly one existing leg.
+type walkVisit struct {
+	candidate ClassifiedCandidate
+	profile   []WalkSegment
+}
+
+func (limit WalkingLimit) insertVisit(ctx context.Context, visits []walkVisit, next ClassifiedCandidate, model WalkingModel, between ValidateBetween) ([]walkVisit, WalkMeasurement, error) {
+	var best []walkVisit
+	var shortest WalkMeasurement
+	for i := len(visits); i > 0; i-- {
+		from := visits[i-1].candidate
+		incoming, err := validatedLink(ctx, between, model, from, next)
+		if err != nil {
+			return nil, WalkMeasurement{}, err
+		}
+		if incoming == nil {
+			continue
+		}
+		trial := slices.Insert(slices.Clone(visits), i, walkVisit{next, incoming})
+		if i < len(visits) {
+			onward, err := validatedLink(ctx, between, model, next, visits[i].candidate)
+			if err != nil {
+				return nil, WalkMeasurement{}, err
+			}
+			if onward == nil {
+				continue
+			}
+			trial[i+1].profile = onward
+		}
+		var path []WalkSegment
+		for _, visit := range trial {
+			path = append(path, visit.profile...)
+		}
+		walk := model.measureProfile(path)
+		if limit.permits(walk) && (best == nil || walk.RoundTrip < shortest.RoundTrip) {
+			best, shortest = trial, walk
+		}
+	}
+	return best, shortest, nil
+}
+
+func validatedLink(ctx context.Context, between ValidateBetween, model WalkingModel, from, to ClassifiedCandidate) ([]WalkSegment, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	leg, err := between(ctx, from.Zone(), to.Zone())
+	if err != nil {
+		return nil, err
+	}
+	if !leg.supported(from.zone, to.zone, model) {
+		return nil, nil
+	}
+	return copyWalk(leg.Profile), nil
 }

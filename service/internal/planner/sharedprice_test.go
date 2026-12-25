@@ -102,6 +102,61 @@ func TestSharedWalkPricing(t *testing.T) {
 	}
 }
 
+// The path bends. Zone 2 is closer to 1 by coordinates, but the
+// routed walk to 2 passes through 3. Test price, not visit order.
+func TestSharedWalkIntermediateCaptureDoesNotBacktrack(t *testing.T) {
+	t.Parallel()
+	b, checks := chainFixture(t, 3)
+	d := testDirectTolerance(t).metres
+	flat := func(metres float64) WalkSegment {
+		return WalkSegment{Metres: metres, RiseMetres: new(float64)}
+	}
+	path := []WalkSegment{flat(3 * d), flat(3 * d), flat(2 * d)}
+	index := map[int32]int{1: 1, 3: 2, 2: 3}
+	blockOnward := false
+	checks.Walk = singleWalk(func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+		v := supportedAccess(z, pos, AccessParkAndWalk)
+		v.Connection.Profile = path[:index[z.ID]]
+		return v, nil
+	})
+	between := func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) {
+		leg := verifiedLink(a, z)
+		i, j := index[a.ID], index[z.ID]
+		if blockOnward && a.ID == 3 && z.ID == 2 {
+			leg.BarrierFree = false
+		}
+		leg.Profile = slices.Clone(path[min(i, j):max(i, j)])
+		if i > j {
+			slices.Reverse(leg.Profile)
+		}
+		return leg, nil
+	}
+	evaluate := WalkingRecommendations(checks, between, testTimings, nil, false)
+	price := func(count int) Stop {
+		road := *b.road
+		road.Zones = road.Zones[:count]
+		base := b
+		base.road = &road
+		candidates, err := evaluate(t.Context(), base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stops, err := base.admittedStops(candidates)
+		if err != nil || len(stops) != 1 || len(stops[0].ZoneIDs()) != count {
+			t.Fatalf("want one walk for %d zones, got %+v, %v", count, stops, err)
+		}
+		return stops[0]
+	}
+	before, after := price(2), price(3)
+	if after.walk != before.walk || after.Time-before.Time != takeoverTime(nil, false) {
+		t.Fatalf("walk %v -> %v, price %v -> %v", before.walk.RoundTrip, after.walk.RoundTrip, before.Time, after.Time)
+	}
+	blockOnward = true
+	if alternate := price(3); alternate.walk.RoundTrip <= before.walk.RoundTrip {
+		t.Fatal("used the shorter insertion despite a blocked onward leg")
+	}
+}
+
 func TestSharedWalkReachesTheOfferAsOneStop(t *testing.T) {
 	t.Parallel()
 	b, checks := chainFixture(t, 3)
