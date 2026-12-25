@@ -49,6 +49,28 @@ func TestTheOrdinaryRecordIsTheOneWithoutTheOptionalFields(t *testing.T) {
 	}
 }
 
+func TestWorldMetadataDoesNotReplaceTheRegionOrSupplyACountryCode(t *testing.T) {
+	t.Parallel()
+
+	const zone = `{"id":42,"name":"Example","latitude":6.93,"longitude":79.85,
+	  "dateCreated":"2019-01-02T03:04:05Z","totalTakeovers":318,"takeoverPoints":75,
+	  "pointsPerHour":2,"region":{"id":330,"name":"Sri Lanka","countryName":"World","countryId":4}}`
+	all, err := ParseAllZones([]byte("[" + zone + "]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed, err := ParseZoneFeed([]byte(`[{"type":"zone","time":"2019-01-02T03:04:05Z","zone":`+zone+`}]`),
+		time.Date(2019, 1, 2, 3, 5, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for source, zones := range map[string][]Zone{"all": all, "feed": feed.Zones} {
+		if len(zones) != 1 || zones[0].RegionID != 330 || zones[0].RegionName != "Sri Lanka" || zones[0].RegionCountry != nil {
+			t.Errorf("%s: expected Sri Lanka without a country code, got %+v", source, zones)
+		}
+	}
+}
+
 // TestTheFullRecordMapsOntoEveryStagingColumn is the mapping in the other
 // direction: every field the response carries reaches the column
 // `migrations/README.md § The zone ingest field mapping` names for it.

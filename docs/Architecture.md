@@ -14,7 +14,7 @@ Where a section of another document is referenced, the document is named. An unq
 
 TurfGPS is a single-tenant, account-free web application over a self-hosted geospatial data plane.
 
-It consumes exactly one third-party service at runtime — the **Turf API** (`https://api.turfgame.com/v5`), for zone data, player rank, held zones, and region lordship. Everything else it needs is derived from open datasets it hosts itself: road and path geometry, elevation, and map tiles.
+It consumes exactly one third-party service at runtime — the **Turf API** (`https://api.turfgame.com/v7`), for zone data, player rank, held zones, and region lordship. Everything else it needs is derived from open datasets it hosts itself: road and path geometry, elevation, and map tiles.
 
 It integrates outward with **Google Maps** for stop-by-stop hand-off, per *The waypoint limit problem* in `SPECIFICATION.md`. It provides no navigation of its own.
 
@@ -134,14 +134,14 @@ flowchart TD
     P[("PostGIS<br/>zones · OSM features · plans")]
     E[("DEM rasters<br/>elevation")]
     W["Zone sync worker<br/>scheduled"]
-    T(["Turf API v5"])
+    T(["Turf API v7"])
 
     B -- "HTTP / JSON" --> S
     S --> V
     S --> P
     S --> E
     S -- "rank, held zones, region lords" --> T
-    W -- "GET /v5/feeds/zone, every 20 min<br/>GET /v5/zones/all, monthly" --> T
+    W -- "GET /v7/feeds/zone, every 20 min<br/>GET /v7/zones/all, monthly" --> T
     W --> P
 ```
 
@@ -149,7 +149,7 @@ Three properties of this shape are requirements rather than preferences:
 
 **The service is stateful and long-lived.** Solve sessions live in it. This is not a scale-out-behind-a-load-balancer design without deliberate session affinity, and `DEPLOYMENT.md` must account for that.
 
-**The zone sync is never on a request path.** *Retrieving zones* below records `GET /v5/zones/all` as **rate-limited to one request per 30 minutes**, which holds regardless of how quickly the response transfers, and records the schedule: new zones from the zone feed every 20 minutes, every zone refreshed once a month. It is a scheduled worker writing to PostGIS, and the pipeline must tolerate the sync being mid-refresh or stale by up to the bound that section records.
+**The zone sync is never on a request path.** *Retrieving zones* below records `GET /v7/zones/all` as **rate-limited to one request per 30 minutes**, which holds regardless of how quickly the response transfers, and records the schedule: new zones from the zone feed every 20 minutes, every zone refreshed once a month. It is a scheduled worker writing to PostGIS, and the pipeline must tolerate the sync being mid-refresh or stale by up to the bound that section records.
 
 **Nothing in a stored plan depends on the Turf API.** This is what makes *Never gate stored plans on the wizard* in `DESIGN.md` implementable: an outage degrades the volatile overlay and nothing else.
 
@@ -157,17 +157,17 @@ Three properties of this shape are requirements rather than preferences:
 
 ## Data sources and constraints
 
-The Turf API is the sole source of zone and player data. The following was verified directly against the live API and supersedes any assumption made elsewhere in the documentation set.
+The Turf API is the sole source of zone and player data. Endpoint paths below target v7. Historical measurements and examples from v5 describe the original observations, not guaranteed counts or field frequencies.
 
-**The general rate limit is one request per second per resource**, and it governs the whole API — `POST /v5/users` and `GET /v5/regions` no less than the zone endpoints. Where one endpoint is held more tightly than that, its own limit is recorded with it; `GET /v5/zones/all` is the only one that is. The monthly full sync runs far inside that limit, and the zone feed is held to the general one (*§ Retrieving zones*).
+**The general rate limit is one request per second per resource**, and it governs the whole API — `POST /v7/users` and `GET /v7/regions` no less than the zone endpoints. Where one endpoint is held more tightly than that, its own limit is recorded with it; `GET /v7/zones/all` is the only one that is. The monthly full sync runs far inside that limit, and the zone feed is held to the general one (*§ Retrieving zones*).
 
 Two facts about zone data are product facts rather than integration ones and are stated in `SPECIFICATION.md` instead: *The coordinate is the target*, which is the modelling decision the API's silence about zone extent forces, and *Rounds*, which governs what ownership data means.
 
 ### API version
 
-Version 5 is the current API and the version this system targets. Version 4 is deprecated and must not be used for new work.
+TurfGPS pins [Turf API v7](https://api.turfgame.com/v7) through `turf.APIVersion`. Use the versioned documentation and configure both sync URLs together. The client refuses other versions, including redirects across versions.
 
-**`GET /v5` is self-documenting, but only in HTML.** Requested with `Accept: application/json` it returns **406 Not Acceptable**; its index of endpoints is a web page, not a machine-readable descriptor. A client that sets a JSON `Accept` header globally across the base URL will fail on this path alone while every data endpoint under it succeeds — worth knowing before that 406 is read as an outage or an auth fault. Observed 3 August 2026.
+The client reads only the fields it needs. `isSupporter` does not affect held zones. Region and area `zones` counts do not identify a region lord. A region can carry `countryName: "World"` and `countryId` without a `country` code. Preserve its own name and id and leave the code absent.
 
 ### Zone geometry
 
@@ -189,11 +189,11 @@ The guideline remains useful as a rough expectation for candidate density in ord
 
 Three endpoints return zones.
 
-`GET /v5/zones/all` returns every zone in the game, refreshed at least hourly, limited to **one request per 30 minutes**. This is the primary source for candidate discovery. The system maintains its own periodically-synced copy with a spatial index, and resolves route corridors against that local copy.
+`GET /v7/zones/all` returns every zone in the game, refreshed at least hourly, limited to **one request per 30 minutes**. This is the primary source for candidate discovery. The system maintains its own periodically-synced copy with a spatial index, and resolves route corridors against that local copy.
 
-The following properties of this endpoint shape the architecture. Except where noted, each was counted across the **complete** response of 3 August 2026 — every one of its 154,845 records, not a sample, and deliberately not taken from the bounding-box endpoint, which returns a strict superset and would not answer the question.
+The following properties of this endpoint shape the architecture. Except where noted, each was counted across the **complete** v5 response of 3 August 2026 — every one of its 154,845 records, not a sample, and deliberately not taken from the bounding-box endpoint, which returns a strict superset and would not answer the question.
 
-**It omits ownership entirely.** `currentOwner` and `dateLastTaken` are absent from every record — confirmed across all 154,845, not sampled. It carries the stable data and nothing round-scoped. The local copy therefore answers *which zones exist and what they are*, but never *who holds them*. Ownership does not come from the sync. For the user's *own* holdings — all the first release needs — it comes from the `zones` array returned by `POST /v5/users`, per *The user's held zones are already known*. `POST /v5/zones` returns per-zone ownership should it ever be needed, but the first release does not require it.
+**It omits ownership entirely.** `currentOwner` and `dateLastTaken` are absent from every record — confirmed across all 154,845, not sampled. It carries the stable data and nothing round-scoped. The local copy therefore answers *which zones exist and what they are*, but never *who holds them*. Ownership does not come from the sync. For the user's *own* holdings — all the first release needs — it comes from the `zones` array returned by `POST /v7/users`, per *The user's held zones are already known*. `POST /v7/zones` returns per-zone ownership should it ever be needed, but the first release does not require it.
 
 **Which fields it carries, and which are optional.** These ten are the whole of it; no other key appears on any record.
 
@@ -223,7 +223,7 @@ An earlier note in this section described a partial download reaching ~82,000 zo
 
 **The architectural conclusion is unchanged, because it never rested on the download being slow.** The sync must be a background job on a schedule, never anything that happens on a request path — and that follows from the **one request per 30 minutes** limit alone: a response that arrives in 20 seconds is still a response the system may only ask for twice an hour. The pipeline must tolerate the sync being mid-refresh, and the copy being stale by up to the bound: **the time since the last successful zone-feed run, the copy being stale after one hour without one** (Owner decision, 20 October 2026, #20). Point values are not what the bound measures; they change monthly, and the monthly full sync below refreshes them.
 
-`POST /v5/zones` returns zones by name, by id, or within a bounding box, and accepts several areas in one request body. This is the fallback and the means of refreshing volatile per-zone fields. Its area constraint is a **product, not a per-axis limit**: a request is rejected when
+`POST /v7/zones` returns zones by name, by id, or within a bounding box, and accepts several areas in one request body. This is the fallback and the means of refreshing volatile per-zone fields. Its area constraint is a **product, not a per-axis limit**: a request is rejected when
 
 ```text
 (northEast.latitude − southWest.latitude)
@@ -232,19 +232,19 @@ An earlier note in this section described a partial download reaching ~82,000 zo
 
 Tiling logic must respect the product. Splitting a corridor into tiles far below the permitted area multiplies request count for no benefit.
 
-`GET /v5/feeds/zone` returns the latest created zones, and `afterDate=` restricts it to items newer than a given time. It is held to the general limit. The API index says the feed's data "can be resetted from time to time" and that the number of items per request is unspecified, "from 0 to x", so it is not a complete record of zone creation. A live request on 20 October 2026 returned 99 items, each carrying the nine fields every all-zones record carries, `type` on 14, and `dateLastTaken`, which no all-zones record carries. The index shows a zone item's `name` only, so that shape is observed, not promised.
+`GET /v7/feeds/zone` returns newly created zones. `afterDate` filters by time. The [feed documentation](https://api.turfgame.com/v7#feeds) describes at least 30 minutes of coverage and warns that the feed can reset. Keep the 20-minute interval and use the monthly full sync for reconciliation.
 
-**The sync schedule** (Owner decision, 20 October 2026, #20). New zones come from `GET /v5/feeds/zone` **every 20 minutes**, with `afterDate`, through the process-wide Turf budget. A full `GET /v5/zones/all` runs **on the first Sunday of each month at 16:00 Europe/Stockholm**, to update every zone with its monthly points change. **Takeovers are not polled**: the copy stores no ownership, so nothing would consume them. A new zone the feed misses stays missing until the next monthly full sync, and that consequence is accepted. An existing zone's coordinates also refresh only at the monthly full sync, because the feed carries only new zones: a zone moved after one full sync is held at its old site until the next, and the staleness bound counts feed runs only, so it does not mark a result built on that coordinate. **The Owner accepts coordinate age of up to 35 days for existing zones**, first Sunday to first Sunday; **beyond 40 days without a successful full sync, results are marked** (#35, FR-034) (Owner decisions, 20 October 2026: [acceptance](https://github.com/Caisesiume/TurfGPS/pull/236#issuecomment-6285155435), [bound](https://github.com/Caisesiume/TurfGPS/pull/236#issuecomment-6287429328)).
+**The sync schedule** (Owner decision, 20 October 2026, #20). New zones come from `GET /v7/feeds/zone` **every 20 minutes**, with `afterDate`, through the process-wide Turf budget. A full `GET /v7/zones/all` runs **on the first Sunday of each month at 16:00 Europe/Stockholm**, to update every zone with its monthly points change. **Takeovers are not polled**: the copy stores no ownership, so nothing would consume them. A new zone the feed misses stays missing until the next monthly full sync, and that consequence is accepted. An existing zone's coordinates also refresh only at the monthly full sync, because the feed carries only new zones: a zone moved after one full sync is held at its old site until the next, and the staleness bound counts feed runs only, so it does not mark a result built on that coordinate. **The Owner accepts coordinate age of up to 35 days for existing zones**, first Sunday to first Sunday; **beyond 40 days without a successful full sync, results are marked** (#35, FR-034) (Owner decisions, 20 October 2026: [acceptance](https://github.com/Caisesiume/TurfGPS/pull/236#issuecomment-6285155435), [bound](https://github.com/Caisesiume/TurfGPS/pull/236#issuecomment-6287429328)).
 
 ### Player data
 
-`POST /v5/users` accepts a username and returns the player's `rank`, `blocktime` in seconds, `pointsPerHour`, `uniqueZonesTaken` as a count, `medals` as an array of ids, and `zones` as an array of currently-held zone ids.
+`POST /v7/users` accepts a username and returns the player's `rank`, `blocktime` in seconds, `pointsPerHour`, `uniqueZonesTaken` as a count, `medals` as an array of ids, and `zones` as an array of currently-held zone ids.
 
 `blocktime` is **not** takeover duration. It is the period a zone stays locked after a player has taken it, before it can be taken again. It is returned per player because it varies by rank. It must not be used as a component of stop time — see *Takeover time* in `CalculationSpecification.md`. Takeover duration is not exposed by the API at all.
 
 #### The user's held zones are already known
 
-`POST /v5/users` returns a `zones` array containing **exactly the zone ids the user currently holds**. This is verified: six sampled ids each matched the corresponding zone's `currentOwner`.
+`POST /v7/users` returns a `zones` array containing **exactly the zone ids the user currently holds**. In a v5 cross-check, six sampled ids each matched the corresponding zone's `currentOwner`.
 
 The ownership indicator shown during review is therefore a **set-membership test against data already in hand**, not a lookup. The list is fetched once at the start of a review session — in the same call that supplies rank — and every zone shown during that review is checked against it locally.
 
@@ -256,7 +256,7 @@ Staleness is bounded by the age of that single fetch, and refreshing it means re
 
 ### Region lords
 
-`GET /v5/regions` returns every region together with its current `regionLord` in a single response — 344 regions, of which 158 currently have a lord. `POST /v5/regions` returns the same for specific region ids.
+`GET /v7/regions` returns every region together with its current `regionLord` in a single response. The v5 sample had 344 regions, 158 with a lord. `POST /v7/regions` returns the same for specific region ids.
 
 The only use this system has for the data is determining whether the user holds a region lordship *anywhere*, because the Region Lord takeover bonus applies globally rather than per region. That is a scan of one response for the user's id, not a per-zone join. See *Bonuses that reduce takeover time* in `CalculationSpecification.md`.
 
@@ -301,7 +301,7 @@ The ports:
 | `ZoneRepository` | Zone lookup, corridor queries, activity baseline | PostGIS |
 | `ZoneSyncStore` | The sync's run record, staging, and one-transaction merge | PostGIS |
 | `ZoneSyncLock` | The sync's exclusive lock, shared with any migration that touches `zone` | PostgreSQL advisory lock |
-| `TurfClient` | Player rank, held zones, region lords, zone sync | Turf API v5 |
+| `TurfClient` | Player rank, held zones, region lords, zone sync | Turf API v7 |
 | `PlanStore` | Short-code plan persistence and expiry | PostGIS |
 | `AccessMarkings` | The marked ways, barriers and areas a car leg's edges cross, and the least run at a location (*§ The access-marking tables*) | PostGIS |
 | `Geocoder` | Address, place, and zone-name resolution | Self-hosted; zone names local |
@@ -324,20 +324,20 @@ The per-journey external call volume must therefore be **bounded and known**. Tw
 
 **Matrix batching bounds the count.** `sources_to_targets` collapses each alternative's candidate set into a small number of matrix calls. The cap in *Bounding the candidate set* in `CalculationSpecification.md` — 300 candidates per alternative — is what makes the matrix a fixed, known size.
 
-**Turf API calls per journey are already bounded and small:** one `POST /v5/users` for rank, held zones, and medals; one `GET /v5/regions` for the Region Lord flag. Zone data comes from the local sync, which removes zone fetching from the per-journey cost entirely. None of these scales with candidate count.
+**Turf API calls per journey are already bounded and small:** one `POST /v7/users` for rank, held zones, and medals; one `GET /v7/regions` for the Region Lord flag. Zone data comes from the local sync, which removes zone fetching from the per-journey cost entirely. None of these scales with candidate count.
 
 ```mermaid
 sequenceDiagram
     participant U as Browser
     participant S as TurfGPS service
-    participant T as Turf API v5
+    participant T as Turf API v7
     participant P as PostGIS
     participant V as Valhalla
     participant E as DEM
 
     U->>S: journey: origin, destination, budget
-    S->>T: POST /v5/users — rank, held zones, medals
-    S->>T: GET /v5/regions — Region Lord flag
+    S->>T: POST /v7/users — rank, held zones, medals
+    S->>T: GET /v7/regions — Region Lord flag
     S->>V: general route alternatives
     loop per route alternative
         S->>P: corridor query, capped candidate set
@@ -523,7 +523,7 @@ The obvious normalisation — a `country` table, a `region` table keyed to it, a
 
 So region and area are stored **denormalised on the zone row**: `region_id`, `region_name`, `region_country`, `area_id`, `area_name`. It costs roughly 30 bytes a row and removes two joins from Q1, which is the query on the request path. What would have been foreign keys become assertions the sync checks and reports: across the corpus, **zero** region ids carry more than one name and **zero** area ids carry more than one name, and the sync counts violations rather than refusing the response.
 
-Two related facts, recorded so nobody keys on the wrong thing. Region *names* are not unique — `Georgia` is both region `323` and region `432`, the country and the US state. Area names are worse: **25 area names are shared by more than one area id**, including several Korean district names used by three or four cities each. The id is the key; the name is a label. And the zone table sees only **335** of the 344 regions `GET /v5/regions` returns, per *§ Region lords* — nine regions have no zones — so a region table built from this feed would be incomplete as well as mis-shapen.
+Two related facts, recorded so nobody keys on the wrong thing. Region *names* are not unique — `Georgia` is both region `323` and region `432`, the country and the US state. Area names are worse: **25 area names are shared by more than one area id**, including several Korean district names used by three or four cities each. The id is the key; the name is a label. In the v5 sample the zone table saw only **335** of the 344 regions `GET /v5/regions` returned, per *§ Region lords* — nine regions have no zones — so a region table built from this feed would be incomplete as well as mis-shapen.
 
 ### What becomes a constraint
 
@@ -775,13 +775,13 @@ Sizing is estimated rather than measured, because the plan format does not exist
 
 ### Round rollover
 
-**For the zone table, round rollover is a non-event — and that is a property to preserve deliberately, not a happy accident.** It holds because nothing round-scoped is stored: `GET /v5/zones/all` carries neither `currentOwner` nor `dateLastTaken` on any of the 154,845 records, no column exists for either, and the set-equality test fails if one appears. Round boundaries therefore need no invalidation, no cache flush, and no rollover job on this surface.
+**For the zone table, round rollover is a non-event — and that is a property to preserve deliberately, not a happy accident.** It holds because nothing round-scoped is stored: the sync stores neither `currentOwner` nor `dateLastTaken` from `GET /v7/zones/all`. No column exists for either, and the set-equality test guards the schema. Round boundaries therefore need no invalidation, no cache flush, and no rollover job on this surface.
 
-The user's held-zone list is round-scoped and is deliberately **not** in the database at all: *§ The user's held zones are already known* establishes that one call to `POST /v5/users` answers the ownership question for every zone in a route, and that no cache is required. Nothing to expire.
+The user's held-zone list is round-scoped and is deliberately **not** in the database at all: *§ The user's held zones are already known* establishes that one call to `POST /v7/users` answers the ownership question for every zone in a route, and that no cache is required. Nothing to expire.
 
 **The one place a rollover bug could still be introduced is the stored plan,** and it is worth saying before someone does. A plan that recorded *you own this zone* would be true for one round and wrong afterwards. Plans are long-lived by design — ninety days rolling, twelve months absolute — and Turf rounds are far shorter, so a plan near its ceiling spans on the order of a dozen rounds and anything round-scoped inside it is wrong for most of its life. **The plan payload therefore stores no ownership**, and the indicator is recomputed at review time from the live `zones` array on every open.
 
-*§ Volatile and optional fields* notes that the floor of `dateLastTaken` reveals the current round's start date, derivable from the data rather than from a calendar. The sync does not supply it — neither field is in the all-zones response, and the zone feed's `dateLastTaken` has no column to land in — so if the round start is ever needed it comes from `POST /v5/zones`, and it is not stored by this schema.
+*§ Volatile and optional fields* notes that the floor of `dateLastTaken` reveals the current round's start date, derivable from the data rather than from a calendar. The sync does not supply it — neither field is in the all-zones response, and the zone feed's `dateLastTaken` has no column to land in — so if the round start is ever needed it comes from `POST /v7/zones`, and it is not stored by this schema.
 
 ### Volume
 

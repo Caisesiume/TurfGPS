@@ -19,9 +19,10 @@ func TestALordOfSeveralRegionsIsHeld(t *testing.T) {
 	t.Parallel()
 
 	held, err := RegionLord(t.Context(), regionsOnce(`[
-		{"id":1,"regionLord":{"name":"a","id":7}},
+		{"id":1,"country":"se","countryName":"Sweden","countryId":1,"zones":6542,
+		 "areas":[{"name":"Haninge kommun","id":1883,"zones":312}],"regionLord":{"name":"a","id":7}},
 		{"id":2,"regionLord":{"name":"a","id":7}},
-		{"id":3}
+		{"id":3,"countryName":"World","countryId":4,"zones":3}
 	]`), 7)
 	if err != nil || !held {
 		t.Errorf("a lord of two regions resolved held=%v err=%v, want held", held, err)

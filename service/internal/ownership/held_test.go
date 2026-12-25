@@ -22,7 +22,7 @@ func TestLoadPlayerReadsTheIDAndTheHeldZones(t *testing.T) {
 
 	calls := 0
 
-	p, err := LoadPlayer(t.Context(), fetchPlayerOnce(`[{"id":81469,"name":"x","zones":[2305,2306]}]`, &calls), "x")
+	p, err := LoadPlayer(t.Context(), fetchPlayerOnce(`[{"id":81469,"name":"x","isSupporter":true,"zones":[2305,2306]}]`, &calls), "x")
 	if err != nil {
 		t.Fatalf("LoadPlayer: %v", err)
 	}

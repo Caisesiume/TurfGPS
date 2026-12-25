@@ -324,6 +324,7 @@ func TestOnlyTheCurrentAPIVersionIsAddressed(t *testing.T) {
 	}
 
 	for name, path := range map[string]string{
+		"two versions back":                     "/" + version(current-2) + "/zones/all",
 		"the preceding version":                 "/" + version(current-1) + "/zones/all",
 		"the following version":                 "/" + version(current+1) + "/zones/all",
 		"a version the current one prefixes":    "/" + APIVersion + "0/zones/all",

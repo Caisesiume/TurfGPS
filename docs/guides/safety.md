@@ -39,7 +39,7 @@ Never turn proposals into fixed requirements or unexplained literals. Requiremen
 
 ## Domain facts are verified, not inferred
 
-Verify Turf mechanics against `Architecture.md § Data sources and constraints` and API self-documentation at `GET https://api.turfgame.com/v5`. Block unsourced domain assertions. `blocktime` differs from takeover time, the Region Lord bonus is global, zone geometry is a single coordinate and `currentOwner` is round-scoped.
+Verify Turf mechanics against `Architecture.md § Data sources and constraints` and API self-documentation at `GET https://api.turfgame.com/v7`. Block unsourced domain assertions. `blocktime` differs from takeover time, the Region Lord bonus is global, zone geometry is a single coordinate and `currentOwner` is round-scoped.
 
 ## Non-negotiables
 
