@@ -83,7 +83,7 @@ func TestOSMSpeedBeforePricing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, checks := chainFixture(t, 1)
-			checks.Road = func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
+			checks.road = func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
 				way := osmpbf.Way{ID: pos.DrivingWayID, Tags: tc.tags}
 				way.Tags["highway"] = "residential"
 				if tc.name == "refused class" {

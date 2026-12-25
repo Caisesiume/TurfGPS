@@ -48,7 +48,7 @@ func (s *DrivingStop) checkJunction(ctx context.Context, z corridor.Zone, pos St
 		if excluded {
 			continue
 		}
-		road, err := checks.Road(ctx, pos)
+		road, err := checks.road(ctx, pos)
 		if err != nil {
 			return err
 		}

@@ -102,8 +102,8 @@ func TestBothCostsUseDrivingResolution(t *testing.T) {
 				t.Fatal(err)
 			}
 			checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
-			road := checks.Road
-			checks.Road = func(ctx context.Context, pos StoppingPosition) (StoppingRoad, error) {
+			road := checks.road
+			checks.road = func(ctx context.Context, pos StoppingPosition) (StoppingRoad, error) {
 				r, err := road(ctx, pos)
 				if tc == "wrong road" {
 					r.WayID = 42

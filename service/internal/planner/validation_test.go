@@ -182,8 +182,8 @@ func TestDirectEvidenceOnStoppingWay(t *testing.T) {
 			p.resolve = func(_ context.Context, pos StoppingPosition) (*DrivingStop, error) {
 				return &DrivingStop{At: pos.At, WayID: 103}, nil
 			}
-			road := checks.Road
-			checks.Road = func(ctx context.Context, pos StoppingPosition) (StoppingRoad, error) {
+			road := checks.road
+			checks.road = func(ctx context.Context, pos StoppingPosition) (StoppingRoad, error) {
 				r, err := road(ctx, pos)
 				r.WayID = 103
 				return r, err

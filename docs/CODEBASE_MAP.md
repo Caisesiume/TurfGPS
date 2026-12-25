@@ -159,7 +159,10 @@ See [OSM speed syntax](https://wiki.openstreetmap.org/wiki/Key:maxspeed)
 and `TestOSMSpeedExtract` for the committed Göteborg sample.
 `accessload.LoadFile` stages the tags during the third read and
 `accessstore.Store.StoppingWay` retrieves them by publication and way
-(#399). The live recommendation session remains unwired.
+(#399). `DetourBase.ClassifyAccess` binds that store to its checked
+publication and reuses way evidence only within one evaluation (#401).
+The provider supplies manoeuvre evidence per stopping position. The
+live recommendation session remains unwired.
 
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped

@@ -150,6 +150,13 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		return err
 	}
 	walk := c.walk.RoundTrip
+	if checks.Manoeuvre != nil {
+		manoeuvre, err := checks.Manoeuvre(ctx, pos)
+		if err != nil {
+			return err
+		}
+		road.Manoeuvre = manoeuvre
+	}
 	stop, err := checks.BasePrice(ctx, c.Zone(), pos, road, required)
 	if err != nil {
 		return err

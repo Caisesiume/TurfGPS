@@ -69,6 +69,12 @@ func (b DetourBase) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]
 	if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
 		return nil, err
 	}
+	if source, ok := b.planner.markings.(stoppingWays); ok {
+		checks.road = publishedRoad(source, b.load)
+	}
+	if checks.road == nil {
+		return nil, fmt.Errorf("%w: missing stopping way source", ErrAccessUnchecked)
+	}
 	candidates, err := b.Promotion().ClassifyAccess(ctx, checks)
 	if err != nil {
 		return nil, err

@@ -85,7 +85,10 @@ type AccessChecks struct {
 	Walking     WalkingModel
 	roadPolicy  StoppingRoadPolicy
 	maximumWalk WalkingLimit
-	Road        func(context.Context, StoppingPosition) (StoppingRoad, error)
+	road        func(context.Context, StoppingPosition) (StoppingRoad, error)
+	// Manoeuvre supplies timing context only after admission. The same
+	// driving way can serve several different stopping places.
+	Manoeuvre func(context.Context, StoppingPosition) (Manoeuvre, error)
 	// WalkingPosition searches for a different established place to stop.
 	// Return no point when there is no alternative.
 	WalkingPosition func(context.Context, corridor.Zone, StoppingPosition) (StopFeature, *Point, error)
@@ -108,7 +111,7 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 	checks.tolerance = p.direct
 	checks.roadPolicy = p.stopping
 	checks.maximumWalk = p.maximumWalk
-	if checks.resolve == nil || checks.roadPolicy.maximum == nil || checks.Road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
+	if checks.resolve == nil || checks.roadPolicy.maximum == nil || checks.road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
 		return nil, errors.New("incomplete access checks")
 	}
 	out := make([]ClassifiedCandidate, len(p.Zones))
@@ -181,7 +184,7 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 		c.class = AccessExcluded
 		return nil
 	}
-	road, err := checks.Road(ctx, pos)
+	road, err := checks.road(ctx, pos)
 	if err != nil {
 		return err
 	}
