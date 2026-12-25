@@ -7,6 +7,14 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
 
+// The direct-admission tests below supply no positive walking evidence
+// when FR-071 asks for a second evaluation.
+func uncertainWalk(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+	v := supportedAccess(z, pos, AccessParkAndWalk)
+	v.Class = AccessUncertain
+	return v, nil
+}
+
 // The two zones straddle the configured tolerance at the same established
 // stop. Choose the validator before pricing. Proximity never supplies a link.
 func TestValidationRegimes(t *testing.T) {
@@ -77,6 +85,9 @@ func TestValidationRegimes(t *testing.T) {
 				} else {
 					checks.Direct = check
 					checks.Walk = nil
+					if tc.name == "incompatible levels" || tc.name == "intervening barrier" {
+						checks.Walk = singleWalk(uncertainWalk)
+					}
 				}
 				price := checks.BasePrice
 				checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
@@ -178,6 +189,9 @@ func TestDirectEvidenceOnStoppingWay(t *testing.T) {
 				return r, err
 			}
 			checks.Walk = nil
+			if tc.way == 103 && !tc.direct {
+				checks.Walk = singleWalk(uncertainWalk)
+			}
 			called := false
 			checks.Direct = func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
 				called = true
@@ -204,6 +218,73 @@ func TestDirectEvidenceOnStoppingWay(t *testing.T) {
 			}
 			if _, priced := got[0].Estimate(); priced != tc.direct || got[0].Class() != want {
 				t.Fatalf("class %v, priced %v", got[0].Class(), priced)
+			}
+		})
+	}
+}
+
+// FR-071. Only a confirmed separation at this stopping way opens a
+// second evaluation. Its result comes entirely from the walking path.
+func TestEstablishedDirectFailureChecksWalk(t *testing.T) {
+	t.Parallel()
+	tol := testDirectTolerance(t)
+	target := northBy(tol.metres / 2)(shops)
+	zone := corridor.Zone{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}
+	p := Promotion{resolve: fixtureDrive, stopping: testRoadPolicy(t), direct: tol, Zones: []corridor.Zone{zone}}
+	for _, tc := range []struct {
+		name   string
+		change func(*AccessValidation)
+		walk   bool
+		want   AccessClass
+	}{
+		{"different level", func(v *AccessValidation) { v.LevelsCompatible = false }, true, AccessParkAndWalk},
+		{"recorded barrier", func(v *AccessValidation) { v.BarrierFree = false }, true, AccessParkAndWalk},
+		{"unpriced direct mismatch", func(v *AccessValidation) { v.Class = AccessUncertain; v.LevelsCompatible = false }, true, AccessParkAndWalk},
+		{"no profile", func(v *AccessValidation) { v.LevelsCompatible = false }, true, AccessUncertain},
+		{"broken path", func(v *AccessValidation) { v.BarrierFree = false }, true, AccessExcluded},
+		{"unresolved level and known barrier", func(v *AccessValidation) { v.Terrain.KnownLevels = false; v.BarrierFree = false }, false, AccessUncertain},
+		{"ambiguous bridge", func(v *AccessValidation) { v.Terrain.ClearStructures = false; v.LevelsCompatible = false }, false, AccessUncertain},
+		{"unknown barrier", func(v *AccessValidation) { v.Terrain.KnownBarriers = false; v.BarrierFree = false }, false, AccessUncertain},
+		{"different way", func(v *AccessValidation) { v.DirectWayID++; v.LevelsCompatible = false }, false, AccessUncertain},
+		{"different target", func(v *AccessValidation) { v.Connection.To = home; v.BarrierFree = false }, false, AccessUncertain},
+		{"independent exclusion", func(v *AccessValidation) { v.Class = AccessExcluded; v.BarrierFree = false }, false, AccessExcluded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
+			var directAt StoppingPosition
+			checks.Direct = func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+				directAt = pos
+				v := supportedAccess(z, pos, AccessDirectRoad)
+				tc.change(&v)
+				return v, nil
+			}
+			walks := 0
+			checks.Walk = singleWalk(func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+				walks++
+				if pos != directAt || pos.At != shops || z.ID != zone.ID {
+					t.Fatal("walk moved to another stop or zone")
+				}
+				v := supportedAccess(z, pos, AccessParkAndWalk)
+				switch tc.want {
+				case AccessUncertain:
+					v.Terrain.CompleteProfile = false
+					v.Connection.Profile = nil
+					v.Connection.ProfileUnavailable = true
+				case AccessExcluded:
+					v.Connection.Disconnected = true
+				}
+				return v, nil
+			})
+			got, err := p.ClassifyAccess(t.Context(), checks)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("classifying: %v", err)
+			}
+			estimate, priced := got[0].Estimate()
+			if (walks == 1) != tc.walk || walks > 1 || got[0].Class() != tc.want || priced != (tc.want == AccessParkAndWalk) {
+				t.Fatalf("walks=%d, class=%v, priced=%v", walks, got[0].Class(), priced)
+			}
+			if priced && (estimate.Stop().access != AccessParkAndWalk || estimate.Stop().walk.RoundTrip <= 0) {
+				t.Fatal("walk not charged")
 			}
 		})
 	}

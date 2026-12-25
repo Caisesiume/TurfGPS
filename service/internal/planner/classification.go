@@ -73,9 +73,10 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // AccessChecks supplies road-specific evidence. Identify returns a mapped
 // feature and point, preferring an established direct stop when available.
 // Excluded applies independent hard exclusions even for restricted features.
-// Direct and Walk examine that same position. Only the applicable validator
-// runs. BasePrice supplies all stop time except walking, including car
-// exit and entry for park-and-walk. The planner adds walking exactly once.
+// Direct and Walk examine that same position. An established level or
+// barrier failure switches from Direct to Walk. BasePrice supplies all
+// stop time except walking, including car exit and entry for park-and-walk.
+// The planner adds walking exactly once.
 type AccessChecks struct {
 	resolve     resolveStop
 	network     *DrivingStop

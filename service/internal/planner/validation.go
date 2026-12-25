@@ -41,7 +41,9 @@ type AccessValidation struct {
 	// DirectWayID identifies the stopping way actually examined for
 	// bridge, tunnel, layer and barrier evidence. Even at identical
 	// coordinates the approach cannot vouch for a bridge or tunnel.
-	DirectWayID                   int64
+	DirectWayID int64
+	// A negative result establishes a mismatch only with resolved
+	// structure and level evidence, or a known barrier respectively.
 	LevelsCompatible, BarrierFree bool
 	Terrain                       TerrainEvidence
 }
@@ -62,7 +64,29 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if v.establishedSeparation(pos, target) {
+		return c.validateWalks(ctx, checks, pos, target)
+	}
 	return c.validateEvidence(ctx, checks, pos, target, road, v, false)
+}
+
+// FR-071/072. An unresolved level stays uncertain even when a barrier
+// is recorded. An independent exclusion still takes precedence.
+func (v AccessValidation) establishedSeparation(pos StoppingPosition, target Point) bool {
+	if v.Class != AccessDirectRoad && v.Class != AccessUncertain {
+		return false
+	}
+	if !v.describes(pos, target) || v.DirectWayID != pos.DrivingWayID || !v.Terrain.ClearStructures || !v.Terrain.KnownLevels {
+		return false
+	}
+	return !v.LevelsCompatible || (v.Terrain.KnownBarriers && !v.BarrierFree)
+}
+
+func (v AccessValidation) describes(pos StoppingPosition, target Point) bool {
+	return v.Drivable && v.Connection != nil && v.Connection.From == pos && v.Connection.To == target
 }
 
 func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks AccessChecks, pos StoppingPosition, target Point, road StoppingRoad, v AccessValidation, walking bool) error {
@@ -86,7 +110,7 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	}
 	c.uncertainty = AccessUncertainty{UnmappedApproach: !v.Terrain.MappedTerrain, IncompleteProfile: walking && !v.Terrain.CompleteProfile}
 	c.confidence = checks.Labels.Uncertain
-	if !v.Drivable || v.Connection == nil || v.Connection.From != pos || v.Connection.To != target {
+	if !v.describes(pos, target) {
 		return nil
 	}
 	if walking {
