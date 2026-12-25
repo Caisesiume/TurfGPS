@@ -146,6 +146,20 @@ own figure-free notice once if any road was limited, including a road
 later removed from the offers. Presentation copy and rendering belong to
 the caller. The ordinary journey endpoint does not serve recommendations.
 
+**Recommendation reports (#387).** `POST /recommendations` accepts the
+same JSON input as `POST /journeys`. With a deadline and a request-scoped
+`httpapi.WithRecommendations` provider, the handler calls
+`Planner.PresentRecommendations` and returns the read-only stop report.
+It refuses a warned route because the report cannot convey the marked
+geometry and confirmation step. The production binary leaves the provider
+unset (503) pending live stop evidence, timing and player preferences.
+The synthetic HTTP example exists only in the planner test binary.
+From `service/`, run
+`go test ./internal/planner -run '^TestRecommendationHTTP$' -v -count=1 -timeout 0 -args -serve-sample`
+for a foreground sample at `127.0.0.1:8080`. Stop it with Ctrl+C.
+Only the fixture from (57, 11) to (57, 11.1) is accepted. All zones,
+roads and access evidence are synthetic. No external services are used.
+
 **General road routes (#68, FR-058).** `internal/planner.GeneralRoutes`
 uses the optional `RouteOptions` port for each consecutive pair of entered
 locations. Repeated directed pairs share checked choices and warning

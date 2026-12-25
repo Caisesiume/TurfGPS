@@ -1,0 +1,109 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"mime"
+	"net/http"
+	"time"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/planner"
+)
+
+// RecommendationSession binds server-owned evidence and preferences for a
+// single search. The HTTP client supplies neither eligibility nor prices.
+type RecommendationSession struct {
+	Planner  *planner.Planner
+	Choose   planner.SelectCandidates
+	Evaluate planner.EvaluatePromoted
+	Value    planner.ZoneValue
+	Notices  planner.RecommendationView
+}
+
+type OpenRecommendations func(context.Context, planner.Request) (RecommendationSession, error)
+
+// WithRecommendations enables read-only reports independently of /journeys.
+// A deployment without an evidence provider must leave this unset.
+func WithRecommendations(open OpenRecommendations) Option {
+	return func(o *options) { o.recommendations = open }
+}
+
+var errWarning = errors.New("stop reports cannot convey private route warnings")
+
+func (s RecommendationSession) report(ctx context.Context, req planner.Request) ([]byte, error) {
+	var out bytes.Buffer
+	view := s.Notices
+	view.Show = safeReport(&out)
+	if err := s.Planner.PresentRecommendations(ctx, req, s.Choose, s.Evaluate, s.Value, view); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func safeReport(out *bytes.Buffer) func(context.Context, []planner.PresentedAlternative, string) error {
+	write := planner.WriteStopNotices(out)
+	return func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
+		for _, offer := range offers {
+			for _, leg := range offer.Journey.Legs {
+				if leg.Warned || len(leg.Marked) > 0 {
+					return errWarning
+				}
+			}
+		}
+		return write(ctx, offers, notice)
+	}
+}
+
+func recommendations(open OpenRecommendations, timeout time.Duration) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		const unavailable = "recommendations are unavailable"
+		if open == nil || timeout <= 0 {
+			http.Error(w, unavailable, http.StatusServiceUnavailable)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		deadline, _ := ctx.Deadline()
+		// Bound slow uploads as well as planning. Test recorders have no socket.
+		rc := http.NewResponseController(w)
+		if err := rc.SetReadDeadline(deadline); err == nil {
+			defer rc.SetReadDeadline(time.Time{})
+		}
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+			http.Error(w, "expected a JSON journey", http.StatusUnsupportedMediaType)
+			return
+		}
+		req, ok := decodeJourneyRequest(w, r)
+		if !ok {
+			return
+		}
+		if ctx.Err() != nil {
+			http.Error(w, "recommendation request expired", http.StatusGatewayTimeout)
+			return
+		}
+		session, err := open(ctx, req)
+		var body []byte
+		ready := err == nil && session.Planner != nil && session.Evaluate != nil && session.Value != nil
+		if ready && ctx.Err() == nil {
+			body, err = session.report(ctx, req)
+		}
+		switch {
+		case ctx.Err() != nil:
+			http.Error(w, "recommendation request expired", http.StatusGatewayTimeout)
+		case !ready || errors.Is(err, planner.ErrNoZoneCopy) || errors.Is(err, planner.ErrZoneCopyUnreadable) || errors.Is(err, planner.ErrNoEndTolerance):
+			http.Error(w, unavailable, http.StatusServiceUnavailable)
+		case errors.Is(err, planner.ErrPlacement) || errors.Is(err, planner.ErrNotACoordinate) || errors.Is(err, planner.ErrReturnToOrigin):
+			http.Error(w, "invalid journey", http.StatusBadRequest)
+		case errors.Is(err, errWarning):
+			http.Error(w, "a route requires private access review", http.StatusUnprocessableEntity)
+		case err != nil || len(body) == 0:
+			http.Error(w, "could not prepare recommendations", http.StatusBadGateway)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(body)
+		}
+	}
+}

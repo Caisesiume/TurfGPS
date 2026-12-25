@@ -1,0 +1,73 @@
+package planner_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/httpapi"
+	"github.com/Caisesiume/TurfGPS/service/internal/planner"
+)
+
+var serveSample = flag.Bool("serve-sample", false, "serve the synthetic recommendation example on loopback")
+
+func TestRecommendationHTTP(t *testing.T) {
+	req, open, evaluate, value := planner.ReportFixture(t)
+	session := httpapi.WithRecommendations(func(_ context.Context, r planner.Request) (httpapi.RecommendationSession, error) {
+		if r.Origin != req.Origin || r.Destination != req.Destination || len(r.Intermediates) != 0 || len(r.PlacedStops) != 0 {
+			return httpapi.RecommendationSession{}, errors.New("sample journey only")
+		}
+		return httpapi.RecommendationSession{Planner: open(), Evaluate: evaluate, Value: value}, nil
+	})
+	handler := httpapi.NewHandler([]string{"http://127.0.0.1:5173", "http://localhost:5173"}, session, httpapi.WithPlanTimeout(5*time.Second))
+	const journey = `{"origin":{"latitude":57,"longitude":11},"destination":{"latitude":57,"longitude":11.1},"additional_time_seconds":`
+	// Synthetic budgets exercise the same road above, outside and within
+	// the allowance. Repeat the first to catch leaked per-request state.
+	for _, seconds := range []string{"540", "0.1", "1800", "540"} {
+		request := httptest.NewRequest(http.MethodPost, "/recommendations", strings.NewReader(journey+seconds+"}"))
+		request.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, request)
+		var got struct {
+			Routes [][]struct {
+				Zone            int32
+				AdditionalZones []int32
+			}
+			RouteInfo []struct {
+				Stretch bool
+				Gain    []int32
+			}
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.RouteInfo) != len(got.Routes) || strings.Contains(rec.Body.String(), "latitude") {
+			t.Fatalf("bad report %d %s", rec.Code, rec.Body)
+		}
+		shared := false
+		for i, route := range got.Routes {
+			info := got.RouteInfo[i]
+			stretch := seconds == "540" && len(route) > 0
+			if info.Stretch != stretch || (stretch && !slices.Equal(info.Gain, []int32{1, 2, 3})) || (!stretch && len(info.Gain) > 0) {
+				t.Fatalf("incorrect explanation %s", rec.Body)
+			}
+			for _, visit := range route {
+				shared = shared || len(visit.AdditionalZones) > 0
+			}
+		}
+		if len(got.Routes) == 0 || shared != (seconds != "0.1") {
+			t.Fatalf("unexpected captures %s", rec.Body)
+		}
+	}
+	if *serveSample {
+		server := &http.Server{Addr: "127.0.0.1:8080", Handler: handler, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
+		t.Log("Synthetic stop report at http://127.0.0.1:8080. No real driving directions.")
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Fatal(err)
+		}
+	}
+}

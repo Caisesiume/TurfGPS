@@ -46,9 +46,10 @@ import (
 type Option func(*options)
 
 type options struct {
-	planner     *planner.Planner
-	planTimeout time.Duration
-	logger      *slog.Logger
+	recommendations OpenRecommendations
+	planner         *planner.Planner
+	planTimeout     time.Duration
+	logger          *slog.Logger
 }
 
 // WithPlanner has `POST /journeys` plan through p. Without it, or with a nil
@@ -101,6 +102,7 @@ func NewMux(opts ...Option) *http.ServeMux {
 
 	mux.HandleFunc("GET /{$}", root)
 	mux.HandleFunc("POST /journeys", planJourney(o.planner, o.planTimeout, o.logger))
+	mux.HandleFunc("POST /recommendations", recommendations(o.recommendations, o.planTimeout))
 
 	return mux
 }
