@@ -112,7 +112,7 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 		return 0, err
 	}
 	from := base.LocationEnd(leg)
-	to := base.LocationEnd(leg+1)
+	to := base.LocationEnd(leg + 1)
 	at := LegEnd{At: pos.At}
 	in, err := p.PlanLeg(ctx, from, at)
 	if err != nil {
