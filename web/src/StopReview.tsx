@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 
 type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
-type Report = { routes: StopNotice[][]; candidateLimitNotice: string }
+type Report = { routes: StopNotice[][]; routeInfo?: { stretch: boolean }[]; candidateLimitNotice: string }
 
 function validVisit(value: unknown): value is StopNotice {
   if (!value || typeof value !== 'object') return false
@@ -18,7 +18,10 @@ function parse(text: string): Report {
   const report: Partial<Report> | null = JSON.parse(text)
   if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
     (report.candidateLimitNotice !== '' && (!report.candidateLimitNotice.trim() || /\p{Number}/u.test(report.candidateLimitNotice))) ||
-    !report.routes.every(route => Array.isArray(route) && route.every(validVisit))) {
+    !report.routes.every(route => Array.isArray(route) && route.every(validVisit)) ||
+    (report.routeInfo !== undefined && (!Array.isArray(report.routeInfo) ||
+      report.routeInfo.length !== report.routes.length ||
+      !report.routeInfo.every(info => typeof info?.stretch === 'boolean')))) {
     throw new Error('Unsupported report')
   }
   return report as Report
@@ -44,11 +47,21 @@ function Visits({ report }: { report: Report }) {
             setIndex(0)
             setRoute(Number(event.target.value))
           }}>
-            {report.routes.map((_, i) => <option key={i} value={i}>{i + 1}</option>)}
+            {report.routes.map((_, i) => (
+              <option key={i} value={i}>{i + 1}{report.routeInfo?.[i]?.stretch && ' — Stretch route'}</option>
+            ))}
           </select>
         </label>
       )}
       <div aria-live="polite" aria-atomic="true" className="space-y-2">
+        {!report.routeInfo && report.routes.length > 0 && (
+          <p className="text-sm text-slate-600">Time-limit status unavailable in this report.</p>
+        )}
+        {report.routeInfo?.[route]?.stretch && (
+          <p className="rounded-md bg-amber-50 p-3 text-sm font-medium text-amber-950">
+            Stretch route exceeds your additional-time limit.
+          </p>
+        )}
         {current ? <>
           <h3 className="font-semibold wrap-anywhere">
             {current.additionalZones?.length

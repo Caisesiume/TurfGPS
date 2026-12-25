@@ -37,6 +37,9 @@ func offers(ctx context.Context, assessed []TimeAssessment, value ZoneValue) ([]
 		if err != nil {
 			return nil, fmt.Errorf("valuing alternative %d: %w", i, err)
 		}
+		// Keep the assessment attached through every removal. The fits
+		// slice also requires a capture and cannot identify stretches.
+		a.Alternative.Stretch = !a.WithinLimit
 		eligible = append(eligible, a.Alternative)
 		fits = append(fits, a.WithinLimit && len(a.Alternative.Stops) > 0)
 		scores = append(scores, tradeoffScore{cost: a.Total, worth: worth})

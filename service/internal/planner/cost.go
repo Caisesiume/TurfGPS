@@ -89,6 +89,10 @@ func (s Stop) ZoneIDs() []int32 {
 // Alternative is a journey alternative: the journey as it would be driven,
 // the Turf stops it holds, and the general route it is built on.
 type Alternative struct {
+	// Stretch is set at the offer boundary from the whole journey's
+	// assessed additional time, including deviation from the fastest road.
+	Stretch bool
+
 	// Journey is the alternative as it would be driven, through its Turf
 	// stops. Its Locations are the required locations the user entered, as
 	// Base's are; a stop is not one of them.
