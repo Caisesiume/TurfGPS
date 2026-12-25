@@ -95,6 +95,11 @@ func (p *Planner) resolveDrivingStop(ctx context.Context, pos StoppingPosition) 
 	if !validPoint(at) || endDistance(pos.At, at) > *p.endTolerance {
 		return nil, nil
 	}
+	// Preserve the original position for the access check before both
+	// costings switch to the resolved car point.
+	if blocked, err := p.stopGapBlocked(ctx, pos.At, at); err != nil || blocked {
+		return nil, err
+	}
 	resolved.JoinedWays = slices.Clone(resolved.JoinedWays)
 	return &resolved, nil
 }

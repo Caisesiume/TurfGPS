@@ -169,7 +169,7 @@ func (p *Planner) checkDetourEntrances(ctx context.Context, original, in, out Le
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		ends := legEnds{fromEntered: part.start.EnteredByUser, toEntered: part.end.EnteredByUser}
+		ends := endsOf(part.start, part.end)
 		route := Route{Edges: part.leg.Edges, Duration: part.leg.Duration}
 		a, err := p.read(ctx, i, route, part.start.At, part.end.At, ends)
 		if err != nil {

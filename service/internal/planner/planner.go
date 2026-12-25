@@ -837,6 +837,17 @@ type LegEnd struct {
 	// the system chose, the stricter of the two: no run is admitted at it,
 	// and no leg reaching it is warned (`RD-052`, `RD-068`).
 	EnteredByUser bool
+
+	// UserStop distinguishes a driver-placed stop from an ordinary entered
+	// destination. It never grants permission to use a marked run.
+	UserStop bool
+}
+
+func endsOf(from, to LegEnd) legEnds {
+	return legEnds{
+		fromEntered: from.EnteredByUser, toEntered: to.EnteredByUser,
+		fromUserStop: from.UserStop, toUserStop: to.UserStop,
+	}
 }
 
 // PlanLeg plans one driving leg between two ends, each told to the planner as
@@ -863,9 +874,16 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 		return Leg{}, err
 	}
 
-	legs, err := p.checkedLeg(ctx, 0, from.At, to.At, legEnds{fromEntered: from.EnteredByUser, toEntered: to.EnteredByUser}, make(entrances), nil)
+	legs, err := p.checkedLeg(ctx, 0, from.At, to.At, endsOf(from, to), make(entrances), nil)
 	if err != nil {
 		return Leg{}, err
+	}
+
+	// FR-127 admits a warned arrival or departure at a chosen stop only
+	// at the stop itself. The warning covers the driven shape alone.
+	leg := legs[0]
+	if leg.Warned && ((from.UserStop && from.At != leg.Shape[0]) || (to.UserStop && to.At != leg.Shape[len(leg.Shape)-1])) {
+		return Leg{}, fmt.Errorf("%w: warned leg falls short of a chosen stop", ErrCrossesMarking)
 	}
 
 	again, err := p.oneExtract(ctx)
@@ -1143,6 +1161,25 @@ func (p *Planner) read(ctx context.Context, i int, route Route, from, to Point, 
 	// is read from where the provider placed the leg's end (#250).
 	if err := p.endsHeld(i, shape, from, to); err != nil {
 		return answer{}, err
+	}
+
+	for _, gap := range []struct {
+		stop    bool
+		at, end Point
+	}{
+		{!ends.fromEntered || ends.fromUserStop, from, shape[0]},
+		{!ends.toEntered || ends.toUserStop, to, shape[len(shape)-1]},
+	} {
+		if !gap.stop {
+			continue
+		}
+		blocked, err := p.stopGapBlocked(ctx, gap.at, gap.end)
+		if err != nil {
+			return answer{}, err
+		}
+		if blocked {
+			return answer{}, fmt.Errorf("leg %d: gap at stop: %w", i, ErrCrossesMarking)
+		}
 	}
 
 	crossings, err := p.markings.Crossings(ctx, edges)
