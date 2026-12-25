@@ -44,8 +44,12 @@ func (l *AccessConnection) joinsTarget(target Point) bool {
 }
 
 func (m WalkingModel) measure(l *AccessConnection) WalkMeasurement {
+	return m.measureProfile(l.outbound())
+}
+
+func (l *AccessConnection) outbound() []WalkSegment {
 	if l.ProfileUnavailable || len(l.Profile) == 0 {
-		return WalkMeasurement{}
+		return nil
 	}
 	path := l.Profile
 	if a := l.ToFootway; a != nil {
@@ -53,10 +57,14 @@ func (m WalkingModel) measure(l *AccessConnection) WalkMeasurement {
 	}
 	if a := l.Unmapped; a != nil {
 		if len(a.Profile) == 0 {
-			return WalkMeasurement{}
+			return nil
 		}
 		path = slices.Concat(path, a.Profile)
 	}
+	return path
+}
+
+func (m WalkingModel) measureProfile(path []WalkSegment) WalkMeasurement {
 	duration, ok := m.roundTrip(path)
 	if !ok {
 		return WalkMeasurement{}
