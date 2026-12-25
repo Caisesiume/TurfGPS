@@ -5,6 +5,7 @@ import (
 
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 	"github.com/peterstace/simplefeatures/geom"
+	"github.com/peterstace/simplefeatures/rtree"
 )
 
 // GroundGeometry holds the selected feature and its complete referenced
@@ -47,9 +48,50 @@ func (g *GroundGeometry) covers(s GroundSurface, site GroundSite) bool {
 // Exact intersection alone can miss decimal contact after conversion to
 // binary coordinates. Withhold separations within one floating-point step
 // at the full longitude span. This guard can only remove coverage.
+func coordinateStep() float64 { return math.Nextafter(360, math.Inf(1)) - 360 }
+
 func separated(a, b geom.Geometry) bool {
 	d, ok := geom.Distance(a, b)
-	return ok && d > math.Nextafter(360, math.Inf(1))-360
+	return ok && d > coordinateStep()
+}
+
+// Polygon validation checks crossings. Also withhold a vertex touching
+// a non-incident edge within coordinate precision, including a decimal
+// contact rounded to a tiny gap. Index edges once per closed ring.
+func clearRing(xy []float64) bool {
+	n := len(xy)/2 - 1
+	items := make([]rtree.BulkItem, n)
+	step := coordinateStep()
+	for i := range n {
+		x, y, u, v := xy[2*i], xy[2*i+1], xy[2*i+2], xy[2*i+3]
+		if math.Hypot(x-u, y-v) <= step {
+			return false
+		}
+		items[i] = rtree.BulkItem{RecordID: i, Box: rtree.Box{
+			MinX: min(x, u), MinY: min(y, v), MaxX: max(x, u), MaxY: max(y, v),
+		}}
+	}
+	tree := rtree.BulkLoad(items)
+	for i := range n {
+		x, y := xy[2*i], xy[2*i+1]
+		near := rtree.Box{MinX: x - step, MinY: y - step, MaxX: x + step, MaxY: y + step}
+		clear := true
+		err := tree.RangeSearch(near, func(j int) error {
+			if i == j || i == (j+1)%n {
+				return nil
+			}
+			edge := geom.NewLineStringXY(xy[2*j : 2*j+4]...).AsGeometry()
+			if !separated(geom.NewPointXY(x, y).AsGeometry(), edge) {
+				clear = false
+				return rtree.Stop
+			}
+			return nil
+		})
+		if err != nil || !clear {
+			return false
+		}
+	}
+	return true
 }
 
 // Validate hole interiors independently. Some invalid nested rings
@@ -123,10 +165,10 @@ func (g *GroundGeometry) rings(s GroundSurface) [][]float64 {
 			if east-west >= 180 {
 				return nil
 			}
-			if end := len(xy); end >= 2 && xy[end-2] == n.Longitude && xy[end-1] == n.Latitude {
-				return nil
-			}
 			xy = append(xy, n.Longitude, n.Latitude)
+		}
+		if !clearRing(xy) {
+			return nil
 		}
 		rings = append(rings, xy)
 	}

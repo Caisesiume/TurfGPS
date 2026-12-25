@@ -69,6 +69,46 @@ func sampleGeometry(site GroundSite) *GroundGeometry {
 	return g
 }
 
+func TestGroundRingSelfContact(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		lat  float64
+		want AccessClass
+	}{
+		{"contact", 56.9998, AccessUncertain},
+		{"gap", 56.999801, AccessDirectRoad},
+		{"crossing", 56.999799, AccessUncertain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, checks := directSiteFixture(t)
+			checks.Walk = nil
+			checks.ground = func(ctx context.Context, s GroundSite) (GroundEvidence, error) {
+				e, err := sampleGround(ctx, s)
+				g := e.Geometry
+				w := g.Ways[72]
+				w.Nodes = []int64{1, 2, 3, 4, 5, 1}
+				g.Ways[w.ID] = w
+				e.Surface, _ = GroundWay(s.Load, w)
+				for i, p := range []Point{{56.9997, 11.0996}, {56.9999, 11.1002}, {57.0008, 11.1002}, {tc.lat, 11.0999}, {57.0008, 11.0996}} {
+					id := int64(i + 1)
+					g.Nodes[id] = osmpbf.Node{ID: id, Latitude: p.Latitude, Longitude: p.Longitude}
+				}
+				return e, err
+			}
+			got, err := b.ClassifyAccess(t.Context(), checks)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("classification %v", err)
+			}
+			c := got[0].Candidate()
+			_, priced := c.Estimate()
+			if c.Class() != tc.want || priced != (tc.want == AccessDirectRoad) {
+				t.Fatalf("class %v, priced %v", c.Class(), priced)
+			}
+		})
+	}
+}
+
 func TestGroundAmbiguitiesStayUnpriced(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"sloped edge", "nested", "nested rotated", "disjoint"} {
