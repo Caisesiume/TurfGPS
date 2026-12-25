@@ -206,6 +206,13 @@ and intersection. It withholds ambiguous shapes, including dateline
 crossings, multiple exteriors, split rings and tagged relation members.
 `TestGroundLinkGoteborg` exercises a mapped lot in the committed extract.
 
+**Walking geometry (#415).** `valhalla.Client.PedestrianPath` requests
+one pedestrian leg and traces that same walk to ordered way IDs using
+pedestrian costing. The requested points remain separate from the actual
+edge endpoints. Retrieve each direction independently. The planner still
+needs access, connectivity, endpoint and terrain evidence before pricing
+a walk. CI checks both directions on Kungsgatan using the pinned tiles.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls
