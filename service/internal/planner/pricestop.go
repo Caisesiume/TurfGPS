@@ -28,10 +28,19 @@ type WalkComponents struct {
 // and the journey's RegionLord result. The player contributes takeover
 // time only. The zone's subsequent lock is excluded (FR-027, #32).
 func PriceStop(at Point, zone int32, c StopComponents, player *ownership.Player, regionLord bool) (Stop, error) {
-	total := takeoverTime(player, regionLord)
+	return priceComponents(at, zone, c, takeoverTime(player, regionLord), false)
+}
+
+// A classification base omits walking. Only a validated profile supplies it.
+func priceComponents(at Point, zone int32, c StopComponents, total time.Duration, base bool) (Stop, error) {
 	parts := []time.Duration{c.Slowdown, c.Rejoin, c.Buffer}
 	if w := c.ParkAndWalk; w != nil {
-		parts = append(parts, w.ExitAndLock, w.RoundTrip, w.UnlockAndEnter)
+		parts = append(parts, w.ExitAndLock, w.UnlockAndEnter)
+		if !base {
+			parts = append(parts, w.RoundTrip)
+		} else if w.RoundTrip != 0 {
+			return Stop{}, fmt.Errorf("zone %d: base already includes walking", zone)
+		}
 	}
 
 	for _, d := range parts {
@@ -42,7 +51,7 @@ func PriceStop(at Point, zone int32, c StopComponents, player *ownership.Player,
 	}
 
 	access := AccessDirectRoad
-	if c.ParkAndWalk != nil {
+	if c.ParkAndWalk != nil && !base {
 		access = AccessParkAndWalk
 	}
 	return Stop{At: at, Zone: zone, Time: total, access: access}, nil

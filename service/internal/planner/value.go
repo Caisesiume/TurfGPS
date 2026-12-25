@@ -34,7 +34,7 @@ var ErrInvalidZoneValue = errors.New("a captured zone's value is not a finite nu
 // the caller, never computed in this package.
 type ZoneValue func(zone int32) (float64, error)
 
-// Captured returns the ids of the zones the alternative captures: the zone of
+// Captured returns the ids of the zones the alternative captures: the zones of
 // each of its Turf stops, each once, in ascending order of id. An alternative
 // holding no Turf stop captures none.
 //
@@ -44,7 +44,7 @@ type ZoneValue func(zone int32) (float64, error)
 func (a Alternative) Captured() []int32 {
 	zones := make([]int32, 0, len(a.Stops))
 	for _, s := range a.Stops {
-		zones = append(zones, s.Zone)
+		zones = append(zones, s.ZoneIDs()...)
 	}
 
 	slices.Sort(zones)

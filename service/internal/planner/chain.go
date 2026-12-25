@@ -53,8 +53,8 @@ func (l WalkingLeg) supported(from, to corridor.Zone, model WalkingModel) bool {
 }
 
 // FormWalkingStops evaluates each promoted zone from its own stop first.
-// Try extensions in measured order, retaining the original stop when a
-// link fails (FR-078). Only positively classified walks can be combined.
+// Compare validated orders at each parking position (FR-078). If the
+// search cannot finish, retain the separate stops for this road.
 func (b DetourBase) FormWalkingStops(ctx context.Context, checks AccessChecks, between ValidateBetween) ([]WalkingStop, error) {
 	if between == nil {
 		return nil, errors.New("missing inter-zone walking validator")
@@ -63,30 +63,80 @@ func (b DetourBase) FormWalkingStops(ctx context.Context, checks AccessChecks, b
 	if err != nil {
 		return nil, err
 	}
-	remaining := make(map[int32]ClassifiedCandidate, len(candidates))
+	return b.groupWalks(ctx, checks, between, candidates)
+}
+
+func (b DetourBase) groupWalks(ctx context.Context, checks AccessChecks, between ValidateBetween, candidates []DetourCandidate) ([]WalkingStop, error) {
+	return b.searchWalks(ctx, checks, between, candidates, walkOrderBudget)
+}
+
+// One fully connected six-zone stop costs 30 sharing checks and 1,950
+// extensions across all starting points. Round up the work budget and
+// bound provider calls separately. Both limits apply per road.
+const (
+	walkOrderBudget = 2048
+	walkLinkBudget  = 6 * 5
+)
+
+var errWalkBudget = errors.New("shared walk search budget exhausted")
+
+func (b DetourBase) searchWalks(ctx context.Context, checks AccessChecks, between ValidateBetween, candidates []DetourCandidate, budget int) ([]WalkingStop, error) {
+	var singles []WalkingStop
+	remaining := make(map[int32]DetourCandidate, len(candidates))
 	for _, d := range candidates {
 		c := d.Candidate()
-		if _, ok := c.Estimate(); ok {
-			remaining[c.zone.ID] = c
+		if _, ok := c.Estimate(); !ok {
+			continue
+		}
+		singles = append(singles, WalkingStop{anchor: d, zones: []int32{c.zone.ID}, walk: c.walk})
+		if c.class == AccessParkAndWalk {
+			remaining[c.zone.ID] = d
 		}
 	}
+	search := walkSearch{
+		checks: checks, limit: b.road.maximumWalk, budget: budget,
+		links: walkLinks{between: between, model: checks.Walking, profiles: make(map[[2]int32][]WalkSegment)},
+	}
 	var stops []WalkingStop
-	for _, d := range candidates {
+	for _, single := range singles {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		first, ok := remaining[d.candidate.zone.ID]
-		if !ok {
+		if single.anchor.candidate.class != AccessParkAndWalk {
+			stops = append(stops, single)
 			continue
 		}
-		delete(remaining, first.zone.ID)
-		stop := WalkingStop{anchor: d, zones: []int32{first.zone.ID}, walk: first.walk}
-		if first.class == AccessParkAndWalk {
-			if err := b.extendWalk(ctx, &stop, remaining, checks, between); err != nil {
+		seed := single.zones[0]
+		if _, ok := remaining[seed]; !ok {
+			continue
+		}
+		best := single
+		if len(remaining) > 1 {
+			neighbours, err := b.road.WalkingNeighbours(seed)
+			if err != nil {
+				return nil, err
+			}
+			group := []DetourCandidate{single.anchor}
+			for _, n := range neighbours {
+				if next, ok := remaining[n.ZoneID]; ok {
+					group = append(group, next)
+				}
+			}
+			err = search.compare(ctx, group, &best)
+			if err == errWalkBudget {
+				// Discard every provisional choice on this road. Reuse the
+				// original classifications without calling providers again.
+				stops = singles
+				break
+			}
+			if err != nil {
 				return nil, err
 			}
 		}
-		stops = append(stops, stop)
+		for _, id := range best.zones {
+			delete(remaining, id)
+		}
+		stops = append(stops, best)
 	}
 	if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
 		return nil, err
@@ -118,51 +168,121 @@ func (c ClassifiedCandidate) canShare(ctx context.Context, z corridor.Zone, chec
 	return true, nil
 }
 
-func (b DetourBase) extendWalk(ctx context.Context, stop *WalkingStop, remaining map[int32]ClassifiedCandidate, checks AccessChecks, between ValidateBetween) error {
-	first := stop.anchor.Candidate()
-	last, path := first, first.outbound
-	for len(remaining) > 0 {
-		neighbours, err := b.road.WalkingNeighbours(last.zone.ID)
-		if err != nil {
+type walkSearch struct {
+	checks AccessChecks
+	limit  WalkingLimit
+	links  walkLinks
+	budget int
+}
+
+func (s *walkSearch) spend(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.budget <= 0 {
+		return errWalkBudget
+	}
+	s.budget--
+	return nil
+}
+
+// Keep the parking position of the next separate stop. Any supported
+// approach from that position may start the walk, and the original zone
+// must be included. Distance orders trials but never decides admission.
+func (s *walkSearch) compare(ctx context.Context, group []DetourCandidate, best *WalkingStop) error {
+	seed := group[0].candidate
+	for _, start := range group {
+		first := start.candidate
+		if first.position != seed.position {
+			continue
+		}
+		var choices []ClassifiedCandidate
+		for _, d := range group {
+			next := d.candidate
+			if next.zone.ID == first.zone.ID {
+				continue
+			}
+			if err := s.spend(ctx); err != nil {
+				return err
+			}
+			allowed, err := first.canShare(ctx, next.Zone(), s.checks)
+			if err != nil {
+				return err
+			}
+			if allowed {
+				choices = append(choices, next)
+			}
+		}
+		if err := s.visit(ctx, start, seed.zone.ID, first, choices, []int32{first.zone.ID}, slices.Clip(first.outbound), best); err != nil {
 			return err
-		}
-		extended := false
-		for _, n := range neighbours {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			next, ok := remaining[n.ZoneID]
-			if !ok || next.class != AccessParkAndWalk {
-				continue
-			}
-			allowed, err := first.canShare(ctx, next.Zone(), checks)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				continue
-			}
-			leg, err := between(ctx, last.Zone(), next.Zone())
-			if err != nil {
-				return err
-			}
-			if !leg.supported(last.zone, next.zone, checks.Walking) {
-				continue
-			}
-			trial := slices.Concat(path, copyWalk(leg.Profile))
-			measured := checks.Walking.measureProfile(trial)
-			if !b.road.maximumWalk.permits(measured) {
-				continue
-			}
-			stop.walk = measured
-			stop.zones = append(stop.zones, n.ZoneID)
-			delete(remaining, n.ZoneID)
-			last, path, extended = next, trial, true
-			break
-		}
-		if !extended {
-			break
 		}
 	}
 	return nil
+}
+
+// Examine all simple orders, including every viable intermediate set.
+// For the same capture count prefer the shortest validated round trip.
+// A prefix that violates the cumulative terrain limits cannot recover by
+// appending more sections. No partial winner escapes budget exhaustion.
+func (s *walkSearch) visit(ctx context.Context, start DetourCandidate, seed int32, last ClassifiedCandidate, choices []ClassifiedCandidate, ids []int32, path []WalkSegment, best *WalkingStop) error {
+	for i, next := range choices {
+		if err := s.spend(ctx); err != nil {
+			return err
+		}
+		leg, err := s.links.validated(ctx, last, next)
+		if err != nil {
+			return err
+		}
+		if leg == nil {
+			continue
+		}
+		trial := append(path, leg...)
+		walk := s.checks.Walking.measureProfile(trial)
+		if !s.limit.permits(walk) {
+			continue
+		}
+		order := append(ids, next.zone.ID)
+		if slices.Contains(order, seed) && (len(order) > len(best.zones) || len(order) == len(best.zones) && walk.RoundTrip < best.walk.RoundTrip) {
+			*best = WalkingStop{anchor: start, zones: slices.Clone(order), walk: walk}
+		}
+		tail := len(choices) - 1
+		choices[i], choices[tail] = choices[tail], choices[i]
+		err = s.visit(ctx, start, seed, next, choices[:tail], order, trial, best)
+		choices[i], choices[tail] = choices[tail], choices[i]
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Cache only within one road evaluation. Reverse routing is a distinct
+// query, and a missing route is not permission to infer one.
+type walkLinks struct {
+	between  ValidateBetween
+	model    WalkingModel
+	profiles map[[2]int32][]WalkSegment
+}
+
+func (links *walkLinks) validated(ctx context.Context, from, to ClassifiedCandidate) ([]WalkSegment, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	key := [2]int32{from.zone.ID, to.zone.ID}
+	if profile, seen := links.profiles[key]; seen {
+		return profile, nil
+	}
+	if len(links.profiles) >= walkLinkBudget {
+		return nil, errWalkBudget
+	}
+	leg, err := links.between(ctx, from.Zone(), to.Zone())
+	if err != nil {
+		return nil, err
+	}
+	var profile []WalkSegment
+	if leg.supported(from.zone, to.zone, links.model) {
+		profile = copyWalk(leg.Profile)
+	}
+	links.profiles[key] = profile
+	return profile, nil
 }

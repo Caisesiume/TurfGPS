@@ -22,6 +22,18 @@ const result = {
   candidateLimitNotice: '',
 }
 
+test('one shared walk lists all its captures as one stop', async () => {
+  vi.stubGlobal('fetch', async () => new Response('ok'))
+  render(<App />)
+  const shared = { zone: 7, additionalZones: [8, 9], notices: [approach] }
+  open(JSON.stringify({ ...result, routes: [[shared]] }))
+  await screen.findByText('Zones 7, 8, 9')
+  screen.getByText('Stop 1 of 1')
+  screen.getByText(approach)
+  open(JSON.stringify({ ...result, routes: [[{ ...shared, additionalZones: [7] }]] }))
+  await screen.findByRole('alert')
+})
+
 test('disclosures follow the selected route and visit, even for the same zone', async () => {
   const fetch = vi.fn(async () => new Response('ok'))
   vi.stubGlobal('fetch', fetch)
