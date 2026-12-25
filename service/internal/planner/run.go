@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 )
@@ -189,6 +190,20 @@ func (p *Planner) checkRuns(ctx context.Context, a *answer, ends legEnds) error 
 // an unmarked end: a later private run contradicts a previously clear
 // entrance and would invalidate earlier warning candidates too.
 type entrances map[Point]entrance
+
+func (e entrances) hold(leg *Leg, from, to LegEnd) error {
+	start, end := e[from.At], e[to.At]
+	if (start.areaCheck && leg.Shape[0] != start.point) ||
+		(end.areaCheck && leg.Shape[len(leg.Shape)-1] != end.point) {
+		return fmt.Errorf("%w: inconsistent entrance during area avoidance", ErrCrossesMarking)
+	}
+	// FR-127 only admits a warned leg at the exact chosen stop.
+	if leg.warnedShort(from, to) {
+		return fmt.Errorf("%w: warned leg falls short of a chosen stop", ErrCrossesMarking)
+	}
+	leg.areaFrom, leg.areaTo = start.areaCheck, end.areaCheck
+	return nil
+}
 
 type entrance struct {
 	point     Point

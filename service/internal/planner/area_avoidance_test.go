@@ -61,6 +61,60 @@ func TestAreaDiscoveryRechecksEveryRoute(t *testing.T) {
 	}
 }
 
+// A gate retry on an earlier leg can have changed the accepted arrival
+// before the following leg establishes that this entrance must be held.
+func TestAreaDetourChecksEarlierArrival(t *testing.T) {
+	t.Parallel()
+	mid := Point{Latitude: 57, Longitude: 11.05}
+	shifted, end := northBy(5)(mid), northBy(100)(mid)
+	req := Request{Origin: home, Intermediates: []Point{mid}, Destination: end}
+	for _, arrival := range []Point{shifted, mid} {
+		routing := detourRouter(func(from, to Point, avoid []Point) (Route, error) {
+			switch {
+			case from == home && len(avoid) == 0:
+				return Route{Edges: lineOf(home, mid, []int64{8, 1})}, nil
+			case from == home:
+				return Route{Edges: lineOf(home, arrival, []int64{3})}, nil
+			case len(avoid) == 0:
+				return Route{Edges: []Edge{{WayID: 9, Shape: []Point{mid, shifted}}, {WayID: 2, Shape: []Point{shifted, end}}}}, nil
+			default:
+				east := Point{Latitude: mid.Latitude, Longitude: 11.051}
+				return Route{Edges: []Edge{{WayID: 4, Shape: []Point{mid, east, northBy(100)(east), end}}}}, nil
+			}
+		})
+		table := &tableFake{areas: map[int64]bool{9: true}, barriers: map[int64][]int64{8: {15}}}
+		p := plannerOn(t, routing, table, EndsWithin(10), AvoidUpTo(2))
+		j, err := p.Plan(t.Context(), req)
+		routes, generalErr := p.GeneralRoutes(t.Context(), req)
+		if arrival == mid {
+			if err != nil || generalErr != nil || len(j.Legs) != 2 || len(routes) == 0 {
+				t.Fatalf("continuous detour refused: %v / %v", err, generalErr)
+			}
+			moved := Leg{Shape: []Point{shifted, shifted}}
+			if j.holdsAreaDetour(0, j.Legs[0], moved) || j.holdsAreaDetour(1, moved, j.Legs[1]) {
+				t.Error("a later detour displaced the pinned arrival or departure")
+			}
+		} else if !errors.Is(err, ErrCrossesMarking) || !errors.Is(generalErr, ErrCrossesMarking) || j.Legs != nil || routes != nil {
+			t.Errorf("discontinuous detour: %v / %v, errors %v / %v", waysOf(j.Legs), len(routes), err, generalErr)
+		}
+	}
+}
+
+func TestNewAreaDetourPreservesEarlierVisits(t *testing.T) {
+	t.Parallel()
+	mid := northBy(50)(home)
+	shifted := northBy(5)(mid)
+	for _, arrival := range []Point{mid, shifted} {
+		j := Journey{Locations: []Point{home, mid, shops}, Legs: []Leg{
+			{Shape: []Point{home, arrival}}, {Shape: []Point{mid, shops}},
+		}}
+		in := Leg{Shape: []Point{mid, shops}, areaFrom: true}
+		if j.holdsAreaDetour(1, in, j.Legs[1]) != (arrival == mid) {
+			t.Errorf("unexpected splice at arrival %v", arrival)
+		}
+	}
+}
+
 func TestAreaHintCannotProveAWarning(t *testing.T) {
 	t.Parallel()
 	// Even a matching /locate result only confirms the road, not

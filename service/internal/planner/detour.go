@@ -128,6 +128,9 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 	if stop.network == nil || stop.network.At != pos.At || stop.network.WayID != pos.DrivingWayID || !stop.network.arrival(in) || !stop.network.departure(out) {
 		return 0, fmt.Errorf("%w: driving legs disagree with resolved stop", ErrNotCorresponding)
 	}
+	if !base.holdsAreaDetour(leg, in, out) {
+		return 0, fmt.Errorf("%w: detour changes an area entrance", ErrCrossesMarking)
+	}
 	if err := p.checkDetourEntrances(ctx, base.Legs[leg], in, out, from, at, to); err != nil {
 		return 0, err
 	}
@@ -155,6 +158,26 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 		return 0, err
 	}
 	return via - baseline, nil
+}
+
+// PlanLeg searches independently. If either search pinned an entrance,
+// the splice must still meet every visit to that location in the base.
+func (j Journey) holdsAreaDetour(i int, in, out Leg) bool {
+	base := j.Legs[i]
+	if (base.areaFrom || in.areaFrom) && !j.meetsAt(j.Locations[i], in.Shape[0]) {
+		return false
+	}
+	return (!base.areaTo && !out.areaTo) || j.meetsAt(j.Locations[i+1], out.Shape[len(out.Shape)-1])
+}
+
+func (j Journey) meetsAt(loc, point Point) bool {
+	for i, l := range j.Legs {
+		if (j.Locations[i] == loc && l.Shape[0] != point) ||
+			(j.Locations[i+1] == loc && l.Shape[len(l.Shape)-1] != point) {
+			return false
+		}
+	}
+	return true
 }
 
 // PlanLeg has its own entrance history. Replay the three checked edge

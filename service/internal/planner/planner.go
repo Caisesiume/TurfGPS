@@ -256,6 +256,9 @@ type Leg struct {
 	// themselves, and lie within the end tolerance of them (EndsWithin).
 	Shape []Point
 
+	// A later detour must preserve placements pinned by area avoidance.
+	areaFrom, areaTo bool
+
 	// Edges are the OpenStreetMap ways the leg runs along, in order.
 	Edges []Edge
 
@@ -834,12 +837,13 @@ func (p *Planner) plan(ctx context.Context, req Request, general bool) ([]Journe
 	if general && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if len(req.PlacedStops) > 0 {
-		for i, legs := range choices {
-			for _, leg := range legs {
-				if leg.warnedShort(visits.LocationEnd(i), visits.LocationEnd(i+1)) {
-					return nil, fmt.Errorf("leg %d: %w: warned leg falls short of a chosen stop", i, ErrCrossesMarking)
-				}
+	// A later search can pin an entrance after an earlier leg has already
+	// been selected. Check the final choices, not just the first answer.
+	for i, legs := range choices {
+		from, to := visits.LocationEnd(i), visits.LocationEnd(i+1)
+		for k := range legs {
+			if err := access.hold(&legs[k], from, to); err != nil {
+				return nil, fmt.Errorf("leg %d: %w", i, err)
 			}
 		}
 	}
@@ -893,16 +897,14 @@ func (p *Planner) PlanLeg(ctx context.Context, from, to LegEnd) (Leg, error) {
 		return Leg{}, err
 	}
 
-	legs, err := p.checkedLeg(ctx, 0, from.At, to.At, endsOf(from, to), make(entrances), nil)
+	access := make(entrances)
+	legs, err := p.checkedLeg(ctx, 0, from.At, to.At, endsOf(from, to), access, nil)
 	if err != nil {
 		return Leg{}, err
 	}
 
-	// FR-127 admits a warned arrival or departure at a chosen stop only
-	// at the stop itself. The warning covers the driven shape alone.
-	leg := legs[0]
-	if leg.warnedShort(from, to) {
-		return Leg{}, fmt.Errorf("%w: warned leg falls short of a chosen stop", ErrCrossesMarking)
+	if err := access.hold(&legs[0], from, to); err != nil {
+		return Leg{}, err
 	}
 
 	again, err := p.oneExtract(ctx)
