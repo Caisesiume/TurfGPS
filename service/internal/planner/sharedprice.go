@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -42,7 +43,14 @@ func WalkingRecommendations(checks AccessChecks, between ValidateBetween, timing
 		if err != nil {
 			return nil, err
 		}
-		return priceGroups(ctx, candidates, groups, takeover)
+		priced, err := priceGroups(ctx, candidates, groups, takeover)
+		if err == nil && checks.routeServices {
+			// A shared visit follows its chosen anchor, independent of promotion order.
+			slices.SortStableFunc(priced, func(a, b DetourCandidate) int {
+				return cmp.Compare(a.candidate.routeIndex, b.candidate.routeIndex)
+			})
+		}
+		return priced, err
 	}
 }
 

@@ -14,7 +14,7 @@ import (
 // test only. Each call to open gets its own mutable corridor query state.
 func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, EvaluatePromoted, AttributeRanking) {
 	t.Helper()
-	return reportAtServiceWay(t, stale, 3)
+	return reportAtServiceWay(t, stale, 0)
 }
 
 func reportAtServiceWay(t *testing.T, stale bool, wayID int64) (Request, func() *Planner, EvaluatePromoted, AttributeRanking) {
@@ -54,9 +54,14 @@ func reportAtServiceWay(t *testing.T, stale bool, wayID int64) (Request, func() 
 		t.Fatal(err)
 	}
 	checks.road = nil
-	checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
-		at := shops
-		return StopFeature{Kind: MappedServiceRoad, OSMType: "w", OSMID: wayID, Restriction: NoRestrictionRecorded}, &at, nil
+	if wayID == 0 {
+		checks = checks.WithRouteServiceStops()
+	} else {
+		// Explicit evidence on a joining way for the transfer regression.
+		checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
+			at := shops
+			return StopFeature{Kind: MappedServiceRoad, OSMType: "w", OSMID: wayID, Restriction: NoRestrictionRecorded}, &at, nil
+		}
 	}
 	checks.Manoeuvre = func(context.Context, StoppingPosition) (Manoeuvre, error) { return Roadside, nil }
 	evaluate := WalkingRecommendations(checks, func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) {
