@@ -1,0 +1,90 @@
+import { cleanup, fireEvent, render, screen, act } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import SampleJourney from './SampleJourney'
+import { apiBaseUrl } from './api'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const offers = {
+  routes: [[], [{ zone: 1, additionalZones: [2, 3], notices: ['Check the approach.'] }]],
+  routeInfo: [{ stretch: false, zoneDataStale: false }, { stretch: true, gain: [1, 2, 3], zoneDataStale: true }],
+  candidateLimitNotice: 'Candidate search limited.',
+}
+function answer(data: unknown) {
+  return Response.json(data)
+}
+function setup(reply: () => Promise<Response>) {
+  const request = vi.fn(async (url: string, init?: RequestInit) =>
+    init?.method === 'POST' && url === `${apiBaseUrl}/recommendations` ? reply() : new Response('ok'))
+  vi.stubGlobal('fetch', request)
+  render(<SampleJourney />)
+  const field = screen.getByLabelText('Extra time in minutes')
+  const change = (value: string) => fireEvent.change(field, { target: { value } })
+  const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Compare routes' }))
+  return { request, field, change, submit }
+}
+
+test('sends an exact user budget and renders a shared stretch with disclosures', async () => {
+  const { field, request, change, submit } = setup(async () => answer(offers))
+  expect((field as HTMLInputElement).value).toBe('')
+  change('9.000000000000000001')
+  submit()
+  await screen.findByText('Candidate search limited.')
+  const init = request.mock.calls.at(-1)?.[1]
+  expect(init?.body).toContain('"additional_time_seconds":540.00000000000000006')
+  expect(init?.credentials).toBe('omit')
+  screen.getByText('No stops to review.')
+  fireEvent.click(screen.getByRole('radio', { name: /Route 2.*Stretch route/ }))
+  screen.getByText('The extra time adds zones 1, 2, and 3.')
+  screen.getByText('Zones 1, 2, 3')
+  screen.getByText('Check the approach.')
+  screen.getByText(/Zone data is stale/)
+  change('3')
+  expect(screen.queryByText('Zones 1, 2, 3')).toBeNull()
+})
+
+test('ignores a late response and allows a retry', async () => {
+  let finish!: (response: Response) => void
+  const late = new Promise<Response>(resolve => { finish = resolve })
+  const { request, change, submit } = setup(vi.fn().mockReturnValueOnce(late).mockResolvedValueOnce(answer({ routes: [], routeInfo: [], candidateLimitNotice: '' })))
+  change('3')
+  submit()
+  const pending = request.mock.calls.at(-1)?.[1]?.signal
+  change('2')
+  expect(pending?.aborted).toBe(true)
+  submit()
+  await screen.findByText('No routes were offered.')
+  await act(async () => { finish(answer(offers)) })
+  expect(screen.queryByText('Candidate search limited.')).toBeNull()
+})
+
+test('rejects invalid budgets before the request and ignores incomplete service reports', async () => {
+  const { request, change, submit } = setup(async () => answer({ routes: [], candidateLimitNotice: '' }))
+  for (const invalid of ['0', '-1', '1e4', '1.2.3']) {
+    change(invalid)
+    submit()
+    await screen.findByText('Enter a positive number of minutes.')
+  }
+  expect(request).not.toHaveBeenCalled()
+  change('0,1')
+  submit()
+  await screen.findByText('The service returned an invalid report.')
+  expect(request.mock.calls.at(-1)?.[1]?.body).toContain('"additional_time_seconds":6}')
+})
+
+test.each([
+  [422, 'private access'],
+  [503, 'unavailable'],
+  [504, 'timed out'],
+  [200, 'invalid report'],
+] as const)('handles %i without exposing provider details', async (status, message) => {
+  const { change, submit } = setup(async () => new Response('secret details', { status }))
+  change('9')
+  submit()
+  const error = await screen.findByRole('alert')
+  expect(error.textContent).toContain(message)
+  expect(error.textContent).not.toContain('secret details')
+})

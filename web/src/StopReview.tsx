@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 
 type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
-type Report = { routes: StopNotice[][]; routeInfo?: { stretch: boolean; gain?: number[] }[]; candidateLimitNotice: string }
+type RouteInfo = { stretch: boolean; gain?: number[]; zoneDataStale?: boolean }
+type Report = { routes: StopNotice[][]; routeInfo?: RouteInfo[]; candidateLimitNotice: string }
 
 function explanations(report: Report) {
   const captures = report.routes.map(route =>
@@ -37,21 +38,23 @@ function validVisit(value: unknown): value is StopNotice {
     visit.notices.every((text: unknown) => typeof text === 'string' && text.trim() !== '')
 }
 
-function parse(text: string) {
+export function parse(text: string, source: 'file' | 'service' = 'file') {
   const report: Partial<Report> | null = JSON.parse(text)
   if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
     (report.candidateLimitNotice !== '' && (!report.candidateLimitNotice.trim() || /\p{Number}/u.test(report.candidateLimitNotice))) ||
     !report.routes.every(route => Array.isArray(route) && route.every(validVisit)) ||
     (report.routeInfo !== undefined && (!Array.isArray(report.routeInfo) ||
       report.routeInfo.length !== report.routes.length ||
-      !report.routeInfo.every(info => typeof info?.stretch === 'boolean')))) {
+      !report.routeInfo.every(info => typeof info?.stretch === 'boolean' &&
+        (typeof info.zoneDataStale === 'boolean' || (source === 'file' && info.zoneDataStale === undefined))))) ||
+    (source === 'service' && !report.routeInfo)) {
     throw new Error('Unsupported report')
   }
   const data = report as Report
   return { ...data, reasons: explanations(data) }
 }
 
-function Visits({ report }: { report: ReturnType<typeof parse> }) {
+export function Visits({ report, sample = false }: { report: ReturnType<typeof parse>; sample?: boolean }) {
   const [route, setRoute] = useState(0)
   const [index, setIndex] = useState(0)
   const visits = report.routes[route] ?? []
@@ -64,7 +67,32 @@ function Visits({ report }: { report: ReturnType<typeof parse> }) {
           {report.candidateLimitNotice}
         </p>
       )}
-      {report.routes.length > 1 && (
+      {sample && report.routes.length > 1 && (
+        <fieldset>
+          <legend className="mb-2 text-sm font-medium">Choose a route</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {report.routes.map((stops, i) => {
+              const zones = new Set(stops.flatMap(s => [s.zone, ...s.additionalZones ?? []])).size
+              return (
+                <label key={i} className="cursor-pointer rounded-lg border border-slate-300 p-3 text-sm has-checked:border-teal-700 has-checked:bg-teal-50">
+                  <span className="flex items-center gap-2 font-semibold">
+                    <input type="radio" name="sample-route" className="accent-teal-800" checked={route === i} onChange={() => {
+                      setRoute(i)
+                      setIndex(0)
+                    }} />
+                    Route {i + 1}
+                  </span>
+                  <span className="mt-1 block">{zones ? `${zones} ${zones === 1 ? 'zone' : 'zones'}` : 'No stops'}</span>
+                  <span className={report.routeInfo?.[i]?.stretch ? 'font-medium text-amber-900' : 'text-slate-600'}>
+                    {report.routeInfo?.[i]?.stretch ? 'Stretch route' : 'Within limit'}
+                  </span>
+                </label>
+              )
+            })}
+          </div>
+        </fieldset>
+      )}
+      {!sample && report.routes.length > 1 && (
         <label className="flex items-center justify-between text-sm">
           Route
           <select aria-label="Route" className="rounded border p-2" value={route} onChange={event => {
@@ -78,6 +106,9 @@ function Visits({ report }: { report: ReturnType<typeof parse> }) {
         </label>
       )}
       <div aria-live="polite" aria-atomic="true" className="space-y-2">
+        {report.routeInfo?.[route]?.zoneDataStale && (
+          <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-950">Zone data is stale. Details may have changed.</p>
+        )}
         {!report.routeInfo && report.routes.length > 0 && (
           <p className="text-sm text-slate-600">Time-limit status unavailable in this report.</p>
         )}
@@ -97,7 +128,7 @@ function Visits({ report }: { report: ReturnType<typeof parse> }) {
           {current.notices.map((text, i) => (
             <p key={i} className="rounded-md bg-amber-50 p-3 text-sm wrap-anywhere whitespace-pre-line text-amber-950">{text}</p>
           ))}
-        </> : <p>No stops to review.</p>}
+        </> : <p>{report.routes.length ? 'No stops to review.' : 'No routes were offered.'}</p>}
       </div>
       {visits.length > 1 && (
         <div className="flex justify-between">

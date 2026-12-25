@@ -7,11 +7,8 @@ import (
 )
 
 // The grant a preflight may carry, held here as explicit lists rather than
-// echoed from what the preflight asks for (#224 AC2). They are what the
-// client's calls use and nothing more: its one call today is a GET that sets no
-// request header of its own (`web/src/api.ts`, #26), so the header list is
-// empty. A client call that needs another method or header extends these lists
-// in the same change, and a preflight asking for anything else is refused.
+// echoed from what the preflight asks for (#224 AC2). The greeting uses
+// GET with no custom headers. Only /recommendations needs a JSON POST.
 var (
 	corsMethods        = []string{http.MethodGet}
 	corsRequestHeaders = []string{}
@@ -105,25 +102,30 @@ func (c *cors) preflight(w http.ResponseWriter, r *http.Request, origin string, 
 	h.Add("Vary", "Access-Control-Request-Method")
 	h.Add("Vary", "Access-Control-Request-Headers")
 
-	if !granted || !slices.Contains(corsMethods, r.Header.Get("Access-Control-Request-Method")) || !requestHeadersGranted(r) {
+	methods, headers := corsMethods, corsRequestHeaders
+	if r.URL.Path == "/recommendations" {
+		methods, headers = []string{http.MethodPost}, []string{"Content-Type"}
+	}
+	if !granted || len(r.Header.Values("Access-Control-Request-Method")) != 1 ||
+		!slices.Contains(methods, r.Header.Get("Access-Control-Request-Method")) || !requestHeadersGranted(r, headers) {
 		w.WriteHeader(http.StatusForbidden)
 
 		return
 	}
 
 	h.Set("Access-Control-Allow-Origin", origin)
-	h.Set("Access-Control-Allow-Methods", strings.Join(corsMethods, ", "))
+	h.Set("Access-Control-Allow-Methods", strings.Join(methods, ", "))
 
-	if len(corsRequestHeaders) > 0 {
-		h.Set("Access-Control-Allow-Headers", strings.Join(corsRequestHeaders, ", "))
+	if len(headers) > 0 {
+		h.Set("Access-Control-Allow-Headers", strings.Join(headers, ", "))
 	}
 
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // requestHeadersGranted reports whether every header name a preflight asks for
-// is on corsRequestHeaders. Header names are case-insensitive.
-func requestHeadersGranted(r *http.Request) bool {
+// is allowed for this path. Header names are case-insensitive.
+func requestHeadersGranted(r *http.Request, headers []string) bool {
 	for _, line := range r.Header.Values("Access-Control-Request-Headers") {
 		for name := range strings.SplitSeq(line, ",") {
 			name = strings.TrimSpace(name)
@@ -131,7 +133,7 @@ func requestHeadersGranted(r *http.Request) bool {
 				continue
 			}
 
-			if !slices.ContainsFunc(corsRequestHeaders, func(allowed string) bool { return strings.EqualFold(allowed, name) }) {
+			if !slices.ContainsFunc(headers, func(allowed string) bool { return strings.EqualFold(allowed, name) }) {
 				return false
 			}
 		}
