@@ -196,7 +196,10 @@ these facts.
 **Ground coverage (#413).** `planner.GroundGeometry` checks the selected
 feature, publication, member roles and ordered references. The full local
 longitude/latitude segment must stay strictly inside a valid polygon and
-clear of every ring. Coincident endpoints use a point. The planner uses
+clear of every ring. Coincident endpoints use a point. A separation
+within one floating-point step at the full longitude span is treated
+as ambiguous. The planner checks holes as filled polygons for overlap
+or contact, independently of vertex order. The planner uses
 the pinned pure Go `simplefeatures/geom` package for polygon validation
 and intersection. It withholds ambiguous shapes, including dateline
 crossings, multiple exteriors, split rings and tagged relation members.

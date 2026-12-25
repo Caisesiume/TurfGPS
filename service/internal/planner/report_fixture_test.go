@@ -19,7 +19,22 @@ func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, Evaluate
 
 func reportAtServiceWay(t *testing.T, stale bool, wayID int64) (Request, func() *Planner, EvaluatePromoted, AttributeRanking) {
 	t.Helper()
+	return reportWithGround(t, stale, wayID, false, false)
+}
+
+func DirectReportFixture(t *testing.T, missingNode bool) (Request, func() *Planner, EvaluatePromoted, AttributeRanking) {
+	t.Helper()
+	return reportWithGround(t, false, 0, true, missingNode)
+}
+
+func reportWithGround(t *testing.T, stale bool, wayID int64, direct, missingNode bool) (Request, func() *Planner, EvaluatePromoted, AttributeRanking) {
+	t.Helper()
 	b, checks := chainFixture(t, 3)
+	if direct {
+		b.road.Zones = b.road.Zones[:1]
+		near := northBy(b.road.direct.metres / 2)(shops)
+		b.road.Zones[0].Latitude, b.road.Zones[0].Longitude = near.Latitude, near.Longitude
+	}
 	b.road.Zones[0].TypeID = new(int16(23))
 	p, req := presentationFixture(t, nil, b.road.Zones, nil)
 	setTestCap(t, p, len(b.road.Zones))
@@ -55,7 +70,13 @@ func reportAtServiceWay(t *testing.T, stale bool, wayID int64) (Request, func() 
 	}
 	checks.road = nil
 	if wayID == 0 {
-		checks = checks.WithRouteServiceStops(sampleGround)
+		checks = checks.WithRouteServiceStops(func(ctx context.Context, s GroundSite) (GroundEvidence, error) {
+			e, err := sampleGround(ctx, s)
+			if missingNode {
+				delete(e.Geometry.Nodes, 2)
+			}
+			return e, err
+		})
 	} else {
 		// Explicit evidence on a joining way for the transfer regression.
 		checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) {

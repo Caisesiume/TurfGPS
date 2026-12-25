@@ -20,7 +20,10 @@ var serveSample = flag.Bool("serve-sample", false, "serve the synthetic recommen
 
 func sampleHandler(t *testing.T, stale bool) http.Handler {
 	t.Helper()
-	req, open, evaluate, ranking := planner.ReportFixture(t, stale)
+	return reportHandler(planner.ReportFixture(t, stale))
+}
+
+func reportHandler(req planner.Request, open func() *planner.Planner, evaluate planner.EvaluatePromoted, ranking planner.AttributeRanking) http.Handler {
 	session := httpapi.WithRecommendations(func(_ context.Context, r planner.Request) (httpapi.RecommendationSession, error) {
 		if r.Origin != req.Origin || r.Destination != req.Destination || len(r.Intermediates) != 0 || len(r.PlacedStops) != 0 {
 			return httpapi.RecommendationSession{}, errors.New("sample journey only")
@@ -31,6 +34,36 @@ func sampleHandler(t *testing.T, stale bool) http.Handler {
 }
 
 func TestRecommendationHTTP(t *testing.T) {
+	t.Run("direct ground coverage", func(t *testing.T) {
+		for _, missing := range []bool{false, true} {
+			handler := reportHandler(planner.DirectReportFixture(t, missing))
+			request := httptest.NewRequest(http.MethodPost, "/recommendations", strings.NewReader(`{"origin":{"latitude":57,"longitude":11},"destination":{"latitude":57,"longitude":11.1},"additional_time_seconds":1800}`))
+			request.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, request)
+			var got struct {
+				Routes [][]struct {
+					Zone    int32
+					Notices []string
+				}
+			}
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Routes) == 0 {
+				t.Fatalf("direct report %d %s", rec.Code, rec.Body)
+			}
+			offered := false
+			for _, route := range got.Routes {
+				for _, visit := range route {
+					if visit.Zone != 1 || !slices.Equal(visit.Notices, []string{"We’re unsure whether you can stop here."}) {
+						t.Fatalf("unexpected visit %s", rec.Body)
+					}
+					offered = true
+				}
+			}
+			if offered == missing {
+				t.Fatalf("missing node %v, report %s", missing, rec.Body)
+			}
+		}
+	})
 	for _, stale := range []bool{false, true} {
 		handler := sampleHandler(t, stale)
 		const journey = `{"origin":{"latitude":57,"longitude":11},"destination":{"latitude":57,"longitude":11.1},"additional_time_seconds":`

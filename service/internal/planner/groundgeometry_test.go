@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"context"
 	"math"
 	"os"
 	"testing"
@@ -66,6 +67,53 @@ func sampleGeometry(site GroundSite) *GroundGeometry {
 		g.Nodes[id] = osmpbf.Node{ID: id, Longitude: x + offset[0]/1000, Latitude: y + offset[1]/1000}
 	}
 	return g
+}
+
+func TestGroundAmbiguitiesStayUnpriced(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"sloped edge", "nested", "nested rotated", "disjoint"} {
+		t.Run(name, func(t *testing.T) {
+			b, checks := directSiteFixture(t)
+			checks.Walk = nil
+			checks.ground = func(ctx context.Context, s GroundSite) (GroundEvidence, error) {
+				e, err := sampleGround(ctx, s)
+				g := e.Geometry
+				if name == "sloped edge" {
+					g.Nodes[1] = osmpbf.Node{ID: 1, Longitude: 11.0997, Latitude: 56.9999}
+					g.Nodes[2] = osmpbf.Node{ID: 2, Longitude: 11.1003, Latitude: 57.0001}
+					g.Nodes[3] = osmpbf.Node{ID: 3, Longitude: 11.1, Latitude: 57.001}
+					return e, err
+				}
+				r := g.Relations[75]
+				r.Members = append(r.Members, osmpbf.Member{Type: osmpbf.MemberWay, Ref: 16, Role: "inner"})
+				g.Relations[75] = r
+				g.Nodes[7] = osmpbf.Node{ID: 7, Longitude: 11.1023, Latitude: 56.9981}
+				g.Nodes[8] = osmpbf.Node{ID: 8, Longitude: 11.1021, Latitude: 56.9983}
+				refs := []int64{4, 7, 8, 4}
+				if name == "nested rotated" {
+					refs = []int64{7, 8, 4, 7}
+				}
+				if name == "disjoint" {
+					refs = []int64{9, 7, 8, 9}
+					g.Nodes[9] = osmpbf.Node{ID: 9, Longitude: 11.098, Latitude: 56.998}
+					g.Nodes[7] = osmpbf.Node{ID: 7, Longitude: 11.0983, Latitude: 56.9981}
+					g.Nodes[8] = osmpbf.Node{ID: 8, Longitude: 11.0981, Latitude: 56.9983}
+				}
+				g.Ways[16] = osmpbf.Way{ID: 16, Nodes: refs}
+				e.Surface, _ = GroundRelation(s.Load, r)
+				return e, err
+			}
+			got, err := b.ClassifyAccess(t.Context(), checks)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("classification %v", err)
+			}
+			c := got[0].Candidate()
+			_, priced := c.Estimate()
+			if priced != (name == "disjoint") || (!priced && c.Class() != AccessUncertain) {
+				t.Fatalf("class %v, priced %v", c.Class(), priced)
+			}
+		})
+	}
 }
 
 func TestGroundLinkPolygon(t *testing.T) {

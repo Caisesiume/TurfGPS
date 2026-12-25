@@ -1,6 +1,8 @@
 package planner
 
 import (
+	"math"
+
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 	"github.com/peterstace/simplefeatures/geom"
 )
@@ -28,7 +30,7 @@ func (g *GroundGeometry) covers(s GroundSurface, site GroundSite) bool {
 		return false
 	}
 	polygon := geom.NewPolygonXY(rings...)
-	if polygon.Validate() != nil {
+	if polygon.Validate() != nil || !separateHoles(rings, polygon.ExteriorRing().AsGeometry()) {
 		return false
 	}
 	a, b := site.Stop.At, site.Target
@@ -39,7 +41,35 @@ func (g *GroundGeometry) covers(s GroundSurface, site GroundSite) bool {
 	if a != b {
 		link = geom.NewLineStringXY(a.Longitude, a.Latitude, b.Longitude, b.Latitude).AsGeometry()
 	}
-	return !geom.Intersects(polygon.Boundary().AsGeometry(), link) && geom.Intersects(polygon.AsGeometry(), link)
+	return separated(polygon.Boundary().AsGeometry(), link) && geom.Intersects(polygon.AsGeometry(), link)
+}
+
+// Exact intersection alone can miss decimal contact after conversion to
+// binary coordinates. Withhold separations within one floating-point step
+// at the full longitude span. This guard can only remove coverage.
+func separated(a, b geom.Geometry) bool {
+	d, ok := geom.Distance(a, b)
+	return ok && d > math.Nextafter(360, math.Inf(1))-360
+}
+
+// Validate hole interiors independently. Some invalid nested rings
+// touching at a vertex otherwise pass validation depending on which
+// vertex is first. Filled holes must be disjoint in every order.
+func separateHoles(rings [][]float64, exterior geom.Geometry) bool {
+	var holes []geom.Geometry
+	for _, ring := range rings[1:] {
+		hole := geom.NewPolygonXY(ring).AsGeometry()
+		if !separated(exterior, hole) {
+			return false
+		}
+		for _, other := range holes {
+			if !separated(hole, other) {
+				return false
+			}
+		}
+		holes = append(holes, hole)
+	}
+	return true
 }
 
 // The first ring must be the outer. Only accept a single exterior and
@@ -91,6 +121,9 @@ func (g *GroundGeometry) rings(s GroundSurface) [][]float64 {
 			// These local WGS84 outlines use straight lon/lat segments. Do
 			// not treat a dateline crossing as a polygon across the globe.
 			if east-west >= 180 {
+				return nil
+			}
+			if end := len(xy); end >= 2 && xy[end-2] == n.Longitude && xy[end-1] == n.Latitude {
 				return nil
 			}
 			xy = append(xy, n.Longitude, n.Latitude)
