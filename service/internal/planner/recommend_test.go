@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"errors"
+	"math"
 	"math/big"
 	"slices"
 	"testing"
@@ -40,6 +41,59 @@ func captureOnRoad(first, second time.Duration) OnRouteStops {
 			cost = second
 		}
 		return []Stop{{At: shops, Zone: int32(zone), Time: cost}}, nil
+	}
+}
+
+// FR-010. At equal checked cost the preferred capture is worth just
+// more than all the ordinary captures together. Only membership matters.
+func TestRecommendKeepsValueOverCount(t *testing.T) {
+	t.Parallel()
+	req, opt, cost := offerFixture(t, "1")
+	attribute := int16(21)
+	ordinary := []int32{8, 9}
+	types := map[int32]*int16{7: &attribute}
+	var combined float64
+	for _, id := range ordinary {
+		types[id] = nil
+		combined += math.Ln2
+	}
+	prefs := AttributePreferences{attribute: math.Nextafter(combined, math.Inf(1))}
+	value := prefs.ZoneValue(types, math.Ln2)
+	selectStops := func(_ context.Context, road Journey) ([]Stop, error) {
+		if road.Legs[0].Edges[0].WayID == 7 {
+			return []Stop{{At: shops, Zone: 7, Time: cost}}, nil
+		}
+		return []Stop{{At: shops, Zone: ordinary[0], additional: &walkCaptures{ids: ordinary[1:]}, Time: cost}}, nil
+	}
+	for _, reverse := range []bool{false, true} {
+		roads := offerRoads()
+		if reverse {
+			options := roads.options
+			roads.options = func(from, to Point) []Route {
+				routes := options(from, to)
+				slices.Reverse(routes)
+				return routes
+			}
+		}
+		p := plannerOn(t, roads, &tableFake{}, opt)
+		scored := make(map[int32]bool)
+		offered, err := p.Recommend(t.Context(), req, selectStops, func(id int32) (float64, error) {
+			scored[id] = true
+			return value(id)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for id := range types {
+			if !scored[id] {
+				t.Fatalf("capture %d never entered the comparison", id)
+			}
+		}
+		if !slices.ContainsFunc(offered, func(a Alternative) bool {
+			return slices.Equal(a.Captured(), []int32{7})
+		}) {
+			t.Fatalf("preferred capture missing (reversed roads %v)", reverse)
+		}
 	}
 }
 
