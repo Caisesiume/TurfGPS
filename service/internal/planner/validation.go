@@ -131,7 +131,8 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 			c.uncertainty.IncompleteProfile = true
 			return nil
 		}
-		c.walk = checks.Walking.measure(v.Connection)
+		c.outbound = copyWalk(v.Connection.outbound())
+		c.walk = checks.Walking.measureProfile(c.outbound)
 		if c.walk.RoundTrip == 0 {
 			return nil
 		}

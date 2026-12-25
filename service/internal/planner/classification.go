@@ -26,8 +26,10 @@ type ClassifiedCandidate struct {
 	zone         corridor.Zone
 	class        AccessClass
 	position     StoppingPosition
+	identified   StoppingPosition
 	estimate     AccessEstimate
 	walk         WalkMeasurement
+	outbound     []WalkSegment
 	fallbackWalk time.Duration
 	restricted   bool
 	confidence   string
@@ -139,6 +141,7 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 		return nil
 	}
 	pos := StoppingPosition{At: *at, Feature: feature}
+	identified := pos
 	c.restricted = feature.Restriction == RestrictionRecorded
 	excluded, err := checks.Excluded(ctx, c.Zone(), pos)
 	if err != nil {
@@ -211,5 +214,9 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 	if road.WayID != pos.DrivingWayID {
 		return nil
 	}
-	return c.validate(ctx, checks, pos, road, refused != nil)
+	if err := c.validate(ctx, checks, pos, road, refused != nil); err != nil {
+		return err
+	}
+	c.identified = identified
+	return nil
 }

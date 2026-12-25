@@ -24,11 +24,15 @@ type PedestrianWay struct {
 type ValidateWalk func(context.Context, corridor.Zone, StoppingPosition) ([]AccessValidation, error)
 
 func (link *AccessConnection) pedestrianAccess() bool {
-	if link == nil || len(link.Ways) == 0 {
+	return link != nil && usableWays(link.Ways)
+}
+
+func usableWays(ways []PedestrianWay) bool {
+	if len(ways) == 0 {
 		return false
 	}
-	for _, way := range link.Ways {
-		if way.WayID <= 0 || !way.Checked {
+	for _, way := range ways {
+		if way.WayID <= 0 || !way.Checked || way.PedestriansBarred || way.AccessRestricted {
 			return false
 		}
 	}
