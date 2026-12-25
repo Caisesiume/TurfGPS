@@ -51,7 +51,7 @@ func TestRecommendationSlowUpload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
 				t.Fatal(err)
 			}
@@ -62,7 +62,7 @@ func TestRecommendationSlowUpload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer res.Body.Close()
+			defer func() { _ = res.Body.Close() }()
 			if res.StatusCode != want {
 				t.Fatalf("got %d, want %d", res.StatusCode, want)
 			}
