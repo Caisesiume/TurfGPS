@@ -164,7 +164,9 @@ func (p *Planner) checkRuns(ctx context.Context, a *answer, ends legEnds) error 
 		}
 
 		switch c.Kind {
-		case "way":
+		case "way", "area":
+			// A point on a crossing edge can lead to a detour around
+			// an area. It need not lie inside the polygon itself.
 			places = append(places, place{transit: featureOf(c), at: onEdge(edges[c.Edge]), ways: []int64{edges[c.Edge].WayID}})
 		case "barrier":
 			places = append(places, place{transit: featureOf(c), at: c.At, ways: barrierWays(edges, crossings, c.OSMID)})

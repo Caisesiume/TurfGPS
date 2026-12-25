@@ -108,8 +108,9 @@ type place struct {
 // avoidance is what one request asks the provider to keep off: the points,
 // in the order they are sent, and the ways each was found on.
 type avoidance struct {
-	points []Point
-	ways   map[Point][]int64
+	points   []Point
+	ways     map[Point][]int64
+	areaHint bool
 }
 
 // add asks to keep off places too, a point already asked for taking the
@@ -122,6 +123,8 @@ func (av *avoidance) add(places []place) int {
 	added := 0
 
 	for _, pl := range places {
+		// Even a duplicate point can exclude more than the polygon.
+		av.areaHint = av.areaHint || pl.transit.kind == "area"
 		if !slices.Contains(av.points, pl.at) {
 			av.points = append(av.points, pl.at)
 			added++
@@ -189,6 +192,9 @@ func excludedWays(ctx context.Context, routing RoutingProvider, points []Point) 
 // it may not be; any other error, that the plan ended. checkedLeg alone calls
 // it, as shown, with the provider the leg is routed through.
 func noRouteShown(ctx context.Context, routing RoutingProvider, av avoidance, got [][]int64) error {
+	if av.areaHint {
+		return fmt.Errorf("%w: an area detour cannot establish an unavoidable marking", errUnproven)
+	}
 	// Use a preflight lookup only for the ordinary request that
 	// produced this failure. Discovery failures never reach shown.
 	if got == nil {
@@ -326,8 +332,8 @@ func (p *Planner) keepingOff(ctx context.Context, via provider, avoid avoidance,
 // placesOf is where to ask the provider to keep off the markings of a's
 // refused crossings that which picks: a point on each edge along a marked way,
 // as avoidance asks for it, and each marked barrier's position, each with the
-// ways it was found on. A marked area has no such place, and asking to keep
-// off one proves nothing.
+// ways it was found on. Area hints serve discovery only. They are never
+// evidence for the warning search.
 func placesOf(a answer, which func(feature) bool) ([]place, error) {
 	var out []place
 

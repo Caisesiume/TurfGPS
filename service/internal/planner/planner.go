@@ -128,12 +128,9 @@
 //
 // What this package does not do yet, and where each lands:
 //
-//   - Areas marked only on the feature enclosing them (`FR-128`, #253): a
-//     crossing of a marked area is refused wherever it lies on the leg, and
-//     is not avoided.
-//   - The stopping positions the system chooses, and the gap short of one
-//     (`FR-127`, #256). Until they land, one is told to the planner directly
-//     through PlanLeg, and a leg reaching one is never warned: `FR-129`'s
+//   - A run inside a marked area (#293). Crossings in transit trigger
+//     detour searches, but a crossing itself is never admitted.
+//   - A warned leg to a stop the system chose. `FR-129`'s
 //     bound on the legs to a stop the system chose along a warned leg
 //     (`RD-079` to `RD-083`, #271's AC8 to AC17) is not built, so such a leg
 //     is refused wherever it crosses a marking beyond a run, the stricter
@@ -366,7 +363,8 @@ type Edge struct {
 //
 // A ROUTE MAY BE ASKED TO KEEP OFF PLACES (#248, ADR-0008 D4). avoid lists
 // points the check found an earlier answer crossing a marking at: a point on a
-// marked way, or a marked barrier's position. A provider routes around the
+// marked way, a marked barrier's position, or a point on an edge intersecting
+// a marked area. The last is a search hint only (#292). A provider routes around the
 // roads at each where it can, and errs where it finds no route that does; it
 // is never trusted to have kept off them, since the check reads every answer
 // again. An empty avoid asks for the route a car is given with nothing

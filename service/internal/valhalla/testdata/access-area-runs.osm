@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic #292 AC6. Extend #253 cases 0 and 16 at their west ends. -->
+<osm version="0.6" generator="written for TurfGPS #292">
+  <node id="9000000000000020050" lat="56.8015000" lon="11.7000000"/>
+  <node id="9000000000000021650" lat="56.8975000" lon="11.7000000"/>
+  <way id="9000000000000003011">
+    <nd ref="9000000000000020001"/>
+    <nd ref="9000000000000020050"/>
+    <tag k="highway" v="residential"/>
+    <tag k="access" v="private"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #292 test case"/>
+  </way>
+  <way id="9000000000000003331">
+    <nd ref="9000000000000021601"/>
+    <nd ref="9000000000000021650"/>
+    <tag k="highway" v="residential"/>
+    <tag k="access" v="private"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #292 test case"/>
+  </way>
+</osm>
