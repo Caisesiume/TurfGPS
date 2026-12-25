@@ -39,7 +39,7 @@ import (
 // The value is that section's, in the path form `Architecture.md § Data sources
 // and constraints` gives every endpoint. A version bump moves it here and
 // nowhere else: no other line of this module, its tests included, carries it.
-const APIVersion = "v5"
+const APIVersion = "v7"
 
 // addressesCurrentVersion refuses an endpoint whose path does not begin with
 // APIVersion as a whole segment, or that holds a dot segment anywhere.

@@ -289,7 +289,7 @@ The timing model also includes small configurable buffers because real-world act
 
 The time required to capture a Turf zone varies by player rank. The optimizer must include takeover duration because it directly affects the true cost of every recommended stop.
 
-Rank is available from `POST /v5/users` by username, so this path is supported by real data rather than aspirational. The API does **not** expose takeover duration itself, so that value must be held by this system.
+Rank is available from `POST /v7/users` by username, so this path is supported by real data rather than aspirational. The API does **not** expose takeover duration itself, so that value must be held by this system.
 
 ### Rank-to-takeover-time table
 

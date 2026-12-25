@@ -34,10 +34,10 @@ Domain and API facts were **verified against the live Turf API**, not assumed. T
 - **The Region Lord bonus is global.** Holding any region grants it everywhere, so takeover time is one per-journey constant, not per-zone.
 - **Zones expose only a coordinate.** No radius, no shape. The system models no capture area and treats the coordinate as the target.
 - **`currentOwner` and `dateLastTaken` are round-scoped.** Their absence means "not taken this round", never "never taken".
-- **`POST /v5/users` returns the user's currently-held zone ids**, so the ownership indicator needs no per-zone lookup and no cache.
+- **`POST /v7/users` returns the user's currently-held zone ids**, so the ownership indicator needs no per-zone lookup and no cache.
 - **The bbox limit is an area product**, `Δlat × Δlng > 0.05`, not a per-axis limit.
 
-The API self-documents at `GET https://api.turfgame.com/v5`. **Verify against it rather than inferring.** Every assumption made without checking during the original work turned out wrong.
+The API self-documents at `GET https://api.turfgame.com/v7`. **Verify against it rather than inferring.** Every assumption made without checking during the original work turned out wrong.
 
 **Numeric constants are proposals unless stated otherwise.** They live in `CalculationSpecification.md` and are marked there. They exist so specification work starts with a concrete number to argue against rather than a blank to fill. Do not cite one as measured.
 

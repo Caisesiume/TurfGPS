@@ -73,6 +73,15 @@ Supply all three through the unit's environment source, with their origins. Ther
 
 **The proxy must preserve the caller's address.** It forwards over loopback, so unless it passes the caller through, every request reaches the service from the local interface and no per-caller distinction survives the hop. `Architecture.md § Personal data` names rate limiting on the plan lookup as part of the answer to a short code being an enumeration target, and no throttle can be written against a single indistinguishable caller. That makes the proxy a **candidate enforcement point** for that throttle — it is the one component that still knows who is asking — though where it is enforced is not settled here.
 
+#### Turf API v7 rollout
+
+When zone sync is enabled, change both environment settings with the service release. The service rejects a URL for another API version. Restore both previous values if rolling back the binary.
+
+```sh
+TURFGPS_ZONE_SYNC_ALL_ZONES_URL=https://api.turfgame.com/v7/zones/all
+TURFGPS_ZONE_FEED_URL=https://api.turfgame.com/v7/feeds/zone
+```
+
 #### Zone currency rollout (#35)
 
 1. Verify migration 0006 on a disposable local or CI database following [the migration procedure](../migrations/README.md#applying-one). After approval and explicit Owner authorisation, the operator applies `migrations/0006_zone_feed_success.sql` after the earlier migrations and before starting the updated feed worker or planner. The service never applies migrations at startup.
@@ -247,7 +256,7 @@ flowchart TD
     PG[("PostgreSQL + PostGIS<br/>zones · OSM features · plans")]
     VAL["Valhalla — car + foot, one tile set"]
     DEM[("Elevation data")]
-    T(["Turf API v5 — external"])
+    T(["Turf API v7 — external"])
 
     U -- "HTTPS, page load" --> VC
     U -- "HTTPS, API subdomain, CORS" --> RP
@@ -256,7 +265,7 @@ flowchart TD
     SVC --> VAL
     SVC --> DEM
     SVC -- "rank, held zones, region lords" --> T
-    SYNC -- "GET /v5/zones/all" --> T
+    SYNC -- "GET /v7/feeds/zone, every 20 min<br/>GET /v7/zones/all, monthly" --> T
     SYNC --> PG
     SWEEP --> PG
 ```

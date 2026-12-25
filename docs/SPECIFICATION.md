@@ -492,7 +492,7 @@ Second, this is precisely the data the API withholds. `uniqueZonesTaken` is a co
 
 This is why *Route review and zone confirmation* is a core mechanism rather than a convenience. It is the only point at which the information the product most depends on enters the system, and it comes from the user.
 
-The user's `medals` array is available from `POST /v5/users`. Comparing it against the medals that exist would reveal which collections they are still working on, and therefore which attributes they most need. That would let the system *suggest* a ranking rather than asking the user to supply one cold — a materially better first experience, since ranking eleven attributes from nothing is a poor way to begin.
+The user's `medals` array is available from `POST /v7/users`. Comparing it against the medals that exist would reveal which collections they are still working on, and therefore which attributes they most need. That would let the system *suggest* a ranking rather than asking the user to supply one cold — a materially better first experience, since ranking eleven attributes from nothing is a poor way to begin.
 
 The feature is not in the first release, because it requires a maintained table of medal definitions and carries the same manual synchronization burden as the takeover-time table described under *Rank-to-takeover-time table* in `CalculationSpecification.md`.
 
