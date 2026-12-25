@@ -55,7 +55,7 @@ func reportAtServiceWay(t *testing.T, stale bool, wayID int64) (Request, func() 
 	}
 	checks.road = nil
 	if wayID == 0 {
-		checks = checks.WithRouteServiceStops()
+		checks = checks.WithRouteServiceStops(sampleGround)
 	} else {
 		// Explicit evidence on a joining way for the transfer regression.
 		checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) {

@@ -57,10 +57,7 @@ func (c *ClassifiedCandidate) validate(ctx context.Context, checks AccessChecks,
 	if walking {
 		return c.validateWalks(ctx, checks, pos, target, road)
 	}
-	if checks.Direct == nil {
-		return errors.New("missing direct validator")
-	}
-	v, err := checks.Direct(ctx, c.Zone(), pos)
+	v, err := checks.directEvidence(ctx, c.Zone(), pos, road)
 	if err != nil {
 		return err
 	}

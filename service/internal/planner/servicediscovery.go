@@ -8,9 +8,12 @@ import (
 )
 
 // WithRouteServiceStops replaces Identify and WalkingPosition with discovery
-// on the checked route. All independent validators and pricing still apply.
-func (checks AccessChecks) WithRouteServiceStops() AccessChecks {
+// on the checked route and Direct with a publication-bound ground check.
+// Excluded, walking validation and pricing still apply.
+func (checks AccessChecks) WithRouteServiceStops(ground CheckGround) AccessChecks {
 	checks.routeServices = true
+	checks.ground = ground
+	checks.Direct = nil
 	checks.Identify, checks.WalkingPosition = nil, nil
 	return checks
 }

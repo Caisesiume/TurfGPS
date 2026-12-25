@@ -28,6 +28,7 @@ func stoppingBound(spec string) string {
 // StoppingRoadFromWay for OSM class and speed evidence.
 // A missing decision or unestablished limit never admits the way.
 type StoppingRoad struct {
+	untaggedLevel       bool
 	service             StopRestriction
 	WayID               int64
 	ClassAdmitted       bool

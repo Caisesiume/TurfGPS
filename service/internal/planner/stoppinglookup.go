@@ -39,7 +39,7 @@ type stoppingWays interface {
 	StoppingWay(context.Context, AccessLoad, int64) (StoppingWayEvidence, error)
 }
 
-// Cache only class and speed for one classification pass on this publication.
+// Cache way-level evidence for one classification pass on this publication.
 // Every position still has its own restrictions, connection and manoeuvre.
 func publishedRoad(source stoppingWays, load AccessLoad) func(context.Context, StoppingPosition) (StoppingRoad, error) {
 	seen := make(map[int64]StoppingRoad)
@@ -63,6 +63,7 @@ func publishedRoad(source stoppingWays, load AccessLoad) func(context.Context, S
 		}
 		road := StoppingRoadFromWay(way.Way, 0)
 		road.service = way.genericService()
+		road.untaggedLevel = untaggedLevel(way.Tags)
 		seen[id] = road
 		return road, nil
 	}
