@@ -24,18 +24,24 @@ type TimeAssessment struct {
 // the reference is known (#71). A road with no captures can be the reference.
 // This is assessment, not permission to offer a candidate (#50).
 func (p *Planner) AssessAlternatives(ctx context.Context, req Request, selectStops OnRouteStops) ([]TimeAssessment, error) {
+	assessed, _, err := p.assessAlternatives(ctx, req, selectStops)
+	return assessed, err
+}
+
+func (p *Planner) assessAlternatives(ctx context.Context, req Request, selectStops OnRouteStops) ([]TimeAssessment, AccessLoad, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, AccessLoad{}, err
 	}
 	budget, err := newTimeBudget(req.AdditionalTimeLimit, p.ceiling)
 	if err != nil {
-		return nil, err
+		return nil, AccessLoad{}, err
 	}
-	alternatives, err := p.Alternatives(ctx, req, selectStops)
+	alternatives, load, err := p.alternatives(ctx, req, selectStops)
 	if err != nil {
-		return nil, err
+		return nil, AccessLoad{}, err
 	}
-	return budget.assess(ctx, alternatives)
+	assessed, err := budget.assess(ctx, alternatives)
+	return assessed, load, err
 }
 
 // Both bounds are exact in nanoseconds. A user limit can exceed the range

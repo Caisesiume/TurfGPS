@@ -15,11 +15,24 @@ import (
 // Only survivors participate in comparisons, duplicate removal and the
 // within-limit capture guarantee. An empty set is a valid result.
 func (p *Planner) Recommend(ctx context.Context, req Request, selectStops OnRouteStops, value ZoneValue) ([]Alternative, error) {
-	assessed, err := p.AssessAlternatives(ctx, req, selectStops)
+	assessed, load, err := p.assessAlternatives(ctx, req, selectStops)
 	if err != nil {
 		return nil, err
 	}
-	return offers(ctx, assessed, value)
+	return p.currentOffers(ctx, load, assessed, value)
+}
+
+// Scoring may outlive the publication that admitted the stops, even
+// when the file is unchanged. Check again before releasing any offers.
+func (p *Planner) currentOffers(ctx context.Context, load AccessLoad, assessed []TimeAssessment, value ZoneValue) ([]Alternative, error) {
+	result, err := offers(ctx, assessed, value)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.checkDetourLoad(ctx, load); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func offers(ctx context.Context, assessed []TimeAssessment, value ZoneValue) ([]Alternative, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
@@ -21,6 +22,43 @@ func (s roadSample) StoppingWay(ctx context.Context, load AccessLoad, id int64) 
 type changedPublication struct {
 	roadSample
 	current AccessLoad
+}
+
+func TestReloadDuringScoringWithholdsOffers(t *testing.T) {
+	t.Parallel()
+	for _, present := range []bool{false, true} {
+		req, opt, _ := offerFixture(t, "1")
+		p := plannerOn(t, offerRoads(), &tableFake{}, opt)
+		var evaluate EvaluatePromoted
+		if present {
+			sample, open, eval, _ := ReportFixture(t, false)
+			p, req, evaluate = open(), sample, eval
+			req.AdditionalTimeLimit = testLimit(t, "1800")
+		}
+		load, err := p.oneExtract(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := &changedPublication{current: load}
+		source.AccessMarkings = p.markings
+		if present {
+			source.roadSample = p.markings.(roadSample)
+		}
+		p.markings = source
+		score := func(int32) (float64, error) { source.current.ID = load.ID + 1; return 1, nil }
+		shown := false
+		if present {
+			view := RecommendationView{Show: func(context.Context, []PresentedAlternative, string) error { shown = true; return nil }}
+			err = p.PresentRecommendations(t.Context(), req, nil, evaluate, score, view)
+		} else {
+			var result []Alternative
+			result, err = p.Recommend(t.Context(), req, captureOnRoad(time.Second, time.Second), score)
+			shown = result != nil
+		}
+		if !errors.Is(err, ErrExtractMismatch) || shown || source.current == load {
+			t.Errorf("presentation %v, shown %v, err %v", present, shown, err)
+		}
+	}
 }
 
 func (s *changedPublication) CurrentLoad(context.Context) (AccessLoad, error) { return s.current, nil }

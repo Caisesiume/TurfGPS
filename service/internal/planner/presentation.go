@@ -92,7 +92,7 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	if err != nil {
 		return err
 	}
-	result, err := offers(ctx, assessed, value)
+	result, err := p.currentOffers(ctx, load, assessed, value)
 	if err != nil {
 		return err
 	}
