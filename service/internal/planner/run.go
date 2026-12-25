@@ -192,12 +192,18 @@ type entrances map[Point]entrance
 
 type entrance struct {
 	point     Point
+	areaCheck bool
 	way, node int64
 	segment   int
 	ways      map[int64]bool
 }
 
 func (e entrances) observe(locations [2]Point, a *answer, retry bool) error {
+	// The check identifies an intersecting edge but cannot yet establish
+	// a run inside an area (#293). Preserve both exact placements through
+	// every retry and later visit. Otherwise excluding the crossing road
+	// can move an unmarked end across a wall inside the drift tolerance.
+	area := slices.ContainsFunc(a.crossings, func(c Crossing) bool { return c.Kind == "area" })
 	for side, point := range [2]Point{a.shape[0], a.shape[len(a.shape)-1]} {
 		run, loc := a.runs[side], locations[side]
 		var way int64
@@ -206,12 +212,14 @@ func (e entrances) observe(locations [2]Point, a *answer, retry bool) error {
 		}
 
 		known, seen := e[loc]
+		if seen && (area || known.areaCheck) && point != known.point {
+			return errUnproven
+		}
 		switch {
 		case !seen:
 			known = entrance{point: point, way: way, node: run.entry, segment: run.segment}
 		case known.way == 0 && way == 0:
-			// Without a marked run the existing end tolerance governs.
-			continue
+			// No run to compare. Still retain any area constraint below.
 		case known.way != 0 && way == 0 && !retry && len(a.refused) != 0:
 			// A refused first answer may miss the previous leg's entrance.
 			// Keep its transit exclusions for a retry, but never warn it
@@ -225,6 +233,7 @@ func (e entrances) observe(locations [2]Point, a *answer, retry bool) error {
 			return errUnproven
 		}
 
+		known.areaCheck = known.areaCheck || area
 		if way != 0 && known.ways == nil {
 			known.ways = make(map[int64]bool)
 		}
