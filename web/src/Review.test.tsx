@@ -79,6 +79,21 @@ test.each([
   await screen.findByRole('alert')
 })
 
+test('service-road warning stays with its stop when navigating shared visits', async () => {
+  vi.stubGlobal('fetch', async () => new Response('ok'))
+  render(<App />)
+  const warning = 'We’re unsure whether you can stop here.'
+  const service = { zone: 7, additionalZones: [8], notices: [warning] }
+  open(JSON.stringify({ ...result, routes: [[service, { zone: 9, notices: [] }]] }))
+  await screen.findByText('Zones 7, 8')
+  screen.getByText(warning)
+  fireEvent.click(screen.getByRole('button', { name: 'Next stop' }))
+  screen.getByText('Zone 9')
+  expect(screen.queryByText(warning)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Previous stop' }))
+  screen.getByText(warning)
+})
+
 test('one shared walk lists all its captures as one stop', async () => {
   vi.stubGlobal('fetch', async () => new Response('ok'))
   render(<App />)

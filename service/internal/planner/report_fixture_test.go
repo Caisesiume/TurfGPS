@@ -49,7 +49,11 @@ func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, Evaluate
 		t.Fatal(err)
 	}
 	checks.road = nil
-	checks.Manoeuvre = func(context.Context, StoppingPosition) (Manoeuvre, error) { return ParkingOrRest, nil }
+	checks.Identify = func(context.Context, corridor.Zone) (StopFeature, *Point, error) {
+		at := shops
+		return StopFeature{Kind: MappedServiceRoad, OSMType: "w", OSMID: 42, Restriction: NoRestrictionRecorded}, &at, nil
+	}
+	checks.Manoeuvre = func(context.Context, StoppingPosition) (Manoeuvre, error) { return Roadside, nil }
 	evaluate := WalkingRecommendations(checks, func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) {
 		return verifiedLink(a, z), nil
 	}, timings, nil, false)

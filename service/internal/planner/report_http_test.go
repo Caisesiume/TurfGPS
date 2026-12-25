@@ -45,6 +45,7 @@ func TestRecommendationHTTP(t *testing.T) {
 				Routes [][]struct {
 					Zone            int32
 					AdditionalZones []int32
+					Notices         []string
 				}
 				RouteInfo []struct {
 					ZoneDataStale *bool
@@ -66,6 +67,9 @@ func TestRecommendationHTTP(t *testing.T) {
 					t.Fatalf("incorrect explanation %s", rec.Body)
 				}
 				for _, visit := range route {
+					if !slices.Equal(visit.Notices, []string{"We’re unsure whether you can stop here."}) {
+						t.Fatalf("missing service warning: %s", rec.Body)
+					}
 					shared = shared || len(visit.AdditionalZones) > 0
 				}
 			}

@@ -10,7 +10,7 @@ func TestWriteStopNotices(t *testing.T) {
 	var buf bytes.Buffer
 	view := RecommendationView{UnmappedApproachNotice: "A", IncompleteProfileNotice: "B", Show: WriteStopNotices(&buf)}
 	offers := []Alternative{
-		{Stops: []Stop{{Zone: 7, Uncertainty: AccessUncertainty{true, true}}, {Zone: 8}}},
+		{Stops: []Stop{{Zone: 7, Uncertainty: AccessUncertainty{UnmappedApproach: true, IncompleteProfile: true}}, {Zone: 8}}},
 		{Stops: []Stop{{Zone: 7, Uncertainty: AccessUncertainty{IncompleteProfile: true}}}},
 	}
 	if err := view.showOffers(t.Context(), offers, ""); err != nil {

@@ -15,8 +15,9 @@ type roadSample struct {
 	lookup func(context.Context, AccessLoad, int64) (osmpbf.Way, error)
 }
 
-func (s roadSample) StoppingWay(ctx context.Context, load AccessLoad, id int64) (osmpbf.Way, error) {
-	return s.lookup(ctx, load, id)
+func (s roadSample) StoppingWay(ctx context.Context, load AccessLoad, id int64) (StoppingWayEvidence, error) {
+	w, err := s.lookup(ctx, load, id)
+	return StoppingWayEvidence{Way: w, ServiceRestriction: NoRestrictionRecorded}, err
 }
 
 type changedPublication struct {

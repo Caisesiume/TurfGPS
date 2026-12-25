@@ -10,8 +10,9 @@ import (
 // AccessUncertainty records the grounds for FR-088 disclosure. These flags
 // convey evidence only. They neither admit a candidate nor price a stop.
 type AccessUncertainty struct {
-	UnmappedApproach  bool
-	IncompleteProfile bool
+	StoppingUnverified bool
+	UnmappedApproach   bool
+	IncompleteProfile  bool
 }
 
 // PresentedStop pairs a surviving stop with its own access disclosures.
@@ -107,6 +108,9 @@ func (view RecommendationView) showOffers(ctx context.Context, result []Alternat
 		stops := make([]PresentedStop, len(a.Stops))
 		for j, s := range a.Stops {
 			var notices []string
+			if s.Uncertainty.StoppingUnverified {
+				notices = append(notices, "We’re unsure whether you can stop here.")
+			}
 			if s.Uncertainty.UnmappedApproach {
 				if strings.TrimSpace(view.UnmappedApproachNotice) == "" {
 					return errors.New("missing unmapped approach notice")
