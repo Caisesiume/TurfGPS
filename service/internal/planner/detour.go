@@ -160,21 +160,34 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 	return via - baseline, nil
 }
 
-// PlanLeg searches independently. If either search pinned an entrance,
-// the splice must still meet every visit to that location in the base.
+// PlanLeg searches independently. Bind an entrance to the requested
+// location, so a constraint from either half also holds on a return to
+// the same waypoint. The network checks already put both halves at stop.
 func (j Journey) holdsAreaDetour(i int, in, out Leg) bool {
-	base := j.Legs[i]
-	if (base.areaFrom || in.areaFrom) && !j.meetsAt(j.Locations[i], in.Shape[0]) {
-		return false
+	stop := in.Shape[len(in.Shape)-1]
+	visits := [...]struct {
+		location, point Point
+		fixed           bool
+	}{
+		{j.Locations[i], in.Shape[0], in.areaFrom},
+		{stop, stop, in.areaTo || out.areaFrom},
+		{j.Locations[i+1], out.Shape[len(out.Shape)-1], out.areaTo},
 	}
-	return (!base.areaTo && !out.areaTo) || j.meetsAt(j.Locations[i+1], out.Shape[len(out.Shape)-1])
-}
-
-func (j Journey) meetsAt(loc, point Point) bool {
-	for i, l := range j.Legs {
-		if (j.Locations[i] == loc && l.Shape[0] != point) ||
-			(j.Locations[i+1] == loc && l.Shape[len(l.Shape)-1] != point) {
-			return false
+	for _, v := range visits {
+		for _, other := range visits {
+			if v.fixed && v.location == other.location && v.point != other.point {
+				return false
+			}
+		}
+		// A constraint may also originate on the base, including at a
+		// different visit to the new stop's coordinates.
+		for k, leg := range j.Legs {
+			if (v.fixed || leg.areaFrom) && j.Locations[k] == v.location && leg.Shape[0] != v.point {
+				return false
+			}
+			if (v.fixed || leg.areaTo) && j.Locations[k+1] == v.location && leg.Shape[len(leg.Shape)-1] != v.point {
+				return false
+			}
 		}
 	}
 	return true

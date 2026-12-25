@@ -26,6 +26,93 @@ func detourCandidate(t *testing.T) ClassifiedCandidate {
 
 type detourRouter func(from, to Point, avoid []Point) (Route, error)
 
+func TestAreaDetourAtAnotherRequiredLocation(t *testing.T) {
+	t.Parallel()
+	other := northBy(50)(shops)
+	shifted := northBy(5)(shops)
+	in := Leg{Shape: []Point{home, shops}}
+	out := Leg{Shape: []Point{shops, other}}
+	base := Journey{Locations: []Point{home, other, shops}, Legs: []Leg{
+		{Shape: []Point{home, other}},
+		{Shape: []Point{other, shifted}},
+	}}
+	if !base.holdsAreaDetour(0, in, out) {
+		t.Fatal("ordinary unmarked visits still use the end tolerance")
+	}
+	in.areaTo = true
+	if base.holdsAreaDetour(0, in, out) {
+		t.Fatal("ignored new area constraint at an existing location")
+	}
+	in.areaTo = false
+	base.Legs[1].areaTo = true
+	if base.holdsAreaDetour(0, in, out) {
+		t.Fatal("ignored the base's area constraint at the new stop")
+	}
+}
+
+// A detour between visits to the same waypoint must meet it on both
+// sides, even if only one search encountered the restricted strip.
+func TestAreaDetourCostAtRepeatedWaypoint(t *testing.T) {
+	t.Parallel()
+	mid := Point{Latitude: 57, Longitude: 11.0995}
+	shifted := northBy(5)(mid)
+	c := detourCandidate(t)
+	for _, areaOnReturn := range []bool{false, true} {
+		for _, other := range []Point{mid, shifted} {
+			router := detourRouter(func(from, to Point, avoid []Point) (Route, error) {
+				if from != shops && to != shops {
+					if len(avoid) > 0 {
+						return Route{}, ErrNoRoute
+					}
+					return Route{Edges: lineOf(from, to, []int64{1})}, nil
+				}
+				returning := from == shops
+				way := int64(3)
+				if returning == areaOnReturn {
+					if len(avoid) == 0 {
+						edges := []Edge{{WayID: 9, Shape: []Point{mid, shifted}}, {WayID: 2, Shape: []Point{shifted, shops}}}
+						if returning {
+							edges = []Edge{{WayID: 2, Shape: []Point{shops, shifted}}, {WayID: 9, Shape: []Point{shifted, mid}}}
+						}
+						return Route{Edges: edges, Duration: time.Minute}, nil
+					}
+				} else {
+					way = 4
+					if returning {
+						to = other
+					} else {
+						from = other
+					}
+				}
+				return Route{Edges: lineOf(from, to, []int64{way}), Duration: time.Minute}, nil
+			})
+			p, req := detourPlanner(t, router)
+			req.Intermediates = []Point{mid, mid}
+			p.markings = &tableFake{areas: map[int64]bool{9: true}}
+			p.zones = &promotionCopy{ZoneCopy: copyHeld, sets: [][]corridor.Zone{{c.Zone()}, {c.Zone()}, {c.Zone()}}}
+			if err := EndsWithin(10)(p); err != nil {
+				t.Fatal(err)
+			}
+			if err := AvoidUpTo(2)(p); err != nil {
+				t.Fatal(err)
+			}
+			bases, err := p.DetourBases(t.Context(), req, nil)
+			if err != nil || len(bases) != 1 {
+				t.Fatalf("base: %d %v", len(bases), err)
+			}
+			bound := DetourCandidate{road: bases[0].road, candidate: c}
+			cost, err := bases[0].DetourCost(t.Context(), 1, bound)
+			if other == mid {
+				if err != nil || cost != 2*time.Minute {
+					t.Errorf("continuous return=%v: %v %v", areaOnReturn, cost, err)
+				}
+			} else if !errors.Is(err, ErrCrossesMarking) || cost != 0 {
+				t.Errorf("discontinuous return=%v: %v %v", areaOnReturn, cost, err)
+			}
+		}
+	}
+}
+
 func (f detourRouter) Route(_ context.Context, from, to Point, avoid []Point) (Route, error) {
 	return f(from, to, avoid)
 }
