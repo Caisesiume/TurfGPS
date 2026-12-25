@@ -146,10 +146,15 @@ func (b DetourBase) admittedStops(candidates []DetourCandidate) ([]Stop, error) 
 		estimate, priced := c.Estimate()
 		pos, identified := c.Position()
 		s := estimate.Stop()
-		if !priced || !identified || c.Restricted() || s.At != pos.At || s.Zone != c.zone.ID || !allowed[s.Zone] {
-			return nil, errors.New("invalid, repeated or unpromoted classified stop")
+		if !priced || !identified || c.Restricted() || s.At != pos.At || s.Zone != c.zone.ID {
+			return nil, errors.New("invalid classified stop")
 		}
-		delete(allowed, s.Zone)
+		for _, id := range s.ZoneIDs() {
+			if !allowed[id] {
+				return nil, errors.New("invalid, repeated or unpromoted classified stop")
+			}
+			delete(allowed, id)
+		}
 		stops = append(stops, s)
 	}
 	return stops, nil

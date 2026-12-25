@@ -57,10 +57,10 @@ type Stop struct {
 	network *DrivingStop
 	At      Point
 
-	// Zone is the id of the zone the stop captures, as the local zone copy
-	// holds it. It is what the alternative's Turf value is derived from
-	// (`FR-007`, value.go); the place and the time are not.
-	Zone int32
+	// Zone identifies the first capture. A validated shared walk can
+	// include additional captures at this same parking stop.
+	Zone       int32
+	additional *walkCaptures
 
 	// Time is the time spent at the stop, beyond the driving its journey's
 	// legs carry: the stop time `CalculationSpecification.md § Stop time`
@@ -72,6 +72,18 @@ type Stop struct {
 	// Classification evidence for checking a user limit on a later request.
 	access AccessClass
 	walk   WalkMeasurement
+}
+
+// Keep shared captures immutable across copies of a checked stop.
+type walkCaptures struct{ ids []int32 }
+
+// ZoneIDs returns every capture in visit order.
+func (s Stop) ZoneIDs() []int32 {
+	ids := []int32{s.Zone}
+	if s.additional != nil {
+		ids = append(ids, s.additional.ids...)
+	}
+	return ids
 }
 
 // Alternative is a journey alternative: the journey as it would be driven,

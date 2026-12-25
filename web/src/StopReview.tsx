@@ -1,12 +1,15 @@
 import { useRef, useState } from 'react'
 
-type StopNotice = { zone: number; notices: string[] }
+type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
 type Report = { routes: StopNotice[][]; candidateLimitNotice: string }
 
 function validVisit(value: unknown): value is StopNotice {
   if (!value || typeof value !== 'object') return false
   const visit = value as Partial<StopNotice>
-  return Number.isSafeInteger(visit.zone) && (visit.zone ?? 0) > 0 &&
+  if (visit.additionalZones !== undefined && !Array.isArray(visit.additionalZones)) return false
+  const zones = [visit.zone, ...visit.additionalZones ?? []]
+  return zones.every(id => Number.isSafeInteger(id) && (id ?? 0) > 0) &&
+    new Set(zones).size === zones.length &&
     Array.isArray(visit.notices) &&
     visit.notices.every((text: unknown) => typeof text === 'string' && text.trim() !== '')
 }
@@ -47,7 +50,11 @@ function Visits({ report }: { report: Report }) {
       )}
       <div aria-live="polite" aria-atomic="true" className="space-y-2">
         {current ? <>
-          <h3 className="font-semibold">Zone {current.zone}</h3>
+          <h3 className="font-semibold wrap-anywhere">
+            {current.additionalZones?.length
+              ? `Zones ${[current.zone, ...current.additionalZones].join(', ')}`
+              : `Zone ${current.zone}`}
+          </h3>
           <p className="text-sm text-slate-600">Stop {index + 1} of {visits.length}</p>
           {current.notices.map((text, i) => (
             <p key={i} className="rounded-md bg-amber-50 p-3 text-sm wrap-anywhere whitespace-pre-line text-amber-950">{text}</p>

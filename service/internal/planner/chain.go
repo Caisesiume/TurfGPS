@@ -63,6 +63,10 @@ func (b DetourBase) FormWalkingStops(ctx context.Context, checks AccessChecks, b
 	if err != nil {
 		return nil, err
 	}
+	return b.groupWalks(ctx, checks, between, candidates)
+}
+
+func (b DetourBase) groupWalks(ctx context.Context, checks AccessChecks, between ValidateBetween, candidates []DetourCandidate) ([]WalkingStop, error) {
 	remaining := make(map[int32]ClassifiedCandidate, len(candidates))
 	for _, d := range candidates {
 		c := d.Candidate()
