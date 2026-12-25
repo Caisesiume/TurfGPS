@@ -47,11 +47,10 @@ type GroundEvidence struct {
 	Structures             StructureResult
 	Barriers               BarrierResult
 	Surface                GroundSurface
-	// CoversLink requires complete, valid geometry covering the entire
-	// link without a gap or hole. ConflictsClear requires a separate
-	// check for conflicting features. Neither follows from selection.
-	CoversLink, ConflictsClear bool
-	ParkingDetail              *ParkingDetail
+	Geometry               *GroundGeometry
+	// ConflictsClear requires a separate check for conflicting features.
+	ConflictsClear bool
+	ParkingDetail  *ParkingDetail
 	// Independent terrain evidence across the link. A single shared coarse
 	// raster cell, endpoint proximity or an incomplete profile is insufficient.
 	CompleteProfile, CompatibleTerrain bool

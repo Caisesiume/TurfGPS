@@ -112,7 +112,9 @@ func TestParkingRequiresIndependentContinuity(t *testing.T) {
 		{"perimeter only", func(e *GroundEvidence) { e.ParkingDetail = nil }},
 		{"same mapping", func(e *GroundEvidence) { e.ParkingDetail.IndependentMapping = false }},
 		{"interrupted", func(e *GroundEvidence) { e.ParkingDetail.Continuous = false }},
-		{"hole", func(e *GroundEvidence) { e.CoversLink = false }},
+		{"hole", func(e *GroundEvidence) {
+			e.Geometry.Nodes[4] = osmpbf.Node{ID: 4, Latitude: e.Site.Stop.At.Latitude, Longitude: e.Site.Stop.At.Longitude}
+		}},
 		{"conflict", func(e *GroundEvidence) { e.ConflictsClear = false }},
 		{"another lot", func(e *GroundEvidence) { e.ParkingDetail.Surface.id++ }},
 		{"old publication", func(e *GroundEvidence) { e.ParkingDetail.Site.Load.ID++ }},
@@ -130,6 +132,7 @@ func TestParkingRequiresIndependentContinuity(t *testing.T) {
 				delete(r.Tags, "area:highway")
 				r.Tags["amenity"], r.Tags["parking"] = "parking", "surface"
 				e.Surface, _ = GroundRelation(s.Load, r)
+				e.Geometry.Relations[r.ID] = r
 				e.ParkingDetail = &ParkingDetail{Site: s, Surface: e.Surface, IndependentMapping: true, Continuous: true}
 				if tc.change != nil {
 					tc.change(&e)
