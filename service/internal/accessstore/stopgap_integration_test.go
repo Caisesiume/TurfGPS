@@ -54,22 +54,29 @@ func refusedStop(t *testing.T, p *planner.Planner, from, to planner.LegEnd) {
 
 func TestStopAC5And7SystemStopOnPrivateRun(t *testing.T) {
 	fx := setUp(t)
-	private := synWay(runCase, 4)
-	synthetic248(t, fx.opl.ways, "way", private, map[string]string{"access": "private"})
-	fx.on(t, private, synNode(runCase, 2), synNode(runCase, 5), synNode(runCase, 6))
-	fx.plainWay(t, synWay(runCase, 1), synNode(runCase, 1), synNode(runCase, 2))
-	junction := fx.opl.nodes[synNode(runCase, 2)]
-	mid := fx.opl.nodes[synNode(runCase, 5)]
-	tip := fx.opl.nodes[synNode(runCase, 6)]
-	if !(junction.lat < mid.lat && mid.lat < tip.lat && junction.lon == mid.lon && mid.lon == tip.lon) {
-		t.Fatal("private spur changed")
+	// Use the two-way customers-only spur. A bend between the points
+	// gives trace_attributes a non-degenerate path in either direction.
+	first, last := synWay(runCase, 5), synWay(runCase, 6)
+	for _, way := range []int64{first, last} {
+		synthetic248(t, fx.opl.ways, "way", way, map[string]string{"access": "customers"})
 	}
-	stop := planner.LegEnd{At: planner.Point{Latitude: mid.lat, Longitude: mid.lon}}
-	home := planner.LegEnd{At: planner.Point{Latitude: (mid.lat + tip.lat) / 2, Longitude: mid.lon}, EnteredByUser: true}
+	fx.on(t, first, synNode(runCase, 3), synNode(runCase, 7))
+	fx.on(t, last, synNode(runCase, 7), synNode(runCase, 8))
+	for k := 1; k <= 2; k++ {
+		fx.plainWay(t, synWay(runCase, k), synNode(runCase, k), synNode(runCase, k+1))
+	}
+	junction := fx.opl.nodes[synNode(runCase, 3)]
+	bend := fx.opl.nodes[synNode(runCase, 7)]
+	tip := fx.opl.nodes[synNode(runCase, 8)]
+	if junction.lon != bend.lon || bend.lat != tip.lat || junction.lat >= bend.lat || bend.lon >= tip.lon {
+		t.Fatal("customers-only spur changed")
+	}
+	stop := planner.LegEnd{At: planner.Point{Latitude: (junction.lat + bend.lat) / 2, Longitude: bend.lon}}
+	home := planner.LegEnd{At: planner.Point{Latitude: bend.lat, Longitude: (tip.lon + bend.lon) / 2}, EnteredByUser: true}
 	west := planner.LegEnd{At: planner.Point{Latitude: junction.lat, Longitude: 11.7005}, EnteredByUser: true}
 	p, _ := fx.avoiding(t)
 	whole, err := p.PlanLeg(t.Context(), home, west)
-	if err != nil || whole.Warned || whole.Edges[0].WayID != private {
+	if err != nil || whole.Warned || whole.Edges[0].WayID != last || !slices.Contains(wayIDs(whole.Edges), first) {
 		t.Fatalf("expected admitted run to the public road: %v", err)
 	}
 	for _, other := range []planner.LegEnd{home, west} {
