@@ -44,6 +44,40 @@ func captureOnRoad(first, second time.Duration) OnRouteStops {
 	}
 }
 
+// FR-017. Distinct roads and captures, no stretch available. The ordinary
+// routes tie. When present, the preferred capture costs more, so neither
+// alternative beats the other. No classification or ranking is required.
+func TestRecommendWithoutOtherKinds(t *testing.T) {
+	t.Parallel()
+	req, opt, limit := offerFixture(t, "1")
+	attribute := int16(21)
+	prefs := AttributePreferences{attribute: math.Pi}
+	for _, tc := range []struct {
+		name       string
+		secondType *int16
+		secondCost time.Duration
+	}{
+		{"ordinary only", nil, time.Second},
+		{"ordinary and preferred", &attribute, limit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := plannerOn(t, offerRoads(), &tableFake{}, opt)
+			value := prefs.ZoneValue(map[int32]*int16{7: nil, 8: tc.secondType}, math.Ln2)
+			got, err := p.Recommend(t.Context(), req, captureOnRoad(time.Second, tc.secondCost), value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, zone := range []int32{7, 8} {
+				if !slices.ContainsFunc(got, func(a Alternative) bool {
+					return slices.Equal(a.Captured(), []int32{zone})
+				}) {
+					t.Errorf("missing route capturing zone %d", zone)
+				}
+			}
+		})
+	}
+}
+
 // FR-010. At equal checked cost the preferred capture is worth just
 // more than all the ordinary captures together. Only membership matters.
 func TestRecommendKeepsValueOverCount(t *testing.T) {
