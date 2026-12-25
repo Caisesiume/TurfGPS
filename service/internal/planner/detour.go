@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -46,6 +47,7 @@ func (b DetourBase) Promotion() Promotion {
 		return Promotion{}
 	}
 	road := *b.road
+	road.halfWidths = slices.Clone(road.halfWidths)
 	road.Route = selectionCopy(road.Route)
 	road.Zones = zoneCopyForSelection(road.Zones)
 	return road
@@ -71,6 +73,8 @@ func (b DetourBase) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]
 	}
 	if source, ok := b.planner.markings.(stoppingWays); ok {
 		checks.road = publishedRoad(source, b.load)
+	} else if checks.routeServices {
+		return nil, fmt.Errorf("%w: discovery requires published ways", ErrAccessUnchecked)
 	}
 	if checks.road == nil {
 		return nil, fmt.Errorf("%w: missing stopping way source", ErrAccessUnchecked)

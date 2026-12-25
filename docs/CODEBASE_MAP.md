@@ -164,6 +164,14 @@ publication and reuses way evidence only within one evaluation (#401).
 The provider supplies manoeuvre evidence per stopping position. The
 live recommendation session remains unwired.
 
+**Service road discovery (#403, #405).** The HTTP sample uses
+`AccessChecks.WithRouteServiceStops` with synthetic map and validator
+evidence. For each promoted zone the planner checks route vertices inside
+that leg's corridor. It selects the first eligible direct-range vertex or
+the first walking candidate, then validates only that choice. A changed
+point or way fails correlation. Visits follow the chosen anchors in
+driving order and retain the stopping uncertainty notice.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls

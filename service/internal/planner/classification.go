@@ -23,6 +23,7 @@ const (
 // ClassifiedCandidate pairs a promoted zone with its result on this road.
 // Only completed direct and walking estimates carry a priced stop.
 type ClassifiedCandidate struct {
+	routeIndex   int
 	zone         corridor.Zone
 	class        AccessClass
 	position     StoppingPosition
@@ -80,12 +81,13 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // stop time except walking, including car exit and entry for park-and-walk.
 // The planner adds walking exactly once.
 type AccessChecks struct {
-	resolve     resolveStop
-	network     *DrivingStop
-	Walking     WalkingModel
-	roadPolicy  StoppingRoadPolicy
-	maximumWalk WalkingLimit
-	road        func(context.Context, StoppingPosition) (StoppingRoad, error)
+	routeServices bool
+	resolve       resolveStop
+	network       *DrivingStop
+	Walking       WalkingModel
+	roadPolicy    StoppingRoadPolicy
+	maximumWalk   WalkingLimit
+	road          func(context.Context, StoppingPosition) (StoppingRoad, error)
 	// Manoeuvre supplies timing context only after admission. The same
 	// driving way can serve several different stopping places.
 	Manoeuvre func(context.Context, StoppingPosition) (Manoeuvre, error)
@@ -111,13 +113,14 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 	checks.tolerance = p.direct
 	checks.roadPolicy = p.stopping
 	checks.maximumWalk = p.maximumWalk
-	if checks.resolve == nil || checks.roadPolicy.maximum == nil || checks.road == nil || checks.WalkingPosition == nil || checks.Identify == nil || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
+	missingSource := !checks.routeServices && (checks.WalkingPosition == nil || checks.Identify == nil)
+	if checks.resolve == nil || checks.roadPolicy.maximum == nil || checks.road == nil || missingSource || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
 		return nil, errors.New("incomplete access checks")
 	}
 	out := make([]ClassifiedCandidate, len(p.Zones))
 	for i, z := range p.Zones {
 		c := ClassifiedCandidate{zone: z}
-		if err := c.classify(ctx, checks); err != nil {
+		if err := c.classify(ctx, checks, p); err != nil {
 			return nil, fmt.Errorf("classifying zone %d: %w", z.ID, err)
 		}
 		if err := ctx.Err(); err != nil {
@@ -128,7 +131,19 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 	return out, nil
 }
 
-func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks) error {
+func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks, p Promotion) error {
+	if checks.routeServices {
+		pos, index, err := p.serviceStop(ctx, c.Zone(), checks)
+		if err != nil || pos == nil {
+			return err
+		}
+		if err := c.checkPosition(ctx, checks, pos.Feature, &pos.At, nil); err != nil {
+			return err
+		}
+		// Walking validation can replace the candidate with the chosen walk.
+		c.routeIndex = index
+		return nil
+	}
 	feature, at, err := checks.Identify(ctx, c.Zone())
 	if err != nil {
 		return err
@@ -170,6 +185,9 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 	if resolved == nil || resolved.WayID <= 0 || !validPoint(resolved.At) {
 		return nil
 	}
+	if checks.routeServices && (resolved.At != pos.At || resolved.WayID != feature.OSMID) {
+		return nil
+	}
 	checks.network = resolved
 	pos.DrivingWayID = resolved.WayID
 	pos.At = resolved.At
@@ -199,7 +217,7 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 		return nil
 	}
 	if !checks.roadPolicy.admits(road) {
-		if refused != nil || !checks.tolerance.within(pos.At, target) {
+		if checks.routeServices || refused != nil || !checks.tolerance.within(pos.At, target) {
 			return nil
 		}
 		alternative, point, err := checks.WalkingPosition(ctx, c.Zone(), pos)
