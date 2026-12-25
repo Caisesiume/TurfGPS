@@ -167,6 +167,34 @@ func walkingShape(t *testing.T, base string) []planner.Point {
 	return shape
 }
 
+func TestPedestrianPathOnPinnedTiles(t *testing.T) {
+	c, err := New(engineUnderTest(t), 30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ends := range [][2]planner.Point{{westEnd, eastEnd}, {eastEnd, westEnd}} {
+		path, err := c.PedestrianPath(t.Context(), ends[0], ends[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		shape := joined(path.Edges)
+		found := false
+		for _, e := range path.Edges {
+			if e.WayID == 304998012 {
+				found = true
+			}
+		}
+		if !found || len(shape) < 2 || metresFrom(ends[0], shape[:1]) >= metresFrom(ends[1], shape[:1]) {
+			t.Fatalf("missing directed pedestrian street for %v", ends)
+		}
+		for _, p := range alongTheStreet {
+			if metresFrom(p, shape) > onTheStreet {
+				t.Fatalf("walk misses Kungsgatan at %v", p)
+			}
+		}
+	}
+}
+
 // TestACarLegIsNeverRoutedAlongAPedestrianStreet is `FR-006` AC2: given a leg
 // whose direct way is traversable only on foot, the leg this adapter offers
 // as a driving leg does not travel along it.

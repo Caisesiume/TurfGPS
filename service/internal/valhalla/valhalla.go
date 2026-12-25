@@ -3,7 +3,8 @@
 // which `internal/planner` declares and this package implements. The
 // composition root registers it; nothing but the root imports it.
 //
-// EVERY ROUTE IT RETURNS IS ONE A CAR CAN DRIVE — `FR-006`, as the port's
+// PedestrianPath uses a separate port and result for unverified walking
+// geometry. EVERY DRIVING ROUTE IS ONE A CAR CAN DRIVE — `FR-006`, as the port's
 // contract states it. Two things hold that, and neither alone would:
 //
 //   - The request names the `auto` costing and sets no costing option. One
@@ -297,13 +298,15 @@ type traceRequest struct {
 	Filters         traceFilters `json:"filters"`
 }
 
+type traceEdgeRecord struct {
+	WayID           uniqueField[int64] `json:"way_id"`
+	BeginShapeIndex uniqueField[*int]  `json:"begin_shape_index"`
+	EndShapeIndex   uniqueField[*int]  `json:"end_shape_index"`
+}
+
 type traceResponse struct {
-	Shape *string `json:"shape"`
-	Edges []struct {
-		WayID           *int64 `json:"way_id"`
-		BeginShapeIndex *int   `json:"begin_shape_index"`
-		EndShapeIndex   *int   `json:"end_shape_index"`
-	} `json:"edges"`
+	Shape uniqueField[*string]           `json:"shape"`
+	Edges uniqueField[[]traceEdgeRecord] `json:"edges"`
 }
 
 type errorResponse struct {
@@ -419,22 +422,32 @@ func (c *Client) traceTrip(ctx context.Context, trip routeResponse) (planner.Rou
 		return planner.Route{}, errors.New("the routing engine's leg shape has no vertices")
 	}
 
+	edges, err := c.traceShape(ctx, shape, points, costingCar)
+	if err != nil {
+		return planner.Route{}, err
+	}
+	return planner.Route{Edges: edges, Duration: duration}, nil
+}
+
+func (c *Client) traceShape(ctx context.Context, shape string, points []planner.Point, costing string) ([]planner.Edge, error) {
 	raw, err := c.post(ctx, c.traceURL, traceRequest{
 		EncodedPolyline: shape,
-		Costing:         costingCar,
+		Costing:         costing,
 		ShapeMatch:      shapeMatchEdgeWalk,
 		Filters:         traceFilters{Attributes: traceAttributes, Action: "include"},
 	})
 	if err != nil {
-		return planner.Route{}, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
+		return nil, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
 	}
 
 	edges, err := tracedEdges(raw, points)
 	if err != nil {
-		return planner.Route{}, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
+		return nil, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
 	}
-
-	return planner.Route{Edges: edges, Duration: duration}, nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return edges, nil
 }
 
 // locateRequest asks for the roads the engine maps each location to, by the
@@ -651,11 +664,11 @@ func tracedEdges(raw []byte, routeShape []planner.Point) ([]planner.Edge, error)
 		return nil, fmt.Errorf("the trace answer is not one: %w", err)
 	}
 
-	if r.Shape == nil {
+	if r.Shape.value == nil {
 		return nil, errors.New("the trace answer carries no shape")
 	}
 
-	shape, err := decodeShape(*r.Shape)
+	shape, err := decodeShape(*r.Shape.value)
 	if err != nil {
 		return nil, fmt.Errorf("the trace answer's shape: %w", err)
 	}
@@ -665,26 +678,26 @@ func tracedEdges(raw []byte, routeShape []planner.Point) ([]planner.Edge, error)
 	}
 
 	if len(routeShape) < 2 || !sameWalk(routeShape, shape) {
-		return nil, errors.New("the trace shape differs from the car route")
+		return nil, errors.New("the trace shape differs from the route")
 	}
 
-	if len(r.Edges) == 0 {
+	if len(r.Edges.value) == 0 {
 		return nil, errors.New("the trace answer holds no edges")
 	}
 
-	edges := make([]planner.Edge, 0, len(r.Edges))
+	edges := make([]planner.Edge, 0, len(r.Edges.value))
 	next := 0
 
-	for i, e := range r.Edges {
-		if e.WayID == nil || *e.WayID <= 0 {
+	for i, e := range r.Edges.value {
+		if e.WayID.value <= 0 {
 			return nil, fmt.Errorf("edge %d names no way", i)
 		}
 
-		if e.BeginShapeIndex == nil || e.EndShapeIndex == nil {
+		if e.BeginShapeIndex.value == nil || e.EndShapeIndex.value == nil {
 			return nil, fmt.Errorf("edge %d carries no stretch of the shape", i)
 		}
 
-		begin, end := *e.BeginShapeIndex, *e.EndShapeIndex
+		begin, end := *e.BeginShapeIndex.value, *e.EndShapeIndex.value
 
 		if begin != next || end < begin || end >= len(shape) {
 			return nil, fmt.Errorf("edge %d spans points %d to %d of %d, want it to start at %d", i, begin, end, len(shape), next)
@@ -695,7 +708,7 @@ func tracedEdges(raw []byte, routeShape []planner.Point) ([]planner.Edge, error)
 			stretch = []planner.Point{stretch[0], stretch[0]}
 		}
 
-		edges = append(edges, planner.Edge{WayID: *e.WayID, Shape: append([]planner.Point(nil), stretch...)})
+		edges = append(edges, planner.Edge{WayID: e.WayID.value, Shape: append([]planner.Point(nil), stretch...)})
 		next = end
 	}
 

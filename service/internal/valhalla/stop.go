@@ -38,32 +38,32 @@ func (c *Client) ResolveDrivingStop(ctx context.Context, pos planner.StoppingPos
 // encoding/json normally overwrites repeated keys. An earlier null or
 // conflicting value must invalidate the entire correlation instead, even
 // when the repeated key uses case folding or a JSON escape.
-type stopField[T any] struct {
+type uniqueField[T any] struct {
 	seen  bool
 	value T
 }
 
-func (f *stopField[T]) UnmarshalJSON(raw []byte) error {
+func (f *uniqueField[T]) UnmarshalJSON(raw []byte) error {
 	if f.seen {
-		return errors.New("duplicate driving stop field")
+		return errors.New("duplicate routing evidence field")
 	}
 	f.seen = true
 	return json.Unmarshal(raw, &f.value)
 }
 
 type correlatedEdge struct {
-	ID  stopField[int64]    `json:"way_id"`
-	Lat stopField[*float64] `json:"correlated_lat"`
-	Lon stopField[*float64] `json:"correlated_lon"`
+	ID  uniqueField[int64]    `json:"way_id"`
+	Lat uniqueField[*float64] `json:"correlated_lat"`
+	Lon uniqueField[*float64] `json:"correlated_lon"`
 }
 
 func drivingStop(raw []byte, pos planner.StoppingPosition) (*planner.DrivingStop, error) {
 	// Valhalla 3.9.1 src/tyr/locate_serializer.cc writes coordinates
 	// at six decimals and way_id as an integer in the nonverbose response.
 	var results []struct {
-		Lat   stopField[*float64]         `json:"input_lat"`
-		Lon   stopField[*float64]         `json:"input_lon"`
-		Edges stopField[[]correlatedEdge] `json:"edges"`
+		Lat   uniqueField[*float64]         `json:"input_lat"`
+		Lon   uniqueField[*float64]         `json:"input_lon"`
+		Edges uniqueField[[]correlatedEdge] `json:"edges"`
 	}
 	if err := json.Unmarshal(raw, &results); err != nil {
 		return nil, fmt.Errorf("decoding stop location: %w", err)
