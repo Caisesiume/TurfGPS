@@ -141,7 +141,7 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	if v.Class != required || level == checks.Labels.Uncertain {
 		return nil
 	}
-	if walking && !checks.maximumWalk.allows(c.walk.OutboundMetres) {
+	if walking && !checks.maximumWalk.permits(c.walk) {
 		c.class = AccessExcluded
 		return nil
 	}

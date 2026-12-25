@@ -82,53 +82,97 @@ func TestWalkExclusionAfterIdentifyingStop(t *testing.T) {
 	}
 }
 
-func TestSafetyGradientPrecedesUserPreferenceAndValue(t *testing.T) {
+// FR-077: exercise the request settings and scoring used by the offer,
+// with an ordinary eligible stop on the very same road as a control.
+func TestSafetyPrecedesTerrainAndAttributeValue(t *testing.T) {
 	t.Parallel()
 	tol := testDirectTolerance(t)
 	target := northBy(tol.metres * 3)(shops)
-	zone := corridor.Zone{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude}
-	p, req := presentationFixture(t, nil, []corridor.Zone{zone}, nil)
-	p.direct = tol
-	p.stopping = testRoadPolicy(t)
-	checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk})
 	d := endDistance(shops, target)
-	rise := math.Nextafter(d, math.Inf(1))
-	// A user preference admits the walk to evaluation. It has no write
-	// access to the elevation provider's enforcement constant.
-	userMaximum := math.Nextafter(rise/d, math.Inf(1))
-	checks.Walk = singleWalk(func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
-		if rise/d > userMaximum {
-			t.Fatal("fixture does not exercise a looser preference")
-		}
-		v := supportedAccess(z, pos, AccessParkAndWalk)
-		v.Connection.Profile = []WalkSegment{{Metres: d, RiseMetres: &rise}}
-		return v, nil
-	})
-	checks.BasePrice = func(context.Context, corridor.Zone, StoppingPosition, AccessClass) (Stop, error) {
-		t.Fatal("priced a steep connection")
-		return Stop{}, nil
+	steep := math.Nextafter(d, math.Inf(1))
+	priority := new(int16(9))
+	zones := []corridor.Zone{
+		{ID: 7, Latitude: target.Latitude, Longitude: target.Longitude, TypeID: priority},
+		{ID: 8, Latitude: target.Latitude, Longitude: target.Longitude},
 	}
-	evaluated := false
-	evaluate := func(ctx context.Context, b DetourBase) ([]DetourCandidate, error) {
-		got, err := b.ClassifyAccess(ctx, checks)
-		for _, c := range got {
-			evaluated = true
-			if c.Candidate().Class() != AccessExcluded {
-				t.Fatal("preference overrode exclusion")
-			}
-		}
-		return got, err
+	value := AttributePreferences{*priority: math.MaxFloat64}.ZoneValue(map[int32]*int16{7: priority, 8: nil}, 1)
+	if worth, err := value(7); err != nil || worth != math.MaxFloat64 {
+		t.Fatal("excluded candidate must carry the highest preference")
 	}
-	err := p.PresentRecommendations(t.Context(), req, nil, evaluate, func(int32) (float64, error) { t.Fatal("valued excluded zone"); return math.MaxFloat64, nil }, RecommendationView{Show: func(_ context.Context, a []PresentedAlternative, _ string) error {
-		for _, offer := range a {
-			if len(offer.Stops) != 0 {
-				t.Fatal("offered excluded zone")
+	for _, reason := range []string{"unsafe", "restricted", "disconnected", "steep", "user gain", "user gradient"} {
+		t.Run(reason, func(t *testing.T) {
+			p, req := presentationFixture(t, nil, zones, nil)
+			setTestCap(t, p, len(zones))
+			p.direct, p.stopping = tol, testRoadPolicy(t)
+			req.AdditionalTimeLimit = testLimit(t, "1800")
+			req.MaximumWalk = terrainLimits(t, d+d, steep+steep, math.Nextafter(steep/d, math.Inf(1)))
+			// Positive controls: each preference alone can also narrow
+			// admission for a climb at the provider's inclusive boundary.
+			switch reason {
+			case "user gain":
+				req.MaximumWalk = terrainLimits(t, d+d, math.Nextafter(d, 0), steep/d)
+			case "user gradient":
+				req.MaximumWalk = terrainLimits(t, d+d, steep+steep, math.Nextafter(d/d, 0))
 			}
-		}
-		return nil
-	}})
-	if err != nil || !evaluated {
-		t.Fatal("classification did not complete", err)
+			checks := fixtureChecks(t, map[int32]AccessClass{7: AccessParkAndWalk, 8: AccessParkAndWalk})
+			checks.Excluded = func(_ context.Context, z corridor.Zone, _ StoppingPosition) (bool, error) {
+				return z.ID == 7 && reason == "unsafe", nil
+			}
+			checks.Walk = singleWalk(func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
+				v := supportedAccess(z, pos, AccessParkAndWalk)
+				if z.ID == 7 {
+					v.Connection.Profile = []WalkSegment{{Metres: d, RiseMetres: &d}}
+					switch reason {
+					case "restricted":
+						v.Connection.Ways[0].AccessRestricted = true
+					case "disconnected":
+						v.Connection.Disconnected = true
+					case "steep":
+						v.Connection.Profile[0].RiseMetres = &steep
+						if !req.MaximumWalk.permits(checks.Walking.measure(v.Connection)) {
+							t.Fatal("user limits must admit the unsafe climb")
+						}
+					}
+				}
+				return v, nil
+			})
+			price := checks.BasePrice
+			checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, class AccessClass) (Stop, error) {
+				if z.ID == 7 {
+					t.Fatal("priced excluded candidate")
+				}
+				return price(ctx, z, pos, class)
+			}
+			excluded, shown := false, false
+			evaluate := func(ctx context.Context, b DetourBase) ([]DetourCandidate, error) {
+				got, err := b.ClassifyAccess(ctx, checks)
+				for _, c := range got {
+					if c.Candidate().Zone().ID == 7 {
+						excluded = c.Candidate().Class() == AccessExcluded
+					}
+				}
+				return got, err
+			}
+			err := p.PresentRecommendations(t.Context(), req, nil, evaluate, func(id int32) (float64, error) {
+				if id == 7 {
+					t.Fatal("scored excluded candidate")
+				}
+				return value(id)
+			}, RecommendationView{Show: func(_ context.Context, offers []PresentedAlternative, _ string) error {
+				for _, a := range offers {
+					for _, s := range a.Stops {
+						if s.Zone != 8 {
+							t.Fatalf("offered zone %d", s.Zone)
+						}
+						shown = true
+					}
+				}
+				return nil
+			}})
+			if err != nil || !excluded || !shown {
+				t.Fatalf("excluded=%t control offered=%t err=%v", excluded, shown, err)
+			}
+		})
 	}
 }
 

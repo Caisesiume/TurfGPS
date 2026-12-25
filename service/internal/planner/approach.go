@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"math"
 	"slices"
 	"time"
 )
@@ -15,6 +16,8 @@ type FinalApproach struct {
 type WalkMeasurement struct {
 	OutboundMetres float64
 	RoundTrip      time.Duration
+	GainMetres     float64 // total ascent over the out-and-back
+	MaxGradient    float64 // steepest absolute rise over run
 }
 
 // MeasuredWalk includes any final approach. An uncertain measurement
@@ -58,14 +61,18 @@ func (m WalkingModel) measure(l *AccessConnection) WalkMeasurement {
 	if !ok {
 		return WalkMeasurement{}
 	}
-	var distance float64
+	walk := WalkMeasurement{RoundTrip: duration}
 	for _, s := range path {
-		distance += s.Metres
+		walk.OutboundMetres += s.Metres
+		// Each descent becomes an ascent on the way back.
+		rise := math.Abs(*s.RiseMetres)
+		walk.GainMetres += rise
+		walk.MaxGradient = max(walk.MaxGradient, rise/s.Metres)
 	}
-	if !positiveFinite(distance) {
+	if !positiveFinite(walk.OutboundMetres) || math.IsInf(walk.GainMetres, 0) {
 		return WalkMeasurement{}
 	}
-	return WalkMeasurement{OutboundMetres: distance, RoundTrip: duration}
+	return walk
 }
 
 func (l *AccessConnection) profiled() bool {
