@@ -101,10 +101,18 @@ func TestRankingUsesPromotedMetadata(t *testing.T) {
 	t.Parallel()
 	r := fixtureRanking(t, []int16{8, 9, 23, 22, 21, 16, 15, 14, 13, 6, 3})
 	bridge, unknown := int16(8), int16(1234)
-	value := r.values([]Promotion{
-		{Zones: []corridor.Zone{{ID: 1}, {ID: 2, TypeID: &bridge}, {ID: 3, TypeID: &unknown}, {ID: 4}, {ID: 5, TypeID: &bridge}}},
-		{Zones: []corridor.Zone{{ID: 4, TypeID: &bridge}, {ID: 5, TypeID: &unknown}}},
-	})
+	repo := &promotionCopy{sets: [][]corridor.Zone{
+		{{ID: 1}, {ID: 2, TypeID: &bridge}, {ID: 3, TypeID: &unknown}, {ID: 4}, {ID: 5, TypeID: &bridge}},
+		{{ID: 4, TypeID: &bridge}, {ID: 5, TypeID: &unknown}},
+		{{ID: 4}, {ID: 5, TypeID: &bridge}},
+	}}
+	source := &rankedCopy{repo: repo, types: make(map[int32]*int16), conflicts: make(map[int32]bool)}
+	for range repo.sets {
+		if _, err := source.ZonesInCorridor(t.Context(), nil, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	value := r.preferences.ZoneValue(source.types, r.ordinary)
 	bridge = 9
 	for _, id := range []int32{3, 4, 5, 6} {
 		if _, err := value(id); err == nil {
@@ -115,5 +123,45 @@ func TestRankingUsesPromotedMetadata(t *testing.T) {
 	got, err := shared.TurfValue(value)
 	if err != nil || got != r.ordinary+r.preferences[8] {
 		t.Fatalf("shared value %v, %v", got, err)
+	}
+}
+
+func TestRankedPresentationConflictingLegs(t *testing.T) {
+	t.Parallel()
+	req, opt, limit := offerFixture(t, "1")
+	req.Intermediates = []Point{shops}
+	req.Destination = home
+	rank := fixtureRanking(t, []int16{8, 9, 23, 22, 21, 16, 15, 14, 13, 6, 3})
+	bridge, holy := int16(8), int16(9)
+	for _, tc := range []struct {
+		first, second      *int16
+		unscored, conflict bool
+	}{
+		{nil, &bridge, false, true}, {&bridge, nil, false, true}, {&holy, &bridge, false, true},
+		{nil, nil, false, false}, {&bridge, new(bridge), false, false}, {nil, &bridge, true, false},
+	} {
+		engine := routeBatch{&network{}, func(from, to Point) []Route {
+			return []Route{{Edges: lineOf(from, to, []int64{7}), Duration: limit}}
+		}}
+		p, _ := corridorPlanner(t, engine)
+		setTestCap(t, p, 1)
+		if err := opt(p); err != nil {
+			t.Fatal(err)
+		}
+		p.zones = &promotionCopy{ZoneCopy: copyHeld, sets: [][]corridor.Zone{
+			{{ID: 7, TypeID: tc.first}}, {{ID: 7, TypeID: tc.second}},
+		}}
+		evaluate := func(_ context.Context, b DetourBase) ([]DetourCandidate, error) {
+			if tc.unscored {
+				return nil, nil
+			}
+			return admittedFixture(b, []Stop{{At: shops, Zone: 7, Time: limit}}), nil
+		}
+		shown := false
+		view := RecommendationView{Show: func(context.Context, []PresentedAlternative, string) error { shown = true; return nil }}
+		err := p.PresentRankedRecommendations(t.Context(), req, nil, evaluate, rank, view)
+		if (err != nil) != tc.conflict || shown == tc.conflict {
+			t.Errorf("%+v: shown=%t error=%v", tc, shown, err)
+		}
 	}
 }

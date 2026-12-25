@@ -6,6 +6,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
 
 // AttributeRanking is a server-weighted player order for one search. No
@@ -40,30 +42,38 @@ func NewAttributeRanking(order []int16, weights []float64, ordinary float64, ori
 
 func (r AttributeRanking) Valid() bool { return r.preferences != nil && r.origin != "" }
 
-// Use the same zone records as access classification. A disagreement is
-// sticky across roads and is an error only if that capture reaches scoring.
-func (r AttributeRanking) values(batch []Promotion) ZoneValue {
-	types := make(map[int32]*int16)
-	conflicts := make(map[int32]bool)
-	for _, road := range batch {
-		for _, z := range road.Zones {
-			if old, ok := types[z.ID]; ok {
-				if (old == nil) != (z.TypeID == nil) || (old != nil && *old != *z.TypeID) {
-					conflicts[z.ID] = true
-				}
-				continue
+// Observe the same queries as promotion, before the per-road union can
+// discard discrepancies between legs. Each search owns its observations.
+type rankedCopy struct {
+	ZoneCopy
+	repo      corridor.ZoneRepository
+	types     map[int32]*int16
+	conflicts map[int32]bool
+}
+
+func (c *rankedCopy) ZonesInCorridor(ctx context.Context, line []corridor.Point, width float64) ([]corridor.Zone, error) {
+	zones, err := c.repo.ZonesInCorridor(ctx, line, width)
+	if err != nil {
+		return nil, err
+	}
+	for _, z := range zones {
+		if c.conflicts[z.ID] {
+			continue
+		}
+		if old, ok := c.types[z.ID]; ok {
+			if (old == nil) != (z.TypeID == nil) || (old != nil && *old != *z.TypeID) {
+				// A conflict stays missing even on a later repeat. Only a
+				// scored capture requires a consistent attribute.
+				delete(c.types, z.ID)
+				c.conflicts[z.ID] = true
 			}
-			if z.TypeID == nil {
-				types[z.ID] = nil
-			} else {
-				types[z.ID] = new(*z.TypeID)
-			}
+		} else if z.TypeID == nil {
+			c.types[z.ID] = nil
+		} else {
+			c.types[z.ID] = new(*z.TypeID)
 		}
 	}
-	for id := range conflicts {
-		delete(types, id)
-	}
-	return r.preferences.ZoneValue(types, r.ordinary)
+	return zones, nil
 }
 
 // PresentRankedRecommendations uses request-local values without another
@@ -72,5 +82,12 @@ func (p *Planner) PresentRankedRecommendations(ctx context.Context, req Request,
 	if !ranking.Valid() {
 		return errors.New("missing attribute ranking")
 	}
-	return p.present(ctx, req, choose, evaluate, ranking.values, view)
+	repo, ok := p.zones.(corridor.ZoneRepository)
+	if !ok {
+		return errors.New("zone copy cannot resolve corridors")
+	}
+	search := *p
+	types := make(map[int32]*int16)
+	search.zones = &rankedCopy{ZoneCopy: p.zones, repo: repo, types: types, conflicts: make(map[int32]bool)}
+	return search.PresentRecommendations(ctx, req, choose, evaluate, ranking.preferences.ZoneValue(types, ranking.ordinary), view)
 }
