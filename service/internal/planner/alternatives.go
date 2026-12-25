@@ -24,28 +24,34 @@ type OnRouteStops func(context.Context, Journey) ([]Stop, error)
 // even when it has no eligible stops. No stop changes the entered locations
 // or the geometry, warnings or duration of its checked drive.
 func (p *Planner) Alternatives(ctx context.Context, req Request, selectStops OnRouteStops) ([]Alternative, error) {
+	alternatives, _, err := p.alternatives(ctx, req, selectStops)
+	return alternatives, err
+}
+
+func (p *Planner) alternatives(ctx context.Context, req Request, selectStops OnRouteStops) ([]Alternative, AccessLoad, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, AccessLoad{}, err
 	}
 	if selectStops == nil {
-		return nil, errors.New("missing on-route stop selector")
+		return nil, AccessLoad{}, errors.New("missing on-route stop selector")
 	}
 
 	load, err := p.oneExtract(ctx)
 	if err != nil {
-		return nil, err
+		return nil, AccessLoad{}, err
 	}
 	bases, err := p.GeneralRoutes(ctx, req)
 	if err != nil {
-		return nil, err
+		return nil, AccessLoad{}, err
 	}
-	return p.buildAlternatives(ctx, load, bases, func(ctx context.Context, _ int, road Journey) ([]Stop, error) {
+	result, err := p.buildAlternatives(ctx, load, bases, func(ctx context.Context, _ int, road Journey) ([]Stop, error) {
 		stops, err := selectStops(ctx, road)
 		if err != nil {
 			return nil, err
 		}
 		return req.MaximumWalk.admit(stops)
 	})
+	return result, load, err
 }
 
 // Keep the checked route and its evaluation paired by index, even when

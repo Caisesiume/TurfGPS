@@ -49,7 +49,7 @@ func TestStoppingRoadRefusals(t *testing.T) {
 				p := Promotion{resolve: fixtureDrive, stopping: policy, direct: testDirectTolerance(t), Zones: []corridor.Zone{{ID: 7}}}
 				checks := fixtureChecks(t, map[int32]AccessClass{7: class})
 
-				checks.Road = func(context.Context, StoppingPosition) (StoppingRoad, error) {
+				checks.road = func(context.Context, StoppingPosition) (StoppingRoad, error) {
 					return StoppingRoad{WayID: 1, ClassAdmitted: tc.class, EstablishedLimitKPH: tc.limit}, nil
 				}
 				retried := false
@@ -96,7 +96,7 @@ func TestStoppingRoadFallbackRechecksPosition(t *testing.T) {
 			return StopFeature{Kind: MappedParking, OSMType: "w", OSMID: 2, Restriction: NoRestrictionRecorded}, &at, nil
 		}
 		calls := 0
-		checks.Road = func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
+		checks.road = func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
 			calls++
 			id := pos.Feature.OSMID
 			if sameRoad {
@@ -174,7 +174,7 @@ func TestStoppingMaximumBindsPromotion(t *testing.T) {
 				t.Fatal(err)
 			}
 			checks := fixtureChecks(t, map[int32]AccessClass{7: class})
-			checks.Road = func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
+			checks.road = func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
 				return StoppingRoad{WayID: pos.Feature.OSMID, ClassAdmitted: true, EstablishedLimitKPH: tc.limit}, nil
 			}
 			got, err := batch[0].ClassifyAccess(t.Context(), checks)

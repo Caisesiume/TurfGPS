@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
+	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 )
 
 // ReportFixture exposes synthetic evidence to the external HTTP integration
@@ -18,6 +19,10 @@ func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, Evaluate
 	p, req := presentationFixture(t, nil, b.road.Zones, nil)
 	setTestCap(t, p, len(b.road.Zones))
 	p.direct, p.stopping = testDirectTolerance(t), testRoadPolicy(t)
+	_, max := roadFixture(t)
+	p.markings = roadSample{p.markings, func(_ context.Context, _ AccessLoad, id int64) (osmpbf.Way, error) {
+		return osmpbf.Way{ID: id, Tags: map[string]string{"highway": "service", "maxspeed": max}}, nil
+	}}
 	if err := WithCeilingMultiplier(testMultiplier(t, MaxCeilingMultiplier))(p); err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +48,8 @@ func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, Evaluate
 	if err != nil {
 		t.Fatal(err)
 	}
-	road := checks.Road
-	checks.Road = func(ctx context.Context, pos StoppingPosition) (StoppingRoad, error) {
-		r, err := road(ctx, pos)
-		r.Manoeuvre = ParkingOrRest
-		return r, err
-	}
+	checks.road = nil
+	checks.Manoeuvre = func(context.Context, StoppingPosition) (Manoeuvre, error) { return ParkingOrRest, nil }
 	evaluate := WalkingRecommendations(checks, func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) {
 		return verifiedLink(a, z), nil
 	}, timings, nil, false)
