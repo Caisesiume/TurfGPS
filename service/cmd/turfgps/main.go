@@ -190,10 +190,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	handler, err := newHandler(os.LookupEnv, httpapi.WithPlanner(plans))
+	// No live source of the remaining stop evidence, prices and preferences yet.
+	handler, err := newServiceHandler(os.LookupEnv, plans, nil)
 	if err != nil {
 		pools.close()
-		slog.Error("the cross-origin configuration is refused, so the service is not starting", "error", err)
+		slog.Error("the HTTP or terrain configuration is refused, so the service is not starting", "error", err)
 		os.Exit(1)
 	}
 
