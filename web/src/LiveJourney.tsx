@@ -1,4 +1,4 @@
-import { type Ref, useEffect, useRef, useState } from 'react'
+import { type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AttributeOrderEditor from './AttributeOrderEditor'
 import { apiBaseUrl, fetchRecommendations } from './api'
 import { parse, Visits } from './StopReview'
@@ -20,6 +20,17 @@ function Field({ label, name, optional = false, ref }: {
   )
 }
 
+function Coordinates({ place, name }: { place: string; name: string }) {
+  return (
+    <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr))]">
+      <Field label={place + ' latitude'} name={name + 'Latitude'} />
+      <Field label={place + ' longitude'} name={name + 'Longitude'} />
+    </div>
+  )
+}
+
+const rowButton = 'min-h-11 rounded-lg border border-slate-400 px-3 text-sm font-medium hover:bg-slate-100 focus:outline-2 focus:outline-teal-700 disabled:opacity-50'
+
 function decimal(raw: string) {
   const value = raw.trim().replace(',', '.')
   return /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) ? Number(value) : NaN
@@ -28,9 +39,33 @@ function decimal(raw: string) {
 export default function LiveJourney() {
   const [order, setOrder] = useState<number[]>()
   const [state, setState] = useState<State>({ kind: 'ready' })
+  const [rows, setRows] = useState<number[]>([])
+  const nextId = useRef(0)
+  const form = useRef<HTMLFormElement>(null)
+  const focusAfterEdit = useRef<string | null>(null)
   const active = useRef<AbortController | null>(null)
   const minutes = useRef<HTMLInputElement>(null)
   useEffect(() => () => active.current?.abort(), [])
+
+  useLayoutEffect(() => {
+    if (!focusAfterEdit.current) return
+    const input = form.current?.elements.namedItem(focusAfterEdit.current)
+    if (input instanceof HTMLInputElement) input.focus()
+    focusAfterEdit.current = null
+  }, [rows])
+
+  function updateRows(next: number[], index: number) {
+    invalidate()
+    const id = next[index] ?? next[index - 1]
+    focusAfterEdit.current = id === undefined ? 'destinationLatitude' : 'via' + id + 'Latitude'
+    setRows(next)
+  }
+
+  function move(id: number, index: number) {
+    const next = rows.filter(row => row !== id)
+    next.splice(index, 0, id)
+    updateRows(next, index)
+  }
 
   function invalidate() {
     active.current?.abort()
@@ -57,8 +92,9 @@ export default function LiveJourney() {
       longitude: decimal(field(name + 'Longitude')),
     })
     const origin = point('origin')
+    const intermediates = rows.map(id => point('via' + id))
     const destination = point('destination')
-    if (![origin, destination].every(p => Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180)) {
+    if (![origin, ...intermediates, destination].every(p => Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180)) {
       setState({ kind: 'failed', message: 'Enter latitudes from −90 to 90 and longitudes from −180 to 180 in decimal degrees.' })
       return
     }
@@ -72,7 +108,7 @@ export default function LiveJourney() {
     setState({ kind: 'pending' })
     try {
       const result = await fetchRecommendations({
-        origin, destination, attribute_order: order,
+        origin, intermediates, destination, attribute_order: order,
         max_walk_metres: limit('max_walk_metres'),
         max_gain_metres: limit('max_gain_metres'),
         max_gradient: limit('max_gradient'),
@@ -100,17 +136,33 @@ export default function LiveJourney() {
       <p className="mt-1 text-sm text-slate-600">
         Enter decimal degrees. Planning sends your coordinates and preferences to <span className="wrap-anywhere">{new URL(apiBaseUrl).host}</span>. TurfGPS does not request your device location.
       </p>
-      <form className="mt-4 space-y-4" autoComplete="off" method="post" onChange={invalidate}
+      <form ref={form} className="mt-4 space-y-4" autoComplete="off" method="post" onChange={invalidate}
         onSubmit={event => {
           event.preventDefault()
           void plan(new FormData(event.currentTarget))
         }}>
-        {['Origin', 'Destination'].map(place => (
-          <div key={place} className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr))]">
-            <Field label={place + ' latitude'} name={place.toLowerCase() + 'Latitude'} />
-            <Field label={place + ' longitude'} name={place.toLowerCase() + 'Longitude'} />
-          </div>
-        ))}
+        <Coordinates place="Origin" name="origin" />
+        {rows.map((id, index) => {
+          const number = index + 1
+          return (
+            <fieldset key={id} className="min-w-0 space-y-2 rounded-lg border border-slate-200 px-3 pb-3">
+              <legend className="font-semibold">Intermediate {number}</legend>
+              <Coordinates place={'Intermediate ' + number} name={'via' + id} />
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={rowButton} disabled={index === 0}
+                  aria-label={`Move intermediate ${number} up`} onClick={() => move(id, index - 1)}>Move up</button>
+                <button type="button" className={rowButton} disabled={number === rows.length}
+                  aria-label={`Move intermediate ${number} down`} onClick={() => move(id, index + 1)}>Move down</button>
+                <button type="button" className={rowButton} aria-label={`Remove intermediate ${number}`}
+                  onClick={() => updateRows(rows.filter(row => row !== id), index)}>Remove</button>
+              </div>
+            </fieldset>
+          )
+        })}
+        <button type="button" className={rowButton} onClick={() => updateRows([...rows, nextId.current++], rows.length)}>
+          Add intermediate destination
+        </button>
+        <Coordinates place="Destination" name="destination" />
         <Field ref={minutes} label="Extra time in minutes" name="minutes" />
         <fieldset className="min-w-0 space-y-3">
           <legend className="font-semibold">Walking limits (optional)</legend>

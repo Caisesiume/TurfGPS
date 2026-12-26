@@ -147,3 +147,72 @@ test('edits abort a pending request and late reports cannot replace a retry', as
   expect(view.queryByText('Check the approach.')).toBeNull()
   view.getByText('No routes were offered.')
 })
+
+test('keeps typed coordinates with their row and sends one ordered journey', async () => {
+  const { post, view, edit, rank, submit } = await setup(async () => Response.json(report))
+  const click = (name: string) => fireEvent.click(view.getByRole('button', { name }))
+  rank()
+  edit('Maximum walk (metres)', '42')
+  for (const i of [1, 2]) {
+    click('Add intermediate destination')
+    edit(`Intermediate ${i} latitude`, `+${i},50`)
+    edit(`Intermediate ${i} longitude`, `-${i}`)
+  }
+  click('Move intermediate 2 up')
+  const first = view.getByLabelText<HTMLInputElement>('Intermediate 1 latitude')
+  expect(first.value).toBe('+2,50')
+  expect(document.activeElement).toBe(first)
+  submit()
+  await view.findByText('Check the approach.')
+  view.getByText(/1 min 30 s/)
+  const body = String(post.mock.calls[0]?.[0].body)
+  expect(body).toContain('"additional_time_seconds":90.00000000000000006')
+  expect(JSON.parse(body)).toMatchObject({
+    intermediates: [{ latitude: 2.5, longitude: -2 }, { latitude: 1.5, longitude: -1 }],
+    max_walk_metres: 42, attribute_order: expect.any(Array),
+  })
+  click('Move intermediate 1 down')
+  expect(view.queryByText('Check the approach.')).toBeNull()
+  click('Remove intermediate 1')
+  expect(view.getByLabelText('Intermediate 1 latitude')).toBe(first)
+  click('Remove intermediate 1')
+  submit()
+  await view.findByText('Check the approach.')
+  expect(JSON.parse(String(post.mock.calls[1]?.[0].body))).not.toHaveProperty('intermediates')
+})
+
+test('blocks incomplete and invalid intermediates before sending', async () => {
+  const { post, view, edit, rank, submit } = await setup(async () => Response.json(report))
+  rank()
+  fireEvent.click(view.getByRole('button', { name: 'Add intermediate destination' }))
+  edit('Intermediate 1 latitude', '90')
+  submit()
+  expect(view.getByLabelText<HTMLInputElement>('Intermediate 1 longitude').validity.valueMissing).toBe(true)
+  for (const longitude of [' ', '180.01', '1e2']) {
+    edit('Intermediate 1 longitude', longitude)
+    submit()
+    expect(view.getByRole('alert').textContent).toMatch(/decimal degrees/)
+  }
+  expect(post).not.toHaveBeenCalled()
+})
+
+test('intermediate edits abort pending plans and ignore late reports', async () => {
+  let finish!: () => void
+  const { post, view, edit, rank, submit } = await setup(() =>
+    new Promise<Response>(resolve => { finish = () => resolve(Response.json(report)) }))
+  rank()
+  const add = 'Add intermediate destination'
+  for (const action of [add, add, 'Move intermediate 1 down', 'edit', 'Remove intermediate 2']) {
+    submit()
+    if (action === 'edit') edit('Intermediate 1 longitude', '4,5')
+    else fireEvent.click(view.getByRole('button', { name: action }))
+    expect(post.mock.lastCall?.[0].signal?.aborted).toBe(true)
+    await act(async () => { finish() })
+    expect(view.queryByText('Check the approach.')).toBeNull()
+    if (action === add) {
+      const i = post.mock.calls.length
+      edit(`Intermediate ${i} latitude`, String(i))
+      edit(`Intermediate ${i} longitude`, '0')
+    }
+  }
+})
