@@ -504,6 +504,23 @@ jobs:
             go test -tags valhalla -race -count=1 -p 1 -v ./internal/valhalla ./internal/accessstore 2>&1 | tee "$log"
           if grep -q -- '--- SKIP' "$log"; then echo '::error::a test skipped against Valhalla, so it measured nothing'; exit 1; fi
 
+      - name: Temporary D6 measurement
+        if: steps.scope.outputs.routing == 'true' && github.event_name == 'pull_request'
+        run: |
+          curl --retry 2 -fsS 'https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N57_00_E011_00_DEM/Copernicus_DSM_COG_10_N57_00_E011_00_DEM.tif' -o /tmp/d6.tif
+          echo '04cc37917e97648ef45f822971db8ca496ebbb1563f7d2ab10b695a35523bec3  /tmp/d6.tif' | sha256sum -c -
+          sudo apt-get install -y -qq libgdal-dev gdal-bin postgis
+          gdal_translate -of ENVI -ot Float32 /tmp/d6.tif /tmp/d6.bin
+          stat -c '%s %n' /tmp/d6.tif /tmp/d6.bin
+          psql -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE d6'
+          psql -v ON_ERROR_STOP=1 -d d6 -c 'CREATE EXTENSION postgis; CREATE EXTENSION postgis_raster'
+          raster2pgsql -s 4326 -t 128x128 -I -M -Y /tmp/d6.tif public.d6 | psql -q -v ON_ERROR_STOP=1 -d d6
+          cd service
+          cp go.mod /tmp/d6.mod
+          cp go.sum /tmp/d6.sum
+          go get -modfile=/tmp/d6.mod github.com/airbusgeo/godal@v0.0.19
+          TURFGPS_TEST_VALHALLA_URL=http://127.0.0.1:8002 go test -modfile=/tmp/d6.mod -tags valhalla,d6 -count=1 -run '^TestD6$' -v ./internal/valhalla
+
       - name: Valhalla logs
         if: always() && steps.scope.outputs.routing == 'true'
         run: docker logs valhalla 2>&1 || true
