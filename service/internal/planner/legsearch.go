@@ -20,8 +20,15 @@ func (b timeBudget) visitAllowance(deviation time.Duration) *big.Rat {
 // FR-050. Freeze the complete allocation before choosing any visits.
 func allocateLegs(available *big.Rat, durations []time.Duration) []big.Rat {
 	shares := make([]big.Rat, len(durations))
-	for i := range shares {
-		shares[i].Quo(available, big.NewRat(int64(len(durations)), 1))
+	var total time.Duration
+	for _, d := range durations {
+		total += d
+	}
+	// FR-051. As in the corridor search, stationary legs have no weight.
+	for i, d := range durations {
+		if d != 0 {
+			shares[i].Mul(available, big.NewRat(int64(d), int64(total)))
+		}
 	}
 	return shares
 }
