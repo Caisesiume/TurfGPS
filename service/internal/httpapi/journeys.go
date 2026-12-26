@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
@@ -359,6 +360,15 @@ func readJourneyRequest(w http.ResponseWriter, r *http.Request, forRecommendatio
 	if !hasOrigin || !hasDestination || !hasIntermediates {
 		http.Error(w, "a location names a latitude and a longitude", http.StatusBadRequest)
 
+		return planner.Request{}, false
+	}
+
+	// Match planner.validPoint before a recommendation session opens.
+	outOfRange := func(p planner.Point) bool {
+		return p.Latitude < -90 || p.Latitude > 90 || p.Longitude < -180 || p.Longitude > 180
+	}
+	if outOfRange(origin) || outOfRange(destination) || slices.ContainsFunc(intermediates, outOfRange) {
+		http.Error(w, "a location is not a coordinate", http.StatusBadRequest)
 		return planner.Request{}, false
 	}
 
