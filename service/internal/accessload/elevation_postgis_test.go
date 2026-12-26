@@ -75,6 +75,27 @@ func TestElevationPublication(t *testing.T) {
 	if walk.Spans[0].Start.Metres == nil || *walk.Spans[0].Start.Metres != 0 || walk.Spans[1].End.Metres == nil || *walk.Spans[1].End.Metres != -3 || walk.Spans[2].End.Metres != nil {
 		t.Fatal(walk)
 	}
+	// All of these vertices fall outside publication b, despite coverage
+	// elsewhere. The requested release must remain identifiable on its own.
+	outside := []planner.WalkSpan{
+		{WayID: 7, From: pt(15.1), To: pt(15.2)},
+		{WayID: 8, From: pt(15.2), To: pt(15.3)},
+	}
+	other := site
+	other.Stop.At, other.Target = outside[0].From, outside[1].To
+	b, err := elevation.New(pool, strings.Repeat("b", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uncovered, err := b.ObserveWalk(ctx, other, outside)
+	if err != nil || uncovered.Site != other || uncovered.Manifest != strings.Repeat("b", 64) || len(uncovered.Spans) != 2 {
+		t.Fatal(uncovered, err)
+	}
+	for i, s := range uncovered.Spans {
+		if s.Span != outside[i] || s.Start.Metres != nil || s.End.Metres != nil || s.SameCell() || s.Start.Cell != (elevation.Cell{}) || s.End.Cell != (elevation.Cell{}) {
+			t.Fatal(i, s)
+		}
+	}
 	if _, err := pool.Exec(ctx, "DROP TABLE public.elevation_block"); err != nil {
 		t.Fatal(err)
 	}
