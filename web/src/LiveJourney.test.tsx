@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App'
+import LiveJourney from './LiveJourney'
+import SampleJourney from './SampleJourney'
 import { apiBaseUrl } from './api'
 
 afterEach(() => {
@@ -14,12 +16,15 @@ const report = {
   candidateLimitNotice: '',
 }
 
-async function setup(reply: () => Promise<Response>) {
+async function setup(reply: () => Promise<Response>, withSample = false) {
   const post = vi.fn<(options: RequestInit) => Promise<Response>>(reply)
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) =>
     url === `${apiBaseUrl}/recommendations` && init.method === 'POST' ? post(init) : new Response('Ready'))
-  render(<App />)
-  await screen.findByText('Ready')
+  if (withSample) render(<><LiveJourney /><SampleJourney /></>)
+  else {
+    render(<App />)
+    await screen.findByText('Ready')
+  }
   const view = within(screen.getByRole('region', { name: 'Real journey' }))
   const edit = (name: string, value: string) => fireEvent.change(view.getByLabelText(name), { target: { value } })
   const rank = () => fireEvent.click(view.getByLabelText('Use my attribute order'))
@@ -56,6 +61,49 @@ test('requires a chosen order and sends exact minutes and optional limits only o
   edit('Rank for Holy', '2')
   expect(view.queryByText('Check the approach.')).toBeNull()
   expect(view.queryByText(/manoeuvre times are estimates/i)).toBeNull()
+})
+
+test('compares live routes in service order and keeps the sample selection independent', async () => {
+  const { view, rank, submit } = await setup(async () => Response.json({
+    routes: [
+      [],
+      [{ zone: 1, additionalZones: [2, 3], notices: ['Shared approach.'] }, { zone: 3, notices: [] }],
+      report.routes[0],
+    ],
+    routeInfo: [
+      { stretch: false, zoneDataStale: false, additionalTimeSeconds: '0' },
+      { stretch: true, zoneDataStale: true, gain: [1, 2, 3], additionalTimeSeconds: '105' },
+      report.routeInfo[0],
+    ],
+    candidateLimitNotice: '',
+  }), true)
+  rank()
+  submit()
+  await view.findByText('No stops to review.')
+  const choices = within(view.getByRole('group', { name: 'Choose a route' }))
+  const empty = choices.getByRole('radio', { name: /Route 1 No stops Within limit .*journey: 0 s/, checked: true })
+  const stretch = choices.getByRole('radio', { name: /Route 2 3 zones Stretch route .*journey: 1 min 45 s/ })
+  const fitting = choices.getByRole('radio', { name: /Route 3 1 zone Within limit .*journey: 1 min 30 s/ })
+  expect(choices.getAllByRole('radio')).toEqual([empty, stretch, fitting])
+
+  const sample = within(screen.getByRole('region', { name: 'Sample journey' }))
+  fireEvent.change(sample.getByLabelText('Extra time in minutes'), { target: { value: '1.5' } })
+  fireEvent.click(sample.getByRole('button', { name: 'Compare routes' }))
+  const sampleChoice = await sample.findByRole('radio', { name: /Route 1/, checked: true })
+  expect(sampleChoice.getAttribute('name')).not.toBe(empty.getAttribute('name'))
+
+  fireEvent.click(stretch)
+  view.getByText('Shared approach.')
+  view.getByText(/Stretch route exceeds/)
+  view.getByText(/Zone data is stale/)
+  view.getByText('The extra time adds zones 1, 2, and 3.')
+  fireEvent.click(view.getByRole('button', { name: 'Next stop' }))
+  view.getByText('Stop 2 of 2')
+  fireEvent.click(fitting)
+  view.getByText('Stop 1 of 1')
+  view.getByText('Check the approach.')
+  expect(view.queryByText(/Stretch route exceeds|Zone data is stale|The extra time adds/)).toBeNull()
+  sample.getByRole('radio', { name: /Route 1/, checked: true })
 })
 
 test('rejects invalid numbers and hides error bodies, malformed reports and network details', async () => {
