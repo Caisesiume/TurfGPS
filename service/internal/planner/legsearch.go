@@ -96,11 +96,13 @@ func chooseLegVisits(ctx context.Context, shares []big.Rat, legs []int, stops []
 	}
 	var chosen []Stop
 	next := 0
+	// FR-052. Carry only unspent time forward, keeping the allocation intact.
+	remaining := new(big.Rat)
 	for leg := range shares {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		remaining := new(big.Rat).Set(&shares[leg])
+		remaining.Add(remaining, &shares[leg])
 		var options []option
 		for next < len(stops) && legs[next] == leg {
 			if err := ctx.Err(); err != nil {
