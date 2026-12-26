@@ -20,7 +20,7 @@ func TestElevationPublication(t *testing.T) {
  FROM (VALUES
  ('a',11,0.5,0),('a',12,0.25,-3),('a',13,0.5,-9999),('a',14,0.5,9),('a',14,0.5,-9999),
  ('a',15,0.5,'NaN'::float8),('a',16,0.5,'Infinity'::float8),('a',17,0.5,3),('a',17,0.5,5),
- ('b',11,0.5,99),('b',18,0.5,21)
+ ('b',11,0.5,99),('b',18,0.5,21),('a',19,0.5,'-Infinity'::float8)
  ) AS tiles(d,x,dx,z)`
 	if _, err := pool.Exec(ctx, fill); err != nil {
 		t.Fatal(err)
@@ -31,6 +31,7 @@ func TestElevationPublication(t *testing.T) {
 	}
 	pt := func(lon float64) planner.Point { return planner.Point{Longitude: lon, Latitude: 57.75} }
 	pts := []planner.Point{pt(12.1), pt(11.25), pt(11.27), pt(11.75), pt(12), pt(12.1), pt(12.5), pt(13.25), pt(14.25), pt(15.25), pt(16.25), pt(17.25), pt(18.25)}
+	pts = append(pts, pt(19.25))
 	got, err := reader.Read(ctx, pts)
 	if err != nil || len(got) != len(pts) {
 		t.Fatal(got, err)

@@ -116,7 +116,9 @@ func (r *Reader) Read(ctx context.Context, points []planner.Point) ([]Sample, er
 		}
 		last = n
 		s.Cell = cell
-		if height != nil && !math.IsNaN(*height) && !math.IsInf(*height, 0) {
+		// 32BF can saturate an infinite input to either finite endpoint.
+		// Neither endpoint is a measurement. NaN also fails this comparison.
+		if height != nil && math.Abs(*height) < math.MaxFloat32 {
 			s.Metres = height
 		}
 	}
