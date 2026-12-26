@@ -89,6 +89,49 @@ func TestServiceTagsStayOnTheirWay(t *testing.T) {
 	}
 }
 
+func TestWalkLevelEvidence(t *testing.T) {
+	t.Parallel()
+	for _, highway := range []string{"footway", "service", "residential"} {
+		want := map[string]string{
+			"highway": highway, "foot:forward": "yes", "access": "no", "surface": "wood",
+			"bridge": "yes", "bridge:structure": "beam", "tunnel": "", "covered": "no",
+			"indoor": "yes", "location": "underground", "cutting": "yes", "embankment": "left",
+			"layer": "?", "level::forward": "", "ele": "unknown",
+		}
+		input := maps.Clone(want)
+		input["name"] = "omitted"
+		b := roadBatch{}
+		if err := b.addWalk(osmpbf.Way{ID: 1, Tags: input}); err != nil {
+			t.Fatal(err)
+		}
+		if len(b.rows) != 1 || !maps.Equal(b.rows[0][1].(map[string]string), want) {
+			t.Fatalf("%s pedestrian evidence %v", highway, b.rows)
+		}
+		input["layer"] = "\xff"
+		if err := b.addWalk(osmpbf.Way{ID: 2, Tags: input}); err == nil {
+			t.Fatal("invalid layer encoding accepted")
+		}
+	}
+}
+
+func TestWalkBridgeExtract(t *testing.T) {
+	t.Parallel()
+	b := roadBatch{}
+	_, err := readFile("../valhalla/testdata/goteborg-inom-vallgraven.osm.pbf", nil, func(w osmpbf.Way) error {
+		if w.ID == 44500665 {
+			return b.addWalk(w)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"highway": "footway", "bridge": "yes", "bridge:name": "Brunnsparksbron", "layer": "1", "surface": "wood"}
+	if len(b.rows) != 1 || !maps.Equal(b.rows[0][1].(map[string]string), want) {
+		t.Fatalf("Brunnsparksbron evidence %v", b.rows)
+	}
+}
+
 func TestWalkSurfaceEvidence(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{

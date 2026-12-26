@@ -87,9 +87,14 @@ func TestStoppingPublication(t *testing.T) {
 	walk := planner.PedestrianPath{Edges: []planner.Edge{{WayID: pathA}, {WayID: pathB}, {WayID: private}, {WayID: pathA}, {WayID: missing}}}
 	checkWalk := func(load planner.AccessLoad) {
 		t.Helper()
-		raw, err := store.PedestrianWays(ctx, load, []int64{pathB})
+		const bridge = 44500665
+		raw, err := store.PedestrianWays(ctx, load, []int64{pathB, bridge})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if tags := raw.Ways[bridge].Tags; tags["bridge"] != "yes" || tags["bridge:name"] != "Brunnsparksbron" ||
+			tags["layer"] != "1" || tags["highway"] != "footway" || tags["surface"] != "wood" {
+			t.Fatalf("load %d Brunnsparksbron evidence %v", load.ID, tags)
 		}
 		tags := raw.Ways[pathB].Tags
 		if tags["surface"] != "paving_stones" || tags["footway:surface"] != "paving_stones" || tags["cycleway:surface"] != "paving_stones" {
