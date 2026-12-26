@@ -1,7 +1,8 @@
 # TurfGPS
 
-Work directly on one scoped change. No standing team, intake ceremony or assignment loop.
-Use the issue's acceptance criteria. Confirm behaviour in the current checkout.
+Use GPT-6.3 Astra (`gpt-6.3-astra`) for all work, including reviews. The coordinator explicitly selects the model and checks thread metadata. Workers rely on that selection. If unavailable, stop and report it. Never substitute another model.
+
+One primary thread coordinates. Run as many independent tasks concurrently as capacity permits, including across issues. Give each worker a narrow scope and the relevant references. Workers report to the coordinator and never spawn other workers. Keep each change scoped to its issue and verify behaviour in the current checkout.
 
 ## Find the relevant evidence
 
