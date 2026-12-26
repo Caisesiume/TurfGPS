@@ -118,6 +118,29 @@ func (t *Terrain) find(site planner.GroundSite, spans []planner.WalkSpan) *Clear
 	return nil
 }
 
+// MappedApproaches supplies recorded geometry only. The planner still
+// checks the engine trace, permissions, terrain and all walking costs.
+func (t *Terrain) MappedApproaches(ctx context.Context, site planner.GroundSite) ([]planner.MappedApproach, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if t == nil || t.load != site.Load {
+		return nil, errors.New("approach publication changed")
+	}
+	var out []planner.MappedApproach
+	for _, c := range t.paths[site] {
+		if c.Outbound.empty() || c.Return.empty() || !c.Outbound.Connected || !c.Return.Connected {
+			continue
+		}
+		a := planner.MappedApproach{Site: c.Site, Outbound: c.spans(), Return: make([]planner.WalkSpan, len(c.Return.Steps))}
+		for i, s := range c.Return.Steps {
+			a.Return[i] = s.Span
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
 // CheckWalkTerrain retains confirmed exclusions even if another check
 // is unresolved. The planner verifies distances, grade continuity,
 // thresholds and both routed traces independently.

@@ -148,6 +148,20 @@ func TestTerrainClearance(t *testing.T) {
 				query.Load.SHA256 = strings.Repeat("b", 64)
 			}
 			var check planner.CheckWalkTerrain = tr.CheckWalkTerrain
+			if tc == "complete" || tc == "missing return" || tc == "other stop" || tc == "no records" {
+				var provider planner.MappedWalkProvider = tr
+				links, err := provider.MappedApproaches(ctx, query)
+				if err != nil || (len(links) == 1) != (tc == "complete") {
+					t.Fatal(links, err)
+				}
+				if tc == "complete" {
+					if links[0].Site != site || links[0].Outbound[0] != ab || links[0].Return[0].From != c {
+						t.Fatal(links)
+					}
+					links[0].Outbound[0].WayID++
+					links[0].Return[0].WayID++
+				}
+			}
 			got, e := check(ctx, query, spans)
 			if tc == "cancel" || tc == "other map" {
 				if e == nil || got.Samples != nil || tc == "cancel" && !errors.Is(e, context.Canceled) {

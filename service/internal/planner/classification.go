@@ -83,6 +83,7 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 type AccessChecks struct {
 	routeWalks    bool
 	walkTerrain   CheckWalkTerrain
+	approaches    MappedWalkProvider
 	routeServices bool
 	ground        CheckGround
 	load          AccessLoad

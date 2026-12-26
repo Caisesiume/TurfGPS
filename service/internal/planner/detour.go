@@ -81,7 +81,7 @@ func (b DetourBase) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]
 		return nil, fmt.Errorf("%w: missing stopping way source", ErrAccessUnchecked)
 	}
 	if checks.routeWalks {
-		checks.Walk = b.routedWalk(checks.walkTerrain)
+		checks.Walk = b.routedWalk(checks.walkTerrain, checks.approaches)
 		checks.routeWalks = false
 	}
 	candidates, err := b.Promotion().ClassifyAccess(ctx, checks)
