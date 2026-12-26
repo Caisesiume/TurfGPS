@@ -36,19 +36,13 @@ func (r *Reader) ObserveWalk(ctx context.Context, site planner.GroundSite, spans
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
-	if site.Load.ID <= 0 || site.Load.SHA256 == "" || site.Stop.DrivingWayID <= 0 || site.ZoneID <= 0 || len(spans) == 0 || site.Stop.At == site.Target {
-		return empty, errors.New("missing site or walking path")
+	if err := validateWalk(site, spans); err != nil {
+		return empty, err
 	}
 	vertices := make([]planner.Point, len(spans)+1)
 	vertices[0] = site.Stop.At
 	for i, s := range spans {
-		if s.WayID <= 0 || s.From != vertices[i] || s.To == s.From {
-			return empty, errors.New("unidentified or disconnected walking stretch")
-		}
 		vertices[i+1] = s.To
-	}
-	if vertices[len(spans)] != site.Target {
-		return empty, errors.New("walk does not reach target")
 	}
 	samples, err := r.Read(ctx, vertices)
 	if err != nil {
@@ -62,4 +56,26 @@ func (r *Reader) ObserveWalk(ctx context.Context, site planner.GroundSite, spans
 		return empty, err
 	}
 	return out, nil
+}
+
+func validVertex(p planner.Point) bool {
+	return p.Longitude >= -180 && p.Longitude <= 180 && p.Latitude >= -90 && p.Latitude <= 90
+}
+
+func validateWalk(site planner.GroundSite, spans []planner.WalkSpan) error {
+	if site.Load.ID <= 0 || site.Load.SHA256 == "" || site.Stop.DrivingWayID <= 0 || site.ZoneID <= 0 ||
+		len(spans) == 0 || site.Stop.At == site.Target || !validVertex(site.Stop.At) {
+		return errors.New("missing site or walking path")
+	}
+	at := site.Stop.At
+	for _, s := range spans {
+		if s.WayID <= 0 || s.From != at || s.To == s.From || !validVertex(s.To) {
+			return errors.New("unidentified or disconnected walking stretch")
+		}
+		at = s.To
+	}
+	if at != site.Target {
+		return errors.New("walk does not reach target")
+	}
+	return nil
 }

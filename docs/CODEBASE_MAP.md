@@ -259,6 +259,11 @@ surface observations to routed spans. `planner.checkWalkProfile` accepts
 only independent `GroundGrade` records for the matching map load and
 directed stretch. See RD-104 and `TestRoutedWalkProfile`.
 
+**Ground surveys (#433).** `elevation.OpenSurvey` reads a small pinned
+[field survey](guides/elevation.md#independent-ground-surveys).
+`Survey.CheckWalkTerrain` provides grades only. It leaves access and
+terrain clearance unresolved. See `TestSurveyGrades`.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls
