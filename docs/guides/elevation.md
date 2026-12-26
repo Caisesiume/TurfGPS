@@ -116,3 +116,53 @@ reverse-only records leave grades unknown. The adapter reports the file
 digest, line and field record ID for each match. It supplies no evidence
 about surfaces, structures, barriers, connectivity or permission. Even
 complete survey coverage alone cannot establish a price.
+
+## Real ground coverage (#437)
+
+An offline probe measured the proximity of classified returns to mapped
+footways near Zürich on 2026-12-26. It reads a local projected LAS or LAZ
+tile with metre units and a small, trusted OSM XML extract. The probe
+keeps class 2 returns, excluding withheld and synthetic points. It divides
+each directed pair of adjacent nodes into equal intervals of at most one
+metre and counts observations within the chosen lateral radius. Each
+interval includes its start. The last also includes its end. These are
+diagnostic settings only.
+
+| Radius | Empty intervals of 659 | Stretches with gaps of 80 |
+|---|---:|---:|
+| 0.25 m | 43 | 13 |
+| 0.50 m | 36 | 9 |
+| 1.00 m | 27 | 7 |
+
+At 0.50 m, way 1196136438 from node 11099988883 to 11099988882 had
+returns near both ends but empty intervals 3 through 9 of 12 (zero-based).
+The coordinate transformation itself reports 1 m accuracy. Wider strips
+can include adjacent ground under a bridge or beyond a wall. Points may
+contribute to multiple stretches. The count cannot verify a path, its
+grade, its clearance or the cause of a gap. These are mapped ways, not
+validated walking routes. The tool emits no survey records.
+
+### Reproduction
+
+* Source © Federal Office of Topography swisstopo,
+  [swissSURFACE3D](https://www.swisstopo.admin.ch/en/height-model-swisssurface3d),
+  [2024 tile 2683-1247](https://data.geo.admin.ch/ch.swisstopo.swisssurface3d/swisssurface3d_2024_2683-1247/swisssurface3d_2024_2683-1247_2056_5728.copc.laz),
+  LV95 (EPSG:2056), LN02. The probe uses XY only.
+* Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+  from this [small bounding box](https://api.openstreetmap.org/api/0.6/map?bbox=8.5396,47.3751,8.5409,47.3759) with
+  `highway=footway`. The XML snapshot had SHA-256
+  `b53ee4b6c8cfa117afe322953a06d1d492331510b72550c74efe9ab1154d9b32`.
+  Live map content and response metadata can change. Keep the local XML
+  for repeat comparisons. Neither dataset is redistributed here.
+
+Use an isolated Python environment on the local builder (tested with
+Python 3.14.5). Save the downloads as `tile.laz` and `map.osm`.
+Use a small area within one tile. For other sources verify that the
+provider uses class 2 for ground. Memory scales with points inside the
+extract envelope. Keep these dependencies off the server.
+
+```sh
+python -m pip install -r tools/elevation/requirements.txt
+python -B -m unittest discover -s tools/elevation
+python tools/elevation/coverage_probe.py tile.laz 4e63984de2bd70632b6ddebd3a06de581b7edcb361d3ca14e0956746e5af546e map.osm --radius 0.5
+```
