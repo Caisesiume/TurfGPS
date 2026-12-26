@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App'
+import StopReview, { parse, Visits } from './StopReview'
 
 afterEach(() => {
   cleanup()
@@ -21,6 +22,101 @@ const result = {
   ],
   candidateLimitNotice: '',
 }
+
+// The wire value is decimal seconds for a signed 64-bit nanosecond count.
+const minNanos = -(1n << 63n)
+const maxNanos = ~minNanos
+const nanosPerSecond = 10n ** 9n
+const secondsPerMinute = 60n
+
+function wireSeconds(nanos: bigint) {
+  const magnitude = nanos < 0n ? -nanos : nanos
+  const digits = magnitude.toString().padStart(10, '0')
+  const fraction = digits.slice(-9).replace(/0+$/, '')
+  return (nanos < 0n ? '-' : '') + digits.slice(0, -9) + (fraction ? '.' + fraction : '')
+}
+
+const stops = result.routes.flat()
+const minutes = BigInt(stops.length)
+const remainder = BigInt(stops[0]!.zone)
+const saving = -(minutes * secondsPerMinute * nanosPerSecond + remainder)
+const shortSeconds = String(stops.length)
+const emptyRoute: typeof stops = []
+const zero = String(emptyRoute.length)
+const timed = {
+  ...result,
+  routeInfo: [
+    { stretch: false, zoneDataStale: false, additionalTimeSeconds: wireSeconds(saving) },
+    { stretch: true, zoneDataStale: false, additionalTimeSeconds: shortSeconds },
+  ],
+}
+
+test('whole-journey time follows the route across stops and clears for legacy reports', async () => {
+  render(<StopReview />)
+  open(JSON.stringify(timed))
+  const total = `Additional time for the whole journey: −${minutes} min ${wireSeconds(remainder)} s`
+  await screen.findByText(total)
+  fireEvent.click(screen.getByText('Next stop'))
+  screen.getByText(total)
+  fireEvent.change(screen.getByLabelText('Route'), { target: { value: '1' } })
+  expect(screen.queryByText(total)).toBeNull()
+  screen.getByText(`Additional time for the whole journey: ${shortSeconds} s`)
+  screen.getByText('Stretch route exceeds your additional-time limit.')
+  open(JSON.stringify(result))
+  await screen.findByText('Time-limit status unavailable in this report.')
+  expect(screen.queryByText(/Additional time for the whole journey/)).toBeNull()
+})
+
+test('service comparison shows each whole-journey time including zero with no stops', () => {
+  const report = parse(JSON.stringify({
+    ...timed,
+    routes: [emptyRoute, result.routes[1]],
+    routeInfo: [{ ...timed.routeInfo[0], additionalTimeSeconds: zero }, timed.routeInfo[1]],
+  }), 'service')
+  render(<Visits report={report} sample />)
+  screen.getByRole('radio', { name: new RegExp(`No stops.*whole journey: ${zero} s`) })
+  fireEvent.click(screen.getByRole('radio', { name: new RegExp(`Stretch route.*whole journey: ${shortSeconds} s`) }))
+  screen.getByText('Stretch route exceeds your additional-time limit.')
+})
+
+test.each([
+  null, Number(shortSeconds), '', `-${zero}`, `+${shortSeconds}`, `0${shortSeconds}`,
+  `.${shortSeconds}`, `${shortSeconds}.`, `${shortSeconds}.0`, `${shortSeconds}e${minutes}`,
+  ` ${shortSeconds}`, `${shortSeconds}\n`, `${wireSeconds(saving)}${shortSeconds}`,
+])(
+  'rejects malformed journey seconds %j', additionalTimeSeconds => {
+    const routeInfo = [timed.routeInfo[0], { ...timed.routeInfo[1], additionalTimeSeconds }]
+    const text = JSON.stringify({ ...result, routeInfo })
+    expect(() => parse(text)).toThrow('Unsupported report')
+    expect(() => parse(text, 'service')).toThrow('Unsupported report')
+  },
+)
+
+test.each([minNanos, maxNanos])('renders the exact signed duration boundary %s', nanos => {
+  const additionalTimeSeconds = wireSeconds(nanos)
+  const routeInfo = [{ stretch: false, zoneDataStale: false, additionalTimeSeconds }]
+  const text = JSON.stringify({ ...result, routes: [[]], routeInfo })
+  render(<Visits report={parse(text, 'service')} />)
+  // Recover the count from the visible units independently of the wire encoding.
+  const label = screen.getByText(/Additional time for the whole journey/).textContent!
+  const [, sign, mins, secs, fraction] = /^Additional time for the whole journey: (−?)(\d+) min (\d+)\.(\d{9}) s$/.exec(label)!
+  expect(BigInt(secs!)).toBeLessThan(secondsPerMinute)
+  const magnitude = (BigInt(mins!) * secondsPerMinute + BigInt(secs!)) * nanosPerSecond + BigInt(fraction!)
+  expect(sign ? -magnitude : magnitude).toBe(nanos)
+})
+
+const largestWhole = maxNanos / nanosPerSecond
+test.each([
+  wireSeconds(maxNanos + 1n), wireSeconds(minNanos - 1n), String(largestWhole + 1n),
+  String(largestWhole) + '0', shortSeconds.repeat(100_000),
+])(
+  'rejects out-of-range journey seconds %#', additionalTimeSeconds => {
+    const routeInfo = [{ stretch: false, zoneDataStale: false, additionalTimeSeconds }]
+    const text = JSON.stringify({ ...result, routes: [[]], routeInfo })
+    expect(() => parse(text)).toThrow('Unsupported report')
+    expect(() => parse(text, 'service')).toThrow('Unsupported report')
+  },
+)
 
 test('marks only stretch routes before and after selection', async () => {
   vi.stubGlobal('fetch', async () => new Response('ok'))

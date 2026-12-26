@@ -79,8 +79,9 @@ func TestStretchDisclosureFollowsSurvivingRoad(t *testing.T) {
 		var report struct {
 			Routes    [][]struct{ Zone int32 }
 			RouteInfo []struct {
-				Stretch *bool
-				Gain    []int32
+				AdditionalTimeSeconds string
+				Stretch               *bool
+				Gain                  []int32
 			}
 		}
 		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
@@ -91,10 +92,13 @@ func TestStretchDisclosureFollowsSurvivingRoad(t *testing.T) {
 		}
 		for i, visits := range report.Routes {
 			stretch := report.RouteInfo[i].Stretch
+			wantTime := limit
 			var want []int32
 			if len(visits) > 0 && visits[0].Zone == 8 {
 				want = []int32{8}
+				wantTime = ceiling
 			}
+			checkJourneySeconds(t, report.RouteInfo[i].AdditionalTimeSeconds, wantTime)
 			if !slices.Equal(report.RouteInfo[i].Gain, want) {
 				t.Fatalf("incorrect stretch gain: %s", &out)
 			}

@@ -1,8 +1,29 @@
 import { useRef, useState } from 'react'
 
 type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
-type RouteInfo = { stretch: boolean; gain?: number[]; zoneDataStale?: boolean }
+type RouteInfo = { stretch: boolean; gain?: number[]; zoneDataStale?: boolean; additionalTimeSeconds?: string }
 type Report = { routes: StopNotice[][]; routeInfo?: RouteInfo[]; candidateLimitNotice: string }
+
+function validSeconds(value: unknown) {
+  if (typeof value !== 'string' || value === '-0') return false
+  const match = /^(-?)(0|[1-9]\d{0,9})(?:\.(\d{0,8}[1-9]))?$/.exec(value)
+  if (!match) return false
+  // The grammar bounds the conversion. Reject any wrap in Go's signed time.Duration.
+  const [, sign, whole, fraction = ''] = match
+  const nanos = BigInt(`${sign}${whole}${fraction.padEnd(9, '0')}`)
+  return BigInt.asIntN(64, nanos) === nanos
+}
+
+function JourneyTime({ seconds }: { seconds?: string }) {
+  if (seconds === undefined) return null
+  const [integer, decimal] = seconds.replace(/^-/, '').split('.')
+  const whole = BigInt(integer!)
+  const minutes = whole / 60n
+  const fraction = decimal ? `.${decimal}` : ''
+  const duration = (seconds.startsWith('-') ? '−' : '') +
+    (minutes ? `${minutes} min ` : '') + `${whole % 60n}${fraction} s`
+  return <span className="block text-sm wrap-anywhere">Additional time for the whole journey: {duration}</span>
+}
 
 function explanations(report: Report) {
   const captures = report.routes.map(route =>
@@ -46,6 +67,7 @@ export function parse(text: string, source: 'file' | 'service' = 'file') {
     (report.routeInfo !== undefined && (!Array.isArray(report.routeInfo) ||
       report.routeInfo.length !== report.routes.length ||
       !report.routeInfo.every(info => typeof info?.stretch === 'boolean' &&
+        (info.additionalTimeSeconds === undefined || validSeconds(info.additionalTimeSeconds)) &&
         (typeof info.zoneDataStale === 'boolean' || (source === 'file' && info.zoneDataStale === undefined))))) ||
     (source === 'service' && !report.routeInfo)) {
     throw new Error('Unsupported report')
@@ -86,6 +108,7 @@ export function Visits({ report, sample = false }: { report: ReturnType<typeof p
                   <span className={report.routeInfo?.[i]?.stretch ? 'font-medium text-amber-900' : 'text-slate-600'}>
                     {report.routeInfo?.[i]?.stretch ? 'Stretch route' : 'Within limit'}
                   </span>
+                  <JourneyTime seconds={report.routeInfo?.[i]?.additionalTimeSeconds} />
                 </label>
               )
             })}
@@ -106,6 +129,7 @@ export function Visits({ report, sample = false }: { report: ReturnType<typeof p
         </label>
       )}
       <div aria-live="polite" aria-atomic="true" className="space-y-2">
+        {(!sample || report.routes.length === 1) && <JourneyTime seconds={report.routeInfo?.[route]?.additionalTimeSeconds} />}
         {report.routeInfo?.[route]?.zoneDataStale && (
           <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-950">Zone data is stale. Details may have changed.</p>
         )}

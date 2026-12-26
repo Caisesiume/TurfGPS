@@ -89,6 +89,9 @@ func (s Stop) ZoneIDs() []int32 {
 // Alternative is a journey alternative: the journey as it would be driven,
 // the Turf stops it holds, and the general route it is built on.
 type Alternative struct {
+	// JourneyTotal is the signed additional time checked at the offer boundary (FR-054).
+	JourneyTotal time.Duration
+
 	// Stretch is set at the offer boundary from the whole journey's
 	// assessed additional time, including deviation from the fastest road.
 	Stretch bool
