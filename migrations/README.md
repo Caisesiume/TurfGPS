@@ -11,6 +11,10 @@ and nothing here is compiled into the Go module.
 
 ## Files
 
+`0011_elevation.sql` installs the PostGIS raster extension and creates
+the empty elevation block store and GiST index. Rollback drops derived
+data and leaves the shared extension. See `docs/DEPLOYMENT.md` before use.
+
 `0010_pedestrian_way.sql` creates an empty lookup for pedestrian evidence
 (#419). No existing table is altered. Rehearse on a disposable copy before
 upgrading the loader as described in `docs/DEPLOYMENT.md`.

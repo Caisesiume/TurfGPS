@@ -127,7 +127,7 @@ Five units, deployed independently — four on one host, and the client on Verce
 | The client | `web/` | A directory of static files, deployed on Vercel rather than on the host |
 | The reverse proxy | — | Caddy, configured from `deploy/proxy/` |
 | The data plane | — | PostgreSQL with PostGIS, and Valhalla with its tiles, per `Architecture.md § D4` and `Architecture.md § D3` |
-| The elevation surface | — | Elevation data, held wherever `Architecture.md § D6` settles it — that decision is open, and this document does not anticipate it |
+| The elevation surface | — | The first D6 reader uses PostGIS raster. Production coverage and loading are still pending. |
 
 **The proxy is counted even though nothing in this repository builds it**, because three of the five rows share that property and deploying it is a deliberate act with configuration of its own. What decides a row is whether the unit has to be put in place and kept correct there, not whether a build produces it.
 
@@ -200,6 +200,18 @@ guarded file load below to publish revision 2 before using tag absence for
 direct access. Never relabel existing loads. Revision 1 omitted structure
 and level tags. A reader rolled back to revision 1 withholds generic stops
 on revision 2 loads until a compatible file load. No new DDL is needed.
+
+**Elevation observations (#427).** Migration 0011 requires the PostGIS
+raster package and permission to install `postgis_raster` in public.
+Rehearse after 0010 on a disposable copy. Verify the table and index names
+are unused on first installation. The migration creates an empty table.
+It installs no elevation data and enables no recommendations. The reader
+expects an independent SHA-256 manifest digest for a trusted collection
+of north-up, WGS84, in-database, single-band Float32 elevation blocks in
+metres of at most 128 by 128 pixels. Preserve native spacing and nodata.
+Do not treat unvalidated samples as ground height. Stop readers before
+rolling back 0011. Rollback drops the blocks and retains the extension.
+To restore, reapply the migration and reload the verified collection.
 
 **Pedestrian evidence (#419).** Rehearse and apply `0010_pedestrian_way.sql`
 after 0009 before upgrading the loader or readers. Check that the new table
