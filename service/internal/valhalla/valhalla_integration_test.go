@@ -34,7 +34,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Caisesiume/TurfGPS/service/internal/accessstore"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // testValhallaEnv names the engine under test. It is a test's input and never
@@ -172,17 +174,46 @@ func TestPedestrianPathOnPinnedTiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ends := range [][2]planner.Point{{westEnd, eastEnd}, {eastEnd, westEnd}} {
-		path, err := c.PedestrianPath(t.Context(), ends[0], ends[1])
-		if err != nil {
-			t.Fatal(err)
+	pool, err := pgxpool.New(t.Context(), requiredEnv(t, testDatabaseEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store, err := accessstore.New(pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load, err := store.CurrentLoad(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := c.TileIdentity(requiredEnv(t, testTileRecordEnv)).ExtractSHA256(t.Context())
+	if err != nil || digest != load.SHA256 {
+		t.Fatalf("tile publication %q %+v %v", digest, load, err)
+	}
+	trip, err := planner.TraceWalk(t.Context(), c, store, load, westEnd, eastEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := 0
+	for i, ends := range [][2]planner.Point{{westEnd, eastEnd}, {eastEnd, westEnd}} {
+		path := [2]planner.PedestrianPath{trip.Outbound, trip.Return}[i]
+		if path.RequestedFrom != ends[0] || path.RequestedTo != ends[1] {
+			t.Fatal("wrong walking request")
 		}
 		shape := joined(path.Edges)
 		found := false
 		for _, e := range path.Edges {
+			if index >= len(trip.Ways) || trip.Ways[index].WayID != e.WayID {
+				t.Fatal("lost pedestrian visit")
+			}
 			if e.WayID == 304998012 {
+				if got := trip.Ways[index]; !got.Checked || got.PedestriansBarred || got.AccessRestricted {
+					t.Fatalf("Kungsgatan %+v", got)
+				}
 				found = true
 			}
+			index++
 		}
 		if !found || len(shape) < 2 || metresFrom(ends[0], shape[:1]) >= metresFrom(ends[1], shape[:1]) {
 			t.Fatalf("missing directed pedestrian street for %v", ends)
@@ -192,6 +223,9 @@ func TestPedestrianPathOnPinnedTiles(t *testing.T) {
 				t.Fatalf("walk misses Kungsgatan at %v", p)
 			}
 		}
+	}
+	if index != len(trip.Ways) {
+		t.Fatal("extra pedestrian visit")
 	}
 }
 

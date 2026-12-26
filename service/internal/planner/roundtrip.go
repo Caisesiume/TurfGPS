@@ -1,0 +1,96 @@
+package planner
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
+)
+
+// WithPedestrianRoutes asks DetourBase to use the driving engine and
+// publication for walking too. A supplied Walk callback cannot substitute
+// a different geometry or grant access to the resulting evidence.
+func (checks AccessChecks) WithPedestrianRoutes() AccessChecks {
+	checks.routeWalks = true
+	checks.Walk = nil
+	return checks
+}
+
+// WalkTrace carries the actual two paths and the evidence in visit order.
+// It is neither a verified connection nor a price.
+type WalkTrace struct {
+	Outbound, Return PedestrianPath
+	Ways             []PedestrianWay
+}
+
+// TraceWalk checks each direction against one publication. The router can
+// reuse its buffers between calls. Keep the geometry that was checked.
+func TraceWalk(ctx context.Context, router PedestrianRouter, source PedestrianWaySource, load AccessLoad, from, to Point) (WalkTrace, error) {
+	if err := ctx.Err(); err != nil {
+		return WalkTrace{}, err
+	}
+	if router == nil || source == nil || load.ID <= 0 || load.SHA256 == "" || !validPoint(from) || !validPoint(to) || from == to {
+		return WalkTrace{}, fmt.Errorf("%w: incomplete walking request", ErrAccessUnchecked)
+	}
+	var trace WalkTrace
+	for _, path := range []*PedestrianPath{&trace.Outbound, &trace.Return} {
+		if err := ctx.Err(); err != nil {
+			return WalkTrace{}, err
+		}
+		p, err := router.PedestrianPath(ctx, from, to)
+		if err != nil {
+			return WalkTrace{}, fmt.Errorf("%w: walking route: %w", ErrAccessUnchecked, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return WalkTrace{}, err
+		}
+		if p.RequestedFrom != from || p.RequestedTo != to {
+			return WalkTrace{}, fmt.Errorf("%w: wrong pedestrian request", ErrAccessUnchecked)
+		}
+		shape, err := joinEdges(p.Edges)
+		if err != nil {
+			return WalkTrace{}, fmt.Errorf("%w: walking geometry: %w", ErrAccessUnchecked, err)
+		}
+		if shape[0] == shape[len(shape)-1] {
+			return WalkTrace{}, fmt.Errorf("%w: collapsed walking leg", ErrAccessUnchecked)
+		}
+		p.Edges = slices.Clone(p.Edges)
+		for i, e := range p.Edges {
+			p.Edges[i].Shape = slices.Clone(e.Shape)
+		}
+		ways, err := p.CheckWays(ctx, load, source)
+		if err != nil {
+			return WalkTrace{}, err
+		}
+		*path = p
+		trace.Ways = append(trace.Ways, ways...)
+		from, to = to, from
+	}
+	return trace, nil
+}
+
+func (b DetourBase) routedWalk() ValidateWalk {
+	return func(ctx context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
+		router, _ := b.planner.routing.(PedestrianRouter)
+		store, _ := b.planner.markings.(PedestrianWaySource)
+		target := Point{Latitude: z.Latitude, Longitude: z.Longitude}
+		trace, err := TraceWalk(ctx, router, store, b.load, pos.At, target)
+		if err != nil {
+			return nil, err
+		}
+		start, end := trace.Outbound.ends()
+		backStart, backEnd := trace.Return.ends()
+		link := &AccessConnection{From: pos, To: target, WalkStart: &start, WalkEnd: &end, Ways: trace.Ways,
+			Disconnected: backStart != end || backEnd != start}
+		// Geometry and way permissions alone establish neither terrain nor
+		// pedestrian connectivity. Do not manufacture a profile or a fallback.
+		return []AccessValidation{{Class: AccessUncertain, Connection: link}}, nil
+	}
+}
+
+// Only called on paths already checked by joinEdges.
+func (p PedestrianPath) ends() (Point, Point) {
+	last := p.Edges[len(p.Edges)-1].Shape
+	return p.Edges[0].Shape[0], last[len(last)-1]
+}
