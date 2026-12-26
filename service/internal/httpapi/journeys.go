@@ -61,6 +61,8 @@ type journeyRequest struct {
 	// RawMessage keeps the original number and distinguishes it from a
 	// quoted string. Absent and null both leave the pointer nil.
 	AdditionalTimeSeconds *json.RawMessage
+
+	preferences *recommendationPreferences
 }
 
 // wireLocation is a location as a request names it. Its axes are pointers for
@@ -72,13 +74,20 @@ type wireLocation struct {
 }
 
 func (r *journeyRequest) UnmarshalJSON(data []byte) error {
-	return decodeJourneyObject(data, map[string]any{
+	fields := map[string]any{
 		"origin":                  &r.Origin,
 		"intermediates":           &r.Intermediates,
 		"placed_stops":            &r.PlacedStops,
 		"destination":             &r.Destination,
 		"additional_time_seconds": &r.AdditionalTimeSeconds,
-	})
+	}
+	if p := r.preferences; p != nil {
+		fields["attribute_order"] = &p.order
+		fields["max_walk_metres"] = &p.distance
+		fields["max_gain_metres"] = &p.gain
+		fields["max_gradient"] = &p.gradient
+	}
+	return decodeJourneyObject(data, fields)
 }
 
 // After counts earlier intermediate destinations, with zero meaning
@@ -294,13 +303,16 @@ func decodeJourneyRequest(w http.ResponseWriter, r *http.Request) (planner.Reque
 	return readJourneyRequest(w, r, false)
 }
 
-func readJourneyRequest(w http.ResponseWriter, r *http.Request, reportTimeout bool) (planner.Request, bool) {
+func readJourneyRequest(w http.ResponseWriter, r *http.Request, forRecommendations bool) (planner.Request, bool) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJourneyRequestBytes))
 
 	var body journeyRequest
+	if forRecommendations {
+		body.preferences = &recommendationPreferences{}
+	}
 
 	if err := dec.Decode(&body); err != nil {
-		if reportTimeout && errors.Is(err, os.ErrDeadlineExceeded) {
+		if forRecommendations && errors.Is(err, os.ErrDeadlineExceeded) {
 			http.Error(w, "journey upload timed out", http.StatusRequestTimeout)
 			return planner.Request{}, false
 		}
@@ -317,7 +329,7 @@ func readJourneyRequest(w http.ResponseWriter, r *http.Request, reportTimeout bo
 	}
 
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		if reportTimeout && errors.Is(err, os.ErrDeadlineExceeded) {
+		if forRecommendations && errors.Is(err, os.ErrDeadlineExceeded) {
 			http.Error(w, "journey upload timed out", http.StatusRequestTimeout)
 			return planner.Request{}, false
 		}
@@ -374,13 +386,20 @@ func readJourneyRequest(w http.ResponseWriter, r *http.Request, reportTimeout bo
 		return planner.Request{}, false
 	}
 
-	return planner.Request{
+	req := planner.Request{
 		Origin:              origin,
 		Intermediates:       intermediates,
 		PlacedStops:         placements,
 		Destination:         destination,
 		AdditionalTimeLimit: limit,
-	}, true
+	}
+	if body.preferences != nil {
+		if err := body.preferences.apply(&req); err != nil {
+			http.Error(w, "invalid recommendation preferences", http.StatusBadRequest)
+			return planner.Request{}, false
+		}
+	}
+	return req, true
 }
 
 func encodeJourney(j planner.Journey) journeyResponse {

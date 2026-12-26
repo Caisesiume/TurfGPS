@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"mime"
 	"net/http"
@@ -11,7 +12,58 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
-// RecommendationSession binds server-owned evidence and preferences for a
+// Raw messages distinguish omission from an explicit null.
+type recommendationPreferences struct {
+	order, distance, gain, gradient json.RawMessage
+}
+
+func (p recommendationPreferences) apply(req *planner.Request) error {
+	if p.order != nil {
+		if err := json.Unmarshal(p.order, &req.AttributeOrder); err != nil {
+			return err
+		}
+		if err := planner.ValidateAttributeOrder(req.AttributeOrder); err != nil {
+			return err
+		}
+	}
+	set := func(raw json.RawMessage, with func(float64) (planner.WalkingLimit, error)) error {
+		if raw == nil {
+			return nil
+		}
+		var value *float64
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		if value == nil {
+			return errors.New("null walking limit")
+		}
+		// A negative number can round to -0 before the planner checks it.
+		if *value == 0 && raw[0] == '-' {
+			mantissa := raw
+			if i := bytes.IndexAny(raw, "eE"); i >= 0 {
+				mantissa = raw[:i]
+			}
+			if bytes.ContainsAny(mantissa, "123456789") {
+				return errors.New("negative walking limit")
+			}
+		}
+		limit, err := with(*value)
+		if err != nil {
+			return err
+		}
+		req.MaximumWalk = limit
+		return nil
+	}
+	if err := set(p.distance, planner.NewWalkingLimit); err != nil {
+		return err
+	}
+	if err := set(p.gain, req.MaximumWalk.WithMaximumGain); err != nil {
+		return err
+	}
+	return set(p.gradient, req.MaximumWalk.WithMaximumGradient)
+}
+
+// RecommendationSession binds server-owned evidence and weights for a
 // single search. The HTTP client supplies neither eligibility nor prices.
 type RecommendationSession struct {
 	Planner  *planner.Planner
@@ -28,6 +80,9 @@ type OpenRecommendations func(context.Context, planner.Request) (RecommendationS
 func WithRecommendations(open OpenRecommendations) Option {
 	return func(o *options) { o.recommendations = open }
 }
+
+// ErrOrderRequired lets a provider require an explicit player order.
+var ErrOrderRequired = errors.New("attribute_order is required")
 
 var errWarning = errors.New("stop reports cannot convey private route warnings")
 
@@ -87,6 +142,10 @@ func recommendations(open OpenRecommendations, timeout time.Duration) http.Handl
 			return
 		}
 		session, err := open(ctx, req)
+		if errors.Is(err, ErrOrderRequired) {
+			http.Error(w, ErrOrderRequired.Error(), http.StatusBadRequest)
+			return
+		}
 		var body []byte
 		ready := err == nil && session.Planner != nil && session.Evaluate != nil && session.Ranking.Valid()
 		if ready && ctx.Err() == nil {

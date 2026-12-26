@@ -18,19 +18,32 @@ type AttributeRanking struct {
 	origin      string
 }
 
+// ValidateAttributeOrder requires every supported attribute exactly once.
+func ValidateAttributeOrder(order []int16) error {
+	// SPECIFICATION.md § Zone attributes and user-defined value.
+	ids := [...]int16{3, 6, 8, 9, 13, 14, 15, 16, 21, 22, 23}
+	if len(order) != len(ids) {
+		return errors.New("incomplete attribute order")
+	}
+	for i, id := range order {
+		if !slices.Contains(ids[:], id) || slices.Contains(order[:i], id) {
+			return errors.New("unknown or repeated attribute")
+		}
+	}
+	return nil
+}
+
 // NewAttributeRanking pairs a complete preference order with the deployment's
 // configured curve (CalculationSpecification.md § Proposed rank-to-weight curve).
 func NewAttributeRanking(order []int16, weights []float64, ordinary float64, origin string) (AttributeRanking, error) {
-	// SPECIFICATION.md § Zone attributes and user-defined value.
-	ids := [...]int16{3, 6, 8, 9, 13, 14, 15, 16, 21, 22, 23}
-	if len(order) != len(ids) || len(weights) != len(order) || !(ordinary > 0) || math.IsInf(ordinary, 0) || strings.TrimSpace(origin) == "" {
+	if err := ValidateAttributeOrder(order); err != nil {
+		return AttributeRanking{}, err
+	}
+	if len(weights) != len(order) || !(ordinary > 0) || math.IsInf(ordinary, 0) || strings.TrimSpace(origin) == "" {
 		return AttributeRanking{}, errors.New("incomplete attribute ranking, weight curve or origin")
 	}
 	prefs := make(AttributePreferences, len(order))
 	for i, id := range order {
-		if !slices.Contains(ids[:], id) || prefs[id] != 0 {
-			return AttributeRanking{}, errors.New("unknown or repeated attribute")
-		}
 		w := weights[i]
 		if !(w > ordinary) || math.IsInf(w, 0) || (i > 0 && w >= weights[i-1]) {
 			return AttributeRanking{}, errors.New("expected decreasing finite weights above the ordinary value")
