@@ -213,6 +213,14 @@ edge endpoints. Retrieve each direction independently. The planner still
 needs access, connectivity, endpoint and terrain evidence before pricing
 a walk. CI checks both directions on Kungsgatan using the pinned tiles.
 
+**Pedestrian way checks (#417).** `planner.PedestrianPath.CheckWays`
+requests each distinct way once per direction on the same publication.
+It returns FR-075 evidence in trace order, including repeated ways.
+RD-103 uses the RD-063 permission values for explicit `foot` tags.
+The classifier withholds unknown values, unresolved qualifiers and
+missing records. `usableWays` rejects a path with any such gap. A passing
+way check alone cannot establish or price a visit.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls

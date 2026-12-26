@@ -5451,3 +5451,21 @@ Interpretation: Yes, when explicitly mapped as surface parking and
 Rung:           n/a — Owner decision on accessibility classification.
 Affects:        SPECIFICATION.md § Direct road-access validation.
 ```
+
+## RD-103 — Can pedestrian permission override a general way restriction?
+
+```
+Date:           2026-12-26
+Decided-by:     The Owner on #417, relayed at
+                https://github.com/Caisesiume/TurfGPS/issues/417#issuecomment-8093251743
+Question:       How should an automatic walk handle a way with a general
+                restriction and explicit pedestrian permission?
+Interpretation: Explicit walking permission can override access=no.
+                Access marked private still blocks an automatic suggestion
+                even with foot=yes. A pedestrian prohibition always blocks
+                that path. Check both directions independently. Gates,
+                areas, structures, terrain, driving and stopping checks
+                continue to apply.
+Rung:           n/a — Owner decision on accessibility classification.
+Affects:        FR-075 and SPECIFICATION.md § Access-path validation.
+```
