@@ -89,24 +89,31 @@ func TestRecommendationHTTP(t *testing.T) {
 			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.RouteInfo) != len(got.Routes) || strings.Contains(rec.Body.String(), "latitude") {
 				t.Fatalf("bad report %d %s", rec.Code, rec.Body)
 			}
-			shared := false
+			shared, individual := false, false
 			for i, route := range got.Routes {
 				info := got.RouteInfo[i]
 				if info.ZoneDataStale == nil || *info.ZoneDataStale != stale {
 					t.Fatalf("lost currency (stale %v): %s", stale, rec.Body)
 				}
-				stretch := seconds == "540" && len(route) > 0
-				if info.Stretch != stretch || (stretch && !slices.Equal(info.Gain, []int32{1, 2, 3})) || (!stretch && len(info.Gain) > 0) {
+				// The cheaper independent walk already covers the first zone.
+				// Only the other captures are a gain from stretching.
+				group := len(route) == 1 && len(route[0].AdditionalZones) > 0
+				stretch := seconds == "540" && group
+				if info.Stretch != stretch || (stretch && !slices.Equal(info.Gain, []int32{2, 3})) || (!stretch && len(info.Gain) > 0) {
 					t.Fatalf("incorrect explanation %s", rec.Body)
 				}
 				for _, visit := range route {
 					if !slices.Equal(visit.Notices, []string{"We’re unsure whether you can stop here."}) {
 						t.Fatalf("missing service warning: %s", rec.Body)
 					}
-					shared = shared || len(visit.AdditionalZones) > 0
+					if len(route) != 1 || visit.Zone != 1 || (group && !slices.Equal(visit.AdditionalZones, []int32{2, 3})) {
+						t.Fatalf("unexpected walk: %s", rec.Body)
+					}
+					shared = shared || group
+					individual = individual || !group
 				}
 			}
-			if len(got.Routes) == 0 || shared != (seconds != "0.1") {
+			if len(got.Routes) == 0 || shared != (seconds != "0.1") || individual != (seconds == "540") {
 				t.Fatalf("unexpected captures %s", rec.Body)
 			}
 		}

@@ -82,7 +82,9 @@ func priceGroups(ctx context.Context, candidates []DetourCandidate, groups []Wal
 		if left >= 0 {
 			continue
 		}
-		for _, id := range group.zones {
+		shared.individuals = make([]DetourCandidate, len(group.zones))
+		for i, id := range group.zones {
+			shared.individuals[i] = selected[id]
 			delete(selected, id)
 		}
 		selected[group.zones[0]] = shared

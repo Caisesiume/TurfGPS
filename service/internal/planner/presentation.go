@@ -80,18 +80,23 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 			}
 		}
 	}
+	originals := make([][]DetourCandidate, len(batch))
 	alternatives, err := p.buildAlternatives(ctx, load, bases, func(ctx context.Context, i int, _ Journey) ([]Stop, error) {
 		base := DetourBase{planner: p, load: load, road: &batch[i]}
 		candidates, err := evaluate(ctx, base)
 		if err != nil {
 			return nil, err
 		}
-		return base.admittedStops(candidates)
+		stops, err := base.admittedStops(candidates)
+		if err == nil {
+			originals[i] = independentCandidates(candidates)
+		}
+		return stops, err
 	})
 	if err != nil {
 		return err
 	}
-	assessed, err := budget.assess(ctx, alternatives)
+	assessed, err := budget.assessWithFallback(ctx, alternatives, batch, originals)
 	if err != nil {
 		return err
 	}
