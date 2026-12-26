@@ -11,6 +11,17 @@ import (
 	"testing"
 )
 
+func TestLatitudeBands(t *testing.T) {
+	t.Parallel()
+	for north, want := range map[int]int{0: 3600, 49: 3600, 50: 2400, 59: 2400, 60: 1800, 69: 1800, 70: 1200, 79: 1200, 80: 720, 84: 720, 85: 360, 89: 360} {
+		for _, south := range []int{north, -north - 1} {
+			if got := (tile{south: south}).columns(); got != want {
+				t.Errorf("south edge %d width %d want %d", south, got, want)
+			}
+		}
+	}
+}
+
 func TestElevationManifest(t *testing.T) {
 	t.Parallel()
 	line := strings.Repeat("a", 64) + "  Copernicus_DSM_COG_10_N57_00_E011_00_DEM.tif"

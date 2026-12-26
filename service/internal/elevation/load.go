@@ -28,6 +28,30 @@ type tile struct {
 	west, south  int
 }
 
+// The file name gives the southern edge. Use the edge nearer the
+// equator for the absolute latitude band, so S50 pairs with N49.
+// https://copernicus-dem-30m.s3.amazonaws.com/readme.html (GLO-30 Public).
+func (t tile) columns() int {
+	latitude := t.south
+	if latitude < 0 {
+		latitude = -latitude - 1
+	}
+	switch {
+	case latitude < 50:
+		return 3600
+	case latitude < 60:
+		return 2400
+	case latitude < 70:
+		return 1800
+	case latitude < 80:
+		return 1200
+	case latitude < 85:
+		return 720
+	default:
+		return 360
+	}
+}
+
 var entry = regexp.MustCompile(`^([a-f0-9]{64})  (Copernicus_DSM_COG_10_([NS])([0-9]{2})_00_([EW])([0-9]{3})_00_DEM\.tif)$`)
 
 func parseManifest(data []byte) ([]tile, error) {
@@ -130,7 +154,7 @@ func Load(ctx context.Context, pool *pgxpool.Pool, path, digest string) (int64, 
 			return 0, err
 		}
 		var blocks, expected int64
-		if err := tx.QueryRow(ctx, insertTile, raw, f.west, f.south, digest).Scan(&blocks, &expected); err != nil {
+		if err := tx.QueryRow(ctx, insertTile, raw, f.west, f.south, digest, f.columns()).Scan(&blocks, &expected); err != nil {
 			return 0, fmt.Errorf("loading %s: %w", f.name, err)
 		}
 		if blocks == 0 || blocks != expected {
@@ -153,7 +177,7 @@ WITH decoded AS MATERIALIZED (
 ), valid AS MATERIALIZED (
  SELECT r FROM decoded
  WHERE ST_SRID(r)=4326 AND ST_NumBands(r)=1 AND ST_BandPixelType(r,1)='32BF'
-   AND ST_Width(r) IN (3600,2400,1800,1200,720,360) AND ST_Height(r)=3600
+   AND ST_Width(r)=$5::int AND ST_Height(r)=3600
    AND ST_SkewX(r)=0 AND ST_SkewY(r)=0
    -- One binary64 epsilon over the full degree. The public N57 E011
    -- pixel width is one representable step below the reciprocal of 2400.

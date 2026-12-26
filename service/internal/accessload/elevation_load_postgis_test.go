@@ -92,6 +92,9 @@ func TestOfflineElevation(t *testing.T) {
 		t.Fatalf("seam %+v %v", values, err)
 	}
 	// Match the native pixel width observed in the public N57 E011 tile.
+	if _, _, err := load(makeTile(57, 360, 7)); err == nil || !strings.Contains(err.Error(), "invalid grid") {
+		t.Fatalf("polar resolution at N57: %v", err)
+	}
 	if _, n, err := load(makeTile(57, 2400, 7)); err != nil || n != 551 {
 		t.Fatalf("native rounding: %d %v", n, err)
 	}
