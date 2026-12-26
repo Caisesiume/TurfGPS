@@ -201,6 +201,16 @@ direct access. Never relabel existing loads. Revision 1 omitted structure
 and level tags. A reader rolled back to revision 1 withholds generic stops
 on revision 2 loads until a compatible file load. No new DDL is needed.
 
+**Pedestrian evidence (#419).** Rehearse and apply `0010_pedestrian_way.sql`
+after 0009 before upgrading the loader or readers. Check that the new table
+name is unused on first installation. It starts empty. Budget staging and
+permanent database space for all mapped highways, including footpaths.
+Run a guarded file reload and check the reported `pedestrian_ways` count.
+Keep recommendations disabled pending the other walking checks. To roll
+back, stop the new readers and loader before running
+`0010_pedestrian_way.down.sql`. This drops derived evidence. Reapply and
+reload the file to restore it.
+
 **The act, in order.** Each step starts only once the one before it has succeeded.
 
 1. **Fix the file.** The `.osm.pbf` file is copied once, into a directory of the act's own. The SHA-256 is computed from the copy, not from its source, the copy is renamed to that SHA-256 as 64 lower-case hexadecimal digits followed by `.osm.pbf`, and its write permission is removed. That path is the **act's file**, and it is the only file the act reads from here on: the act derives it here and passes it to steps 2 and 3, and no later step is given a path by hand. From the SHA-256 comes the **tile stamp**: the SHA-256's first 16 hexadecimal digits, read as an unsigned 64-bit integer. A file whose stamp is zero cannot be served, because the engine omits a zero stamp from what it reports ([`serializers.cc:120`](https://github.com/valhalla/valhalla/blob/3.9.1/src/tyr/serializers.cc#L120)).

@@ -839,6 +839,16 @@ The migration, the loader and the check are #255's: `migrations/0003_access_mark
 | `access_area` | area feature carrying any of the twelve access keys | `osm_type char(1)` and `osm_id bigint`, the primary key · `geom geography(MultiPolygon, 4326)` · `marked boolean`, generated |
 | `osm_extract_load` | load of an extract | `extract_sha256` · `classification_revision text`, the access rules used for the load (`NULL` for legacy loads, `migrations/0007_access_classification.sql`) · the extract's own timestamp where its header carries one · `loaded_at` · each table's row count, and the count of features in the extract that table takes, for `access_way` the ways whose line was built and for `access_area` the areas read whole and drawn · `areas_skipped` and `ways_skipped`, the features the load skipped (ADR-0009, `migrations/0005_access_load_skips.sql`) · `current boolean`, true on exactly one row |
 
+**Pedestrian ways (#419).** Migration 0010 adds `pedestrian_way`, keyed by
+OSM way ID. The third file pass stages the highway value and every tag
+with a foot or access component, including qualified and malformed spellings
+recognised by RD-103. Ways without a speed or permission tag still need a
+row. The loader publishes these batches in the guarded swap. An access-only
+load clears them. Each trace uses a single query that checks the current
+publication ID, digest and classification revision. A missing row on that
+publication remains unchecked. The planner classifies the raw permissions
+in visit order. This lookup supplies no gate, area or terrain evidence.
+
 **Stopping ways (#399).** `stopping_way` is separate from the marking tables.
 Its primary key is the resolved OSM way ID. A way with a highway key and
 a base, forward or backward speed key contributes its highway, motorroad,

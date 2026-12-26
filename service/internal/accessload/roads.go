@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// LoadFile stages stopping evidence during the last digest-checked pass.
+// LoadFile stages stopping and walking evidence during the last digest-checked pass.
 // The access-only Load API clears that evidence on a new publication.
 func LoadFile(ctx context.Context, pool *pgxpool.Pool, path string, margin *SkipMargin, log *slog.Logger) (Record, error) {
 	return load(ctx, pool, nil, path, margin, log)
@@ -27,21 +27,33 @@ type roadBatch struct {
 	copyRows func([][]any) (int64, error)
 }
 
-func stageRoads(ctx context.Context, tx pgx.Tx, path string, log *slog.Logger) (*Extract, int64, error) {
-	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE staged_stopping_way (way_id bigint NOT NULL, tags jsonb NOT NULL) ON COMMIT DROP`); err != nil {
-		return nil, 0, err
+func stageRoads(ctx context.Context, tx pgx.Tx, path string, log *slog.Logger) (*Extract, int64, int64, error) {
+	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE staged_stopping_way (way_id bigint NOT NULL, tags jsonb NOT NULL) ON COMMIT DROP;
+CREATE TEMP TABLE staged_pedestrian_way (LIKE pg_temp.staged_stopping_way) ON COMMIT DROP`); err != nil {
+		return nil, 0, 0, err
 	}
-	batch := roadBatch{copyRows: func(rows [][]any) (int64, error) {
-		return tx.CopyFrom(ctx, pgx.Identifier{"pg_temp", "staged_stopping_way"}, []string{"way_id", "tags"}, pgx.CopyFromRows(rows))
-	}}
-	ex, err := readFile(path, log, batch.add)
+	newBatch := func(name string) roadBatch {
+		return roadBatch{copyRows: func(rows [][]any) (int64, error) {
+			return tx.CopyFrom(ctx, pgx.Identifier{"pg_temp", name}, []string{"way_id", "tags"}, pgx.CopyFromRows(rows))
+		}}
+	}
+	stops, walks := newBatch("staged_stopping_way"), newBatch("staged_pedestrian_way")
+	ex, err := readFile(path, log, func(w osmpbf.Way) error {
+		if err := stops.add(w); err != nil {
+			return err
+		}
+		return walks.addWalk(w)
+	})
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
-	if err := batch.flush(); err != nil {
-		return nil, 0, err
+	if err := stops.flush(); err != nil {
+		return nil, 0, 0, err
 	}
-	return ex, batch.count, nil
+	if err := walks.flush(); err != nil {
+		return nil, 0, 0, err
+	}
+	return ex, stops.count, walks.count, nil
 }
 
 // Preserve the key families consumed by StoppingRoadFromWay and the
@@ -77,7 +89,32 @@ func (b *roadBatch) add(w osmpbf.Way) error {
 		}
 		tags[key] = value
 	}
-	b.rows = append(b.rows, []any{w.ID, tags})
+	return b.queue(w.ID, tags)
+}
+
+// Paths without speed or access tags still need a positive way lookup.
+func (b *roadBatch) addWalk(w osmpbf.Way) error {
+	if _, highway := w.Tags["highway"]; !highway {
+		return nil
+	}
+	tags := make(map[string]string)
+	for key, value := range w.Tags {
+		if !utf8.ValidString(key) {
+			return errors.New("invalid UTF-8 in pedestrian way key")
+		}
+		if key != "highway" && !osmpbf.PedestrianTag(key) {
+			continue
+		}
+		if !utf8.ValidString(value) {
+			return errors.New("invalid UTF-8 in pedestrian evidence")
+		}
+		tags[key] = value
+	}
+	return b.queue(w.ID, tags)
+}
+
+func (b *roadBatch) queue(id int64, tags map[string]string) error {
+	b.rows = append(b.rows, []any{id, tags})
 	b.count++
 	if len(b.rows) == roadBatchSize {
 		return b.flush()
@@ -94,7 +131,7 @@ func (b *roadBatch) flush() error {
 		return err
 	}
 	if n != int64(len(b.rows)) {
-		return fmt.Errorf("staged %d of %d stopping ways", n, len(b.rows))
+		return fmt.Errorf("staged %d of %d ways", n, len(b.rows))
 	}
 	clear(b.rows)
 	b.rows = b.rows[:0]

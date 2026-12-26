@@ -13,7 +13,7 @@ import (
 
 // Record is what one load wrote.
 type Record struct {
-	StoppingWays                               int64
+	StoppingWays, PedestrianWays               int64
 	ID                                         int64
 	SHA256                                     string
 	WayRows, BarrierRows, AreaRows             int64
@@ -136,7 +136,7 @@ func column(key string) string {
 // load as current. The axis order is named: ST_MakePoint takes longitude, then
 // latitude.
 const (
-	truncateFeatures = `TRUNCATE public.access_way_exit, public.access_barrier_way, public.access_area, public.access_barrier, public.access_way, public.stopping_way`
+	truncateFeatures = `TRUNCATE public.access_way_exit, public.access_barrier_way, public.access_area, public.access_barrier, public.access_way, public.stopping_way, public.pedestrian_way`
 
 	insertWays = `
 INSERT INTO public.access_way (way_id, ` + keyColumns + `, geom, nodes)
@@ -264,11 +264,11 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var roads int64
+	var roads, walks int64
 	if ex == nil {
-		ex, roads, err = stageRoads(ctx, tx, path, log)
+		ex, roads, walks, err = stageRoads(ctx, tx, path, log)
 		if err != nil {
-			return Record{}, fmt.Errorf("staging stopping ways: %w", err)
+			return Record{}, fmt.Errorf("staging stopping and pedestrian ways: %w", err)
 		}
 	}
 
@@ -375,6 +375,18 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 		rec.StoppingWays = tag.RowsAffected()
 		if rec.StoppingWays != roads {
 			return Record{}, fmt.Errorf("stopping ways: %d read, %d written", roads, rec.StoppingWays)
+		}
+	}
+
+	if walks > 0 {
+		tag, err := tx.Exec(ctx, `INSERT INTO public.pedestrian_way (way_id,load_id,tags)
+			SELECT way_id,$1,tags FROM pg_temp.staged_pedestrian_way`, rec.ID)
+		if err != nil {
+			return Record{}, fmt.Errorf("publishing pedestrian ways: %w", err)
+		}
+		rec.PedestrianWays = tag.RowsAffected()
+		if rec.PedestrianWays != walks {
+			return Record{}, fmt.Errorf("pedestrian ways: %d read, %d written", walks, rec.PedestrianWays)
 		}
 	}
 

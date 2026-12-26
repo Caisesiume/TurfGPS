@@ -27,7 +27,7 @@ func TestStoppingPublication(t *testing.T) {
 			t.Fatal(err)
 		}
 		load, err := store.CurrentLoad(ctx)
-		if err != nil || load.ID != rec.ID || load.SHA256 != rec.SHA256 || rec.StoppingWays == 0 {
+		if err != nil || load.ID != rec.ID || load.SHA256 != rec.SHA256 || rec.StoppingWays == 0 || rec.PedestrianWays <= rec.StoppingWays {
 			t.Fatalf("publication %+v, %+v, %v", load, rec, err)
 		}
 		return load
@@ -75,7 +75,24 @@ func TestStoppingPublication(t *testing.T) {
 			}
 		}
 	}
+	const pathA, pathB, private, missing = 246569602, 976609118, 9000000000000001362, 9223372036854775807
+	walk := planner.PedestrianPath{Edges: []planner.Edge{{WayID: pathA}, {WayID: pathB}, {WayID: private}, {WayID: pathA}, {WayID: missing}}}
+	checkWalk := func(load planner.AccessLoad) {
+		t.Helper()
+		got, err := walk.CheckWays(ctx, load, store)
+		if err != nil || len(got) != 5 ||
+			got[0] != (planner.PedestrianWay{WayID: pathA, Checked: true}) ||
+			got[1] != (planner.PedestrianWay{WayID: pathB, Checked: true}) ||
+			got[2] != (planner.PedestrianWay{WayID: private, Checked: true, AccessRestricted: true}) ||
+			got[3] != got[0] || got[4] != (planner.PedestrianWay{WayID: missing}) {
+			t.Fatalf("pedestrian evidence %+v %v", got, err)
+		}
+	}
 	check(first)
+	checkWalk(first)
+	if _, err := store.PedestrianWays(ctx, planner.AccessLoad{ID: first.ID, SHA256: strings.Repeat("0", 64)}, []int64{pathA}); !errors.Is(err, accessstore.ErrNoCurrentLoad) {
+		t.Fatalf("pedestrian digest: %v", err)
+	}
 	w, err := store.StoppingWay(ctx, first, 9223372036854775807)
 	if err != nil || w.LevelTagsComplete || w.ID != 9223372036854775807 || len(w.Tags) != 0 {
 		t.Fatalf("missing way %+v %v", w, err)
@@ -83,16 +100,19 @@ func TestStoppingPublication(t *testing.T) {
 	if _, err := store.StoppingWay(ctx, planner.AccessLoad{ID: first.ID, SHA256: strings.Repeat("0", 64)}, ordinary); !errors.Is(err, accessstore.ErrNoCurrentLoad) {
 		t.Fatalf("wrong digest: %v", err)
 	}
-	// Fail after retirement and before commit. Both old roads must survive.
-	if _, err := pool.Exec(ctx, `ALTER TABLE public.stopping_way ADD CONSTRAINT fail_reload CHECK (load_id=`+fmt.Sprint(first.ID)+`)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadFile(ctx, pool, path, &SkipMargin{Origin: "fixture"}, nil); err == nil || !strings.Contains(err.Error(), "fail_reload") {
-		t.Fatalf("expected insert refusal: %v", err)
-	}
-	check(first)
-	if _, err := pool.Exec(ctx, `ALTER TABLE public.stopping_way DROP CONSTRAINT fail_reload`); err != nil {
-		t.Fatal(err)
+	// Fail each insert after retirement. Both old evidence sets must survive.
+	for _, table := range []string{"public.stopping_way", "public.pedestrian_way"} {
+		if _, err := pool.Exec(ctx, `ALTER TABLE `+table+` ADD CONSTRAINT fail_reload CHECK (load_id=`+fmt.Sprint(first.ID)+`)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadFile(ctx, pool, path, &SkipMargin{Origin: "fixture"}, nil); err == nil || !strings.Contains(err.Error(), "fail_reload") {
+			t.Fatalf("expected %s insert refusal: %v", table, err)
+		}
+		check(first)
+		checkWalk(first)
+		if _, err := pool.Exec(ctx, `ALTER TABLE `+table+` DROP CONSTRAINT fail_reload`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	second := publish()
 	if second.ID == first.ID || second.SHA256 != first.SHA256 {
@@ -102,6 +122,10 @@ func TestStoppingPublication(t *testing.T) {
 		t.Fatalf("stale publication: %v", err)
 	}
 	check(second)
+	checkWalk(second)
+	if _, err := store.PedestrianWays(ctx, first, []int64{pathA}); !errors.Is(err, accessstore.ErrNoCurrentLoad) {
+		t.Fatalf("stale pedestrian publication: %v", err)
+	}
 	// Revision 1 supports the service access check only. Neither an
 	// older nor an unknown revision proves absent vertical tags.
 	for revision, want := range map[int]planner.StopRestriction{1: planner.NoRestrictionRecorded, 3: 0} {
@@ -120,5 +144,23 @@ func TestStoppingPublication(t *testing.T) {
 	legacy, err := store.StoppingWay(ctx, second, 48425048)
 	if err != nil || legacy.LevelTagsComplete || legacy.ServiceRestriction != 0 {
 		t.Fatalf("legacy service evidence %+v %v", legacy, err)
+	}
+	// An access-only publication of the same PBF has no walking evidence.
+	ex, err := ReadFile(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := Load(ctx, pool, ex, &SkipMargin{Origin: "fixture"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := planner.AccessLoad{ID: rec.ID, SHA256: rec.SHA256}
+	batch, err := store.PedestrianWays(ctx, load, []int64{pathA, private})
+	if err != nil || batch.Load != load || len(batch.Ways) != 0 {
+		t.Fatalf("expected no pedestrian evidence %+v %v", batch, err)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM public.pedestrian_way`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("stale rows %d %v", count, err)
 	}
 }
