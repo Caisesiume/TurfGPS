@@ -55,7 +55,9 @@ var ErrUnpricedStop = errors.New("a Turf stop carries no time spent at it")
 // place is chosen is #256's.
 type Stop struct {
 	network *DrivingStop
-	At      Point
+	// Exact occurrence selected by service discovery, even on a repeated road.
+	routeVertex *int
+	At          Point
 
 	// Zone identifies the first capture. A validated shared walk can
 	// include additional captures at this same parking stop.

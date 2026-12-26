@@ -150,6 +150,7 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks,
 		}
 		// Walking validation can replace the candidate with the chosen walk.
 		c.routeIndex = index
+		c.estimate.stop.routeVertex = new(index)
 		return nil
 	}
 	feature, at, err := checks.Identify(ctx, c.Zone())

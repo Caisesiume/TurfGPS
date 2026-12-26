@@ -24,8 +24,12 @@ func independentCandidates(candidates []DetourCandidate) []DetourCandidate {
 
 // FR-042. A single stop leaves its checked drive unchanged. Find the
 // cheapest whole-journey addition, retaining road and visit order on ties.
-func (b timeBudget) assessWithFallback(ctx context.Context, all []Alternative, roads []Promotion, originals [][]DetourCandidate) ([]TimeAssessment, error) {
-	assessed, err := b.assess(ctx, all)
+func (b timeBudget) assessWithFallback(ctx context.Context, all []Alternative, roads []Promotion, originals [][]DetourCandidate, value ZoneValue) ([]TimeAssessment, error) {
+	full, err := b.assess(ctx, all)
+	if err != nil {
+		return nil, err
+	}
+	assessed, err := b.legSelections(ctx, full, value)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +42,7 @@ func (b timeBudget) assessWithFallback(ctx context.Context, all []Alternative, r
 	var stop Stop
 	var road int
 	var bestCost time.Duration
-	for i, a := range assessed {
+	for i, a := range full {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -60,7 +64,7 @@ func (b timeBudget) assessWithFallback(ctx context.Context, all []Alternative, r
 			}
 			// A costlier individual cannot improve on the full visit.
 			// This also bounds the sum by the already checked total.
-			if s.Time >= a.TurfTime {
+			if s.Time > a.TurfTime {
 				continue
 			}
 			cost := a.RoadDeviation + s.Time
@@ -83,8 +87,8 @@ func (b timeBudget) assessWithFallback(ctx context.Context, all []Alternative, r
 	if err != nil {
 		return nil, err
 	}
-	if extra := checked[len(assessed)]; extra.WithinLimit && extra.WithinCeiling {
-		return checked, nil
+	if extra := checked[len(all)]; extra.WithinLimit && extra.WithinCeiling {
+		return append(assessed, extra), nil
 	}
 	return assessed, nil
 }

@@ -96,7 +96,7 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	if err != nil {
 		return err
 	}
-	assessed, err := budget.assessWithFallback(ctx, alternatives, batch, originals)
+	assessed, err := budget.assessWithFallback(ctx, alternatives, batch, originals, value)
 	if err != nil {
 		return err
 	}
