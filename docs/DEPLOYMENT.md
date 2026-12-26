@@ -115,7 +115,7 @@ Set `TURFGPS_DIRECT_TOLERANCE_METRES` and `TURFGPS_DIRECT_TOLERANCE_ORIGIN` toge
 
 Set `TURFGPS_PROMOTION_CAP` to a positive whole number of zones per road alternative and `TURFGPS_PROMOTION_CAP_ORIGIN` to the record supporting that choice. See [Bounding the candidate set](CalculationSpecification.md#bounding-the-candidate-set). There is no default. An incomplete or invalid pair stops startup. Omitting both leaves ordinary routing and corridor lookup available without promotion.
 
-The cap applies after the planner combines the zones from all legs of one road alternative. A corridor with more zones than the cap requires a candidate selector. No production ranking model is supplied here.
+The planner combines and deduplicates zones across all legs of each road alternative before applying its cap. If more zones qualify, it selects them in the [promotion order](CalculationSpecification.md#bounding-the-candidate-set) decided in [#468](https://github.com/Caisesiume/TurfGPS/issues/468#issuecomment-8105962589).
 
 ### What is deployed
 
@@ -262,11 +262,9 @@ Supply all three input groups together. Incomplete settings stop startup.
 - Configure [attribute weights](guides/ranking.md). The player orders
   the attributes for each search. No ranking is shared between players.
 
-The promotion cap still applies per road. If any corridor contains more
-candidates than its cap, the whole report returns 503 pending the
-[selection decision](https://github.com/Caisesiume/TurfGPS/issues/468)
-left open by [#74](https://github.com/Caisesiume/TurfGPS/issues/74).
-The service never truncates by database order or raises the configured cap.
+When a road exceeds its cap, the report evaluates the selected candidates
+and discloses that the cap limited the result. All eligibility, access,
+routing and timing checks still apply to every selected zone.
 
 The service validates these independent
 pairs at startup. Supply both variables in a pair or omit both. Each digest

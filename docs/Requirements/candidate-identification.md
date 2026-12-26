@@ -75,20 +75,20 @@ Resolved-by:  #73
 ## FR-064 — Promote no more candidates to full evaluation than the cap
 
 ```
-Statement:    The system shall promote no more zones from a route
-              alternative's corridor set to full evaluation than the cap
-              defined under
+Statement:    The system shall select zones for full evaluation from each
+              route alternative's corridor set using the configured cap and
+              the promotion order defined under
               `CalculationSpecification.md § Bounding the candidate set`.
 Category:     Candidate identification
-Source:       SPECIFICATION.md § Candidate zone identification
+Source:       SPECIFICATION.md § Candidate zone identification;
+              CalculationSpecification.md § Bounding the candidate set
 Priority:     MUST
-Verification: test — a corridor set holding more zones than the cap promotes
-              exactly the cap and no more, and a journey carrying several
-              route alternatives bounds each one's promoted set rather than
-              their total
-Acceptance:   given a corridor set holding more zones than the cap, when
-              candidates are promoted to full evaluation, then the number
-              promoted is the cap
+Verification: test — check the selected zone IDs against the promotion order
+              in RD-105 for each route alternative independently
+Acceptance:   given more zones than the cap admits, including ties in
+              attribute priority and distance, when candidates are promoted,
+              then the highest-ranked zones fill the cap in the order
+              defined in `CalculationSpecification.md § Bounding the candidate set`
               given a journey carrying more than one route alternative, each
               with a corridor set holding more zones than the cap, when
               candidates are promoted, then the cap bounds each route
