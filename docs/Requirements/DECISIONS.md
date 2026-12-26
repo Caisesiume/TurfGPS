@@ -5469,3 +5469,20 @@ Interpretation: Explicit walking permission can override access=no.
 Rung:           n/a — Owner decision on accessibility classification.
 Affects:        FR-075 and SPECIFICATION.md § Access-path validation.
 ```
+
+## RD-104 — What establishes a walking grade?
+
+```
+Date:           2026-12-26
+Decided-by:     The Owner on #431, relayed at
+                https://github.com/Caisesiume/TurfGPS/issues/431#issuecomment-8098360838
+Question:       Can GLO-30 observations alone establish walking grades?
+Interpretation: Require independent ground-level evidence for the actual
+                stretch before using a grade for pricing or exclusion.
+                A shared pixel cannot prove a flat walk. A jump between
+                pixels cannot prove a steep one. Keep incomplete coverage
+                uncertain. Verified steep sections and independent access
+                barriers still exclude even on incomplete paths.
+Rung:           n/a — Owner decision on accessibility classification.
+Affects:        FR-082, FR-083 and SPECIFICATION.md § Terrain confidence.
+```

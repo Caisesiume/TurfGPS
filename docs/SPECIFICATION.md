@@ -307,6 +307,8 @@ The same reasoning applies to elevation gain and every other terrain cost. They 
 
 Elevation and pedestrian-path data may be incomplete or inaccurate. The system should therefore assign a confidence level to each access estimate.
 
+Walking grades used for pricing or exclusion require independent ground-level evidence for the routed stretch (RD-104). Surface raster observations alone cannot establish a flat or steep walk. Incomplete evidence leaves the route uncertain unless an independent check already excludes it.
+
 A high-confidence estimate may include:
 
 * A mapped parking or stopping location.

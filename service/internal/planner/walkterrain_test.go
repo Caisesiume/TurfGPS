@@ -27,6 +27,8 @@ func TestRoutedWalkProfile(t *testing.T) {
 		"unknown surface", "missing level", "barrier", "area unknown", "no permission to drive",
 		"missing sample", "partial profile", "wrong site", "reloaded", "wrong span", "reordered",
 		"nonfinite", "no rise", "step", "steep", "steep despite missing", "steep after gap",
+		"unverified jump", "unverified flat",
+		"no ground", "wrong ground load", "wrong ground span", "steep after unverified",
 		"over limit", "terrain failure", "distance failure", "missing distance", "bad distance", "cancel",
 		"other barrier", "other level", "reordered barrier", "incomplete barrier", "separated", "barrier without heights",
 	} {
@@ -93,8 +95,31 @@ func TestRoutedWalkProfile(t *testing.T) {
 				}
 				low, high := 0.0, 2.0
 				e := WalkTerrain{Site: site, Drivable: true, Connected: true, AreasClear: true, Structures: StructuresClear, Barriers: BarriersClear, KnownSurface: true, CompleteProfile: true,
-					Samples: []WalkSample{{spans[0], &low, &high, "gravel"}, {spans[1], &high, &low, "paved"}}}
+					Samples: []WalkSample{
+						{spans[0], &GroundGrade{site.Load, spans[0], "survey/1", &low, &high}, "gravel"},
+						{spans[1], &GroundGrade{site.Load, spans[1], "survey/2", &high, &low}, "paved"},
+					}}
 				switch tc {
+				case "unverified jump", "unverified flat", "wrong ground load", "wrong ground span":
+					high = 13
+					for _, s := range e.Samples {
+						switch tc {
+						case "wrong ground load":
+							s.Ground.Load.ID++
+						case "wrong ground span":
+							s.Ground.Span.WayID++
+						default:
+							s.Ground.Source = " "
+						}
+					}
+					if tc == "unverified flat" {
+						high = low
+					}
+				case "no ground":
+					e.Samples[1].Ground = nil
+				case "steep after unverified":
+					e.Samples[0].Ground = nil
+					high = 13
 				case "disconnected":
 					e.Connected = false
 				case "unknown surface":
@@ -121,7 +146,7 @@ func TestRoutedWalkProfile(t *testing.T) {
 				case "separated":
 					e.Structures = LevelsSeparated
 				case "barrier without heights":
-					e.Samples[1].EndMetres = nil
+					e.Samples[1].Ground = nil
 					e.Barriers = BarrierBetween
 				case "area unknown":
 					e.AreasClear = false
@@ -143,9 +168,9 @@ func TestRoutedWalkProfile(t *testing.T) {
 				case "nonfinite":
 					low = math.NaN()
 				case "no rise":
-					e.Samples[1].EndMetres = nil
+					e.Samples[1].Ground.EndMetres = nil
 				case "step":
-					e.Samples[1].StartMetres = &low
+					e.Samples[1].Ground.StartMetres = &low
 				case "steep":
 					high = 9
 				case "steep despite missing":
@@ -204,11 +229,12 @@ func TestRoutedWalkProfile(t *testing.T) {
 					t.Fatalf("walk %+v stop %+v surfaces %v", walk, price, surfaces)
 				}
 				return
-			case "other barrier", "other level", "reordered barrier", "incomplete barrier":
+			case "other barrier", "other level", "reordered barrier", "incomplete barrier", "unverified jump", "unverified flat",
+				"no ground", "wrong ground load", "wrong ground span":
 				if c.Class() != AccessUncertain {
 					t.Fatal(c.Class())
 				}
-			case "steep", "steep despite missing", "steep after gap", "barrier", "barred", "snapped", "over limit", "separated", "barrier without heights":
+			case "steep", "steep despite missing", "steep after gap", "steep after unverified", "barrier", "barred", "snapped", "over limit", "separated", "barrier without heights":
 				if c.Class() != AccessExcluded {
 					t.Fatal(c.Class())
 				}
