@@ -93,6 +93,7 @@ func (b *roadBatch) add(w osmpbf.Way) error {
 }
 
 // Paths without speed or access tags still need a positive way lookup.
+// Older pedestrian publications omitted level tags, so absence is unknown.
 func (b *roadBatch) addWalk(w osmpbf.Way) error {
 	if _, highway := w.Tags["highway"]; !highway {
 		return nil
@@ -102,7 +103,7 @@ func (b *roadBatch) addWalk(w osmpbf.Way) error {
 		if !utf8.ValidString(key) {
 			return errors.New("invalid UTF-8 in pedestrian way key")
 		}
-		if key != "highway" && !osmpbf.PedestrianTag(key) && !osmpbf.WalkingSurfaceTag(key) {
+		if key != "highway" && !osmpbf.PedestrianTag(key) && !osmpbf.WalkingSurfaceTag(key) && !osmpbf.LevelTag(key) {
 			continue
 		}
 		if !utf8.ValidString(value) {
