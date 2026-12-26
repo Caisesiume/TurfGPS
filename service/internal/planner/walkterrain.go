@@ -51,6 +51,7 @@ type CheckWalkTerrain func(context.Context, GroundSite, []WalkSpan) (WalkTerrain
 
 // WithWalkTerrain enables routed walks and the evidence provider together.
 func (checks AccessChecks) WithWalkTerrain(check CheckWalkTerrain) AccessChecks {
+	checks.approaches = nil
 	checks.walkTerrain = check
 	return checks.WithPedestrianRoutes()
 }

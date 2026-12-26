@@ -281,6 +281,16 @@ surface evidence must agree on every visit. See `TestTerrainClearance`
 and `TestClearanceRepeatAndReturnOnly`. There is no live clearance feed
 connected yet.
 
+**Mapped walking approaches (#441).** `AccessChecks.WithMappedApproaches`
+uses one provider for missing endpoints and terrain. `elevation.Terrain`
+can supply the independently recorded path from the stop to the zone and
+back. Both engine traces must retrace exactly. The routed section must
+occur exactly once in one matching record. The full walk must pass the
+way checks again in both directions. The added spans count toward the
+walking profile, distance, gradient limit and time. No snapping tolerance
+or straight-line estimate fills a gap. Unmapped approaches remain a
+separate low-confidence case. See `TestMappedApproaches`.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls
