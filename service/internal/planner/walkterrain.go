@@ -14,11 +14,21 @@ type WalkSpan struct {
 	From, To Point
 }
 
-// A nil height means no sample. Zero is a valid measured elevation.
 type WalkSample struct {
+	Span    WalkSpan
+	Ground  *GroundGrade
+	Surface string
+}
+
+// GroundGrade is a trusted provider's independent ground-level evidence
+// for one directed stretch in a specific map load (RD-104). Source names
+// the evidence record. Raster observations must never populate this type.
+// A nil height means no sample. Zero is a valid measured elevation.
+type GroundGrade struct {
+	Load                   AccessLoad
 	Span                   WalkSpan
+	Source                 string
 	StartMetres, EndMetres *float64
-	Surface                string
 }
 
 // WalkTerrain covers the entire mapped path in BOTH directions, including
@@ -131,20 +141,19 @@ func (b DetourBase) checkWalkProfile(ctx context.Context, v *AccessValidation, s
 	var profile []WalkSegment
 	for i, s := range e.Samples {
 		metres, known := bySpan[s.Span]
-		if !known || s.StartMetres == nil || s.EndMetres == nil {
+		g := s.Ground
+		if !known || g == nil || g.Load != site.Load || g.Span != s.Span || strings.TrimSpace(g.Source) == "" ||
+			g.StartMetres == nil || g.EndMetres == nil {
 			complete = false
 			continue
 		}
-		rise := *s.EndMetres - *s.StartMetres
+		rise := *g.EndMetres - *g.StartMetres
 		if math.IsNaN(rise) || math.IsInf(rise, 0) {
 			complete = false
 			continue
 		}
-		if i > 0 {
-			prev := e.Samples[i-1].EndMetres
-			if prev == nil || *prev != *s.StartMetres {
-				complete = false
-			}
+		if complete && i > 0 && *e.Samples[i-1].Ground.EndMetres != *g.StartMetres {
+			complete = false
 		}
 		if strings.TrimSpace(s.Surface) == "" {
 			complete = false

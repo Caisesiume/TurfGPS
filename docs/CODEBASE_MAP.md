@@ -254,6 +254,11 @@ and prerequisites in [DEPLOYMENT](DEPLOYMENT.md). `TestOfflineElevation`
 uses disposable PostGIS to exercise adjoining latitudes, checksum failure
 after a previous tile, wrong location and publication isolation.
 
+**Walking grades (#431).** `elevation.Reader.ObserveWalk` binds raw
+surface observations to routed spans. `planner.checkWalkProfile` accepts
+only independent `GroundGrade` records for the matching map load and
+directed stretch. See RD-104 and `TestRoutedWalkProfile`.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls
