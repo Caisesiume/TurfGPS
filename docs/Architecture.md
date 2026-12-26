@@ -93,6 +93,8 @@ It does **not** answer the question of self-hosting versus metered APIs at globa
 
 ### D6 — Elevation sampled from Copernicus GLO-30 — *Proposed*
 
+The [Göteborg comparison](guides/elevation.md) measured both options and a prepared raw file. Try grouped PostGIS raster for the first adapter. Its results also show why matching a pixel or routing near the target cannot establish a usable walk.
+
 Global 30-metre elevation as the baseline everywhere, with national high-resolution models added later as adapters under *Global data first, local data as enhancement*.
 
 Two distinct consumers must not be conflated:
