@@ -1,3 +1,4 @@
+import LiveJourney from './LiveJourney'
 import StopReview from './StopReview'
 import SampleJourney from './SampleJourney'
 import { LOCAL_SERVICE } from './apiBaseUrl'
@@ -46,6 +47,7 @@ export default function App() {
     <main className="min-h-dvh bg-slate-50 px-4 py-6 text-slate-900">
       <div className="mx-auto flex max-w-sm flex-col gap-4">
         <h1 className="text-2xl font-semibold tracking-tight">TurfGPS</h1>
+        <LiveJourney />
         {import.meta.env.DEV && apiBaseUrl === LOCAL_SERVICE && <SampleJourney />}
         <StopReview />
         <section aria-labelledby="service-heading" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">

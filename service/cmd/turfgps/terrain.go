@@ -13,9 +13,14 @@ import (
 
 // reportProvider supplies the remaining server-owned inputs for this publication.
 // The service always sets the planner, terrain and gradient threshold itself.
-type reportProvider func(context.Context, planner.Request, planner.AccessLoad) (recommendationInputs, error)
+type reportProvider func(context.Context, planner.Request, planner.AccessLoad, *elevation.Stops) (recommendationInputs, error)
 
-func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, provider reportProvider) (http.Handler, error) {
+type mapEvidence struct {
+	terrain *elevation.Terrain
+	stops   *elevation.Stops
+}
+
+func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, stops *config.EvidenceFile, provider reportProvider) (http.Handler, error) {
 	survey, err := config.LoadGroundSurvey(lookup)
 	if err != nil {
 		return nil, err
@@ -24,7 +29,7 @@ func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, provide
 	if err != nil {
 		return nil, err
 	}
-	if plans == nil || provider == nil || (survey == nil && clearance == nil) {
+	if plans == nil || provider == nil || (survey == nil && clearance == nil && stops == nil) {
 		return newHandler(lookup, httpapi.WithPlanner(plans))
 	}
 	raw, _ := lookup(config.EnvGradient)
@@ -34,34 +39,50 @@ func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, provide
 		return nil, err
 	}
 
-	cache := newTerrainCache(func(load planner.AccessLoad) (*elevation.Terrain, error) {
+	cache := newEvidenceCache(func(load planner.AccessLoad) (*mapEvidence, error) {
+		var snapshot mapEvidence
+		if stops != nil {
+			reviews, err := elevation.OpenStops(stops.Path, stops.SHA256, load)
+			if err != nil {
+				return nil, err
+			}
+			snapshot.stops = reviews
+		}
 		grades, err := openGroundSurvey(survey, load)
 		if err != nil {
 			return nil, err
 		}
 		if clearance == nil {
-			return elevation.NewTerrain(load, grades, nil)
+			snapshot.terrain, err = elevation.NewTerrain(load, grades, nil)
+		} else {
+			snapshot.terrain, err = elevation.OpenClearance(clearance.Path, clearance.SHA256, load, grades)
 		}
-		return elevation.OpenClearance(clearance.Path, clearance.SHA256, load, grades)
+		if err != nil {
+			return nil, err
+		}
+		return &snapshot, nil
 	})
 	open := openRecommendations(func(ctx context.Context, req planner.Request) (recommendationInputs, error) {
+		if stops != nil && len(req.AttributeOrder) == 0 {
+			return recommendationInputs{}, httpapi.ErrOrderRequired
+		}
 		pinned, load, err := plans.PinPublication(ctx)
 		if err != nil {
 			return recommendationInputs{}, err
 		}
-		terrain, err := cache.open(ctx, load, func(ctx context.Context) error {
+		snapshot, err := cache.open(ctx, load, func(ctx context.Context) error {
 			_, _, err := pinned.PinPublication(ctx)
 			return err
 		})
 		if err != nil {
 			return recommendationInputs{}, err
 		}
-		in, err := provider(ctx, req, load)
+		in, err := provider(ctx, req, load, snapshot.stops)
 		if err != nil {
 			return recommendationInputs{}, err
 		}
 		in.Planner = pinned
-		in.Walks = terrain
+		in.Walks = snapshot.terrain
 		in.Checks.Walking.Threshold = threshold
 		return in, nil
 	})
@@ -70,18 +91,18 @@ func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, provide
 
 // Cache one immutable publication. Only file loading and the subsequent
 // identity check hold the slot. Planning and the initial store read do not.
-type terrainCache struct {
-	slot    chan struct{}
-	read    func(planner.AccessLoad) (*elevation.Terrain, error)
-	load    planner.AccessLoad
-	terrain *elevation.Terrain
+type evidenceCache struct {
+	slot  chan struct{}
+	read  func(planner.AccessLoad) (*mapEvidence, error)
+	load  planner.AccessLoad
+	value *mapEvidence
 }
 
-func newTerrainCache(read func(planner.AccessLoad) (*elevation.Terrain, error)) *terrainCache {
-	return &terrainCache{slot: make(chan struct{}, 1), read: read}
+func newEvidenceCache(read func(planner.AccessLoad) (*mapEvidence, error)) *evidenceCache {
+	return &evidenceCache{slot: make(chan struct{}, 1), read: read}
 }
 
-func (c *terrainCache) open(ctx context.Context, load planner.AccessLoad, verify func(context.Context) error) (*elevation.Terrain, error) {
+func (c *evidenceCache) open(ctx context.Context, load planner.AccessLoad, verify func(context.Context) error) (*mapEvidence, error) {
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -91,8 +112,8 @@ func (c *terrainCache) open(ctx context.Context, load planner.AccessLoad, verify
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if c.terrain != nil && c.load == load {
-		return c.terrain, nil
+	if c.value != nil && c.load == load {
+		return c.value, nil
 	}
 	next, err := c.read(load)
 	if err != nil {
@@ -104,6 +125,6 @@ func (c *terrainCache) open(ctx context.Context, load planner.AccessLoad, verify
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	c.load, c.terrain = load, next
+	c.load, c.value = load, next
 	return next, nil
 }

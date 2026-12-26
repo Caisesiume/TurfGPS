@@ -1,6 +1,8 @@
 # Offline terrain clearance
 
-`elevation.OpenClearance(path, digest, load, grades)` reads one local file and passes the checked records to `NewTerrain`. This reader has no runtime activation. An operator must review the underlying independent observations for the full traversal in each direction, including intervening terrain, surrounding crossings, gates and restricted areas. Route success, vertex density, raster pixels and way tags alone cannot establish clearance.
+`elevation.OpenClearance(path, digest, load, grades)` reads one local file and passes the checked records to `NewTerrain`. The [live recommendation service](../DEPLOYMENT.md) opens this file when configured and binds it to the current map publication.
+
+An operator must review the underlying independent observations for the full traversal in each direction, including intervening terrain, surrounding crossings, gates and restricted areas. Route success, vertex density, raster pixels and way tags alone cannot establish clearance.
 
 Pin the lowercase SHA-256 of **all reviewed bytes** separately from the file. The pin establishes byte identity. The operator remains responsible for source authenticity, freshness and the meaning of material labels. Recheck the evidence when the map changes. Supply the precise map publication and an independently opened survey for that publication. Use nil grades only when no survey is configured. Abort on any configured input error.
 

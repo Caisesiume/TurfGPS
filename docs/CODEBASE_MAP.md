@@ -291,8 +291,12 @@ walking profile, distance, gradient limit and time. No snapping tolerance
 or straight-line estimate fills a gap. Unmapped approaches remain a
 separate low-confidence case. See `TestMappedApproaches`.
 
-**Recommendation reports (#387).** `POST /recommendations` accepts the
-same JSON input as `POST /journeys`. With a deadline and a request-scoped
+**Recommendation reports (#387, #461).** `POST /recommendations` accepts
+the journey fields and a complete [attribute_order](guides/ranking.md).
+The live service requires this order. Optional nonnegative `max_walk_metres`,
+`max_gain_metres` and `max_gradient` (absolute rise over run) apply to this
+request only. Zero is a limit. Omitting a limit leaves it unset.
+With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls
 `Planner.PresentRankedRecommendations` and returns the read-only stop report.
 The session binds the player's complete attribute order to the server's
@@ -302,8 +306,9 @@ inside the ceiling reach scoring. An absent type identifies an ordinary zone.
 A scored ID with missing or conflicting records, or an unsupported type,
 fails the search.
 It refuses a warned route because the report cannot convey the marked
-geometry and confirmation step. The production binary leaves the provider
-unset (503) pending live stop evidence, timing and player preferences.
+geometry and confirmation step. `cmd/turfgps/live.go` binds reviewed stops,
+calibrated walking and timing inputs, and the player's ranking.
+Without that configuration the endpoint returns 503.
 The service constructor in `cmd/turfgps/terrain.go` validates optional
 [terrain file pins](DEPLOYMENT.md) before listening. When a report provider
 is present, `Planner.PinPublication` binds its request to the same map
@@ -317,12 +322,17 @@ for a foreground sample at `127.0.0.1:8080`. Stop it with Ctrl+C.
 Only the fixture from (57, 11) to (57, 11.1) is accepted. All zones,
 roads and access evidence are synthetic. No external services are used.
 
+**Live browser.** The real journey form sends manually entered endpoints,
+additional time, attribute order and optional walking limits only on submit.
+Use the configured API origin. Editing clears the report and cancels pending
+work. The response is a stop report, with no navigation geometry.
+
 **Local browser comparison (#389).** With the sample running, leave
 `VITE_API_BASE_URL` unset and run
 `npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort`
 from the repository root. Open `http://127.0.0.1:5173/`. Try 9 minutes
 and select the stretch, then try 30 minutes on the same journey.
-The development form calls the API directly and uses only the fixed
+The separate sample form calls the API directly and uses only the fixed
 fixture locations. Production builds omit the sample. Stop each process
 with Ctrl+C. Local report files are never sent to the service.
 

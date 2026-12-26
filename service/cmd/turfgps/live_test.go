@@ -1,0 +1,159 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/config"
+	"github.com/Caisesiume/TurfGPS/service/internal/planner"
+)
+
+// The map and zone store are local doubles. Everything from the release
+// timing document through the files, request, planning and report is real.
+func TestLiveRecommendations(t *testing.T) {
+	plans := reportInputs(t).Planner
+	t.Chdir("../../..")
+	env := map[string]string{
+		config.EnvValhallaURL: "http://127.0.0.1:8002", config.EnvTileIdentityFile: "unused-in-startup",
+		config.EnvZoneFeedMaxAge: "7m", config.EnvZoneFullSyncMaxAge: "31h",
+		config.EnvAccessBarrierTolerance: "1", config.EnvAccessBarrierToleranceOrigin: "fixture",
+		config.EnvEndTolerance: "1", config.EnvEndToleranceOrigin: "fixture",
+		config.EnvCeilingMultiplier: "1", config.EnvCeilingMultiplierOrigin: "fixture",
+		config.EnvDirectTolerance: "0", config.EnvDirectToleranceOrigin: "fixture",
+		config.EnvPromotionCap: "2", config.EnvPromotionCapOrigin: "fixture",
+		config.EnvCorridorFloor: "25", config.EnvCorridorCap: "50", config.EnvCorridorGrowth: "1", config.EnvCorridorOrigin: "fixture",
+		config.EnvGradient: "0.1", config.EnvGradientOrigin: "fixture",
+		config.EnvStoppingMaximum: "5", config.EnvStoppingOrigin: "fixture",
+		"TURFGPS_EXIT_AND_LOCK": "3s", "TURFGPS_UNLOCK_AND_ENTER": "5s", "TURFGPS_CAR_TIMING_ORIGIN": "fixture",
+		"TURFGPS_WALKING_MPS": "1", "TURFGPS_WALKING_CALIBRATION": "stone:0:1:1", "TURFGPS_WALKING_ORIGIN": "fixture",
+		"TURFGPS_RANKING_WEIGHTS": "12,11,10,9,8,7,6,5,4,3,2", "TURFGPS_RANKING_ORDINARY": "1", "TURFGPS_RANKING_ORIGIN": "fixture",
+	}
+	pin := func(key, content string) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "evidence.tsv")
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		env[key+"_FILE"] = path
+		env[key+"_SHA256"] = fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
+	}
+	pin("TURFGPS_GROUND_SURVEY", "ground-grade-v1\t1\t"+clearSHA256+"\tEGM2008\n2\t59\t18\t59.0001\t18\t10\t10\tfield-27\n")
+	pin("TURFGPS_WALK_CLEARANCE", "terrain-clearance-v1\t1\t"+clearSHA256+"\nsite\t8\t59.0001\t18\t1\t59\t18\tservice-road\tw\t1\tnone\tyes\nout\tfield-A\tyes\tyes\tclear\tclear\t1\n2\t59\t18\t59.0001\t18\tstone\nback\tfield-B\tyes\tyes\tclear\tclear\t1\n2\t59.0001\t18\t59\t18\tstone\n")
+	const row = "8\t59.0001\t18\t1\t59\t18\tservice-walk\troadside\tfield-27\n"
+	header := "stops-v1\t1\t" + clearSHA256 + "\n"
+	pin("TURFGPS_STOP_EVIDENCE", header+row)
+	lookup := lookupOnly(env)
+	cfg, err := loadPlanning(lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newRuntime(lookup, unreachedPool()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newRuntime(lookup, nil); err == nil {
+		t.Fatal("enabled without store")
+	}
+	open := func() http.Handler {
+		t.Helper()
+		h, err := newLiveHandler(lookup, cfg, plans)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	const order = `,"attribute_order":[3,6,8,9,13,14,15,16,21,22,23]`
+	post := func(h http.Handler, extra string, status int) string {
+		t.Helper()
+		body := `{"origin":{"latitude":59,"longitude":17.99},"destination":{"latitude":59,"longitude":18.01},"additional_time_seconds":240` + extra + "}"
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/recommendations", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != status || strings.Contains(w.Body.String(), "field-27") {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	total := func(body string, zone int32) time.Duration {
+		t.Helper()
+		var report struct {
+			Routes [][]struct {
+				Zone    int32
+				Notices []string
+			}
+			RouteInfo []struct{ AdditionalTimeSeconds string }
+		}
+		if err := json.Unmarshal([]byte(body), &report); err != nil || len(report.Routes) != 1 || len(report.RouteInfo) != 1 || len(report.Routes[0]) != 1 || report.Routes[0][0].Zone != zone || len(report.Routes[0][0].Notices) == 0 {
+			t.Fatalf("unexpected report %s", body)
+		}
+		d, err := time.ParseDuration(report.RouteInfo[0].AdditionalTimeSeconds + "s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	h := open()
+	post(h, "", 400)
+	// No silent truncation, arbitrary selection or over-cap evaluation.
+	limited := *plans
+	if err := planner.WithPromotionCap(1, "fixture")(&limited); err != nil {
+		t.Fatal(err)
+	}
+	capped, err := newLiveHandler(lookup, cfg, &limited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(capped, order, 503)
+	before := total(post(h, order, 200), 8)
+	if body := post(h, order+`,"max_walk_metres":0`, 200); strings.Contains(body, `"zone":`) {
+		t.Fatalf("ignored limit: %s", body)
+	}
+	env["TURFGPS_EXIT_AND_LOCK"] = "4s"
+	after := total(post(open(), order, 200), 8)
+	if after-before != time.Second || total(post(h, order, 200), 8) != before {
+		t.Fatalf("timing settings not isolated: %s %s", before, after)
+	}
+	pin("TURFGPS_STOP_EVIDENCE", header+strings.Replace(row, "service-walk\troadside", "exclude\t-", 1))
+	if body := post(open(), order, 200); strings.Contains(body, `"zone":`) {
+		t.Fatalf("excluded stop returned: %s", body)
+	}
+	// Removing both walking files must withhold a walk without suppressing a
+	// directly reachable zone with a complete independent ground review.
+	for _, key := range []string{"TURFGPS_GROUND_SURVEY", "TURFGPS_WALK_CLEARANCE"} {
+		delete(env, key+"_FILE")
+		delete(env, key+"_SHA256")
+	}
+	const direct = "7\t59\t18\t1\t59\t18\tservice-direct\troadside\tfield-27\n" +
+		"ground\tclear\tclear\tconflicts-clear\tknown-surface\tcomplete-compatible\tprofile-2\n" +
+		"way\t73\tarea:highway=service\tsurface=asphalt\n" +
+		"1\t58.999\t17.999\n2\t59.001\t17.999\n3\t59.001\t18.001\n4\t58.999\t18.001\n1\t58.999\t17.999\n"
+	pin("TURFGPS_STOP_EVIDENCE", header+row+direct)
+	if got := total(post(open(), order, 200), 7); got >= before {
+		t.Fatalf("direct stop charged %v, walk %v", got, before)
+	}
+	pin("TURFGPS_STOP_EVIDENCE", strings.Replace(header, "\t1\t", "\t2\t", 1)+row)
+	post(open(), order, 503)
+	env["TURFGPS_STOP_EVIDENCE_SHA256"] = strings.Repeat("0", 64)
+	post(open(), order, 503)
+	delete(env, "TURFGPS_STOP_EVIDENCE_SHA256")
+	if _, err := newLiveHandler(lookup, cfg, plans); err == nil {
+		t.Fatal("accepted partial evidence")
+	}
+	delete(env, "TURFGPS_STOP_EVIDENCE_FILE")
+	if _, err := newLiveHandler(lookup, cfg, plans); err == nil {
+		t.Fatal("enabled without reviewed stops")
+	}
+	disabled, err := newRuntime(lookupOnly(nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(disabled, order, 503)
+}

@@ -12,7 +12,13 @@ const (
 	EnvGroundSurveySHA256  = "TURFGPS_GROUND_SURVEY_SHA256"
 	EnvWalkClearanceFile   = "TURFGPS_WALK_CLEARANCE_FILE"
 	EnvWalkClearanceSHA256 = "TURFGPS_WALK_CLEARANCE_SHA256"
+	EnvStopEvidenceFile    = "TURFGPS_STOP_EVIDENCE_FILE"
+	EnvStopEvidenceSHA256  = "TURFGPS_STOP_EVIDENCE_SHA256"
 )
+
+func LoadStopEvidence(lookup LookupFunc) (*EvidenceFile, error) {
+	return evidenceFile(lookup, EnvStopEvidenceFile, EnvStopEvidenceSHA256)
+}
 
 // EvidenceFile pins the reviewed bytes of an independent observation file.
 type EvidenceFile struct {

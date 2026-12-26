@@ -245,20 +245,44 @@ source metadata and attribution separately. This does not select a
 collection for routing or qualify a terrain profile. No automatic download,
 scheduled refresh, production database apply or garbage collection occurs.
 
-**Optional walking terrain (#451).** The service validates these independent
+**Live recommendations (#461).** Leave the stop reviews, timing settings
+and ranking weights unset to keep `POST /recommendations` disabled (503).
+To enable reports, configure the job store, Valhalla and tile identity,
+barrier and end tolerances, ceiling, corridor, stopping policy, direct
+tolerance and promotion cap described above. Use the same read-only
+calculation specification for the road policy and proposed manoeuvre times.
+Supply all three input groups together. Incomplete settings stop startup.
+
+- Provide the reviewed stop file and digest below. Coverage is limited to
+  reviewed service-road positions on the checked route. Missing or excluded
+  sites cannot become recommendations.
+- Configure [timing and walking calibration](guides/timing.md). In the
+  absence of a linked player, the takeover model uses its unknown-rank
+  estimate without a bonus. The browser never supplies prices.
+- Configure [attribute weights](guides/ranking.md). The player orders
+  the attributes for each search. No ranking is shared between players.
+
+The promotion cap still applies per road. If any corridor contains more
+candidates than its cap, the whole report returns 503 pending the
+[selection decision](https://github.com/Caisesiume/TurfGPS/issues/468)
+left open by [#74](https://github.com/Caisesiume/TurfGPS/issues/74).
+The service never truncates by database order or raises the configured cap.
+
+The service validates these independent
 pairs at startup. Supply both variables in a pair or omit both. Each digest
 must be the separately trusted lowercase SHA-256 of the entire reviewed file.
 
 | Local file | Digest | Review and format |
 |---|---|---|
+| `TURFGPS_STOP_EVIDENCE_FILE` | `TURFGPS_STOP_EVIDENCE_SHA256` | [Service-road reviews](guides/stops.md), required for live reports |
 | `TURFGPS_GROUND_SURVEY_FILE` | `TURFGPS_GROUND_SURVEY_SHA256` | [Surveyed ground grades](guides/elevation.md) |
 | `TURFGPS_WALK_CLEARANCE_FILE` | `TURFGPS_WALK_CLEARANCE_SHA256` | [Directional clearance](guides/clearance.md) |
 
-These settings alone cannot enable reports. The shipped service still
-answers 503 for `/recommendations` pending independent stop evidence,
-walking and timing inputs, and ranking preferences. No files or database
-rows are read for terrain at startup. With those providers connected, the
-first report for each map publication verifies every configured file against
+Walking stops require both terrain sources. A reviewed direct stop can be
+assessed independently. Without verified evidence for walks between zones,
+the planner evaluates each independently (FR-078). No evidence files or
+database rows are read for terrain at startup. The first valid report
+for each map publication verifies every configured file against
 its pin, access load ID and extract digest. A failed check refuses the report.
 An omitted source supplies no evidence. The verified snapshot stays in memory
 for that publication. To replace or revoke evidence, stop the service, update
@@ -270,7 +294,7 @@ after 0009 before upgrading the loader or readers. Check that the new table
 name is unused on first installation. It starts empty. Budget staging and
 permanent database space for all mapped highways, including footpaths.
 Run a guarded file reload and check the reported `pedestrian_ways` count.
-Keep recommendations disabled pending the other walking checks. To roll
+Keep walking evidence offline until these checks pass. To roll
 back, stop the new readers and loader before running
 `0010_pedestrian_way.down.sql`. This drops derived evidence. Reapply and
 reload the file to restore it.
