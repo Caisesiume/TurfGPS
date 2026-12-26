@@ -61,9 +61,9 @@ func TestLiveRecommendations(t *testing.T) {
 	if _, err := newRuntime(lookup, nil); err == nil {
 		t.Fatal("enabled without store")
 	}
-	open := func() http.Handler {
+	open := func(p *planner.Planner) http.Handler {
 		t.Helper()
-		h, err := newLiveHandler(lookup, cfg, plans)
+		h, err := newLiveHandler(lookup, cfg, p)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,49 +100,64 @@ func TestLiveRecommendations(t *testing.T) {
 		}
 		return d
 	}
-	h := open()
+	h := open(plans)
 	post(h, "", 400)
-	// No silent truncation, arbitrary selection or over-cap evaluation.
+	// Only the farther zone (8) has evidence. Prioritising 7 must neither
+	// authorise it nor allow 8 to slip past the one-candidate cap.
 	limited := *plans
 	if err := planner.WithPromotionCap(1, "fixture")(&limited); err != nil {
 		t.Fatal(err)
 	}
-	capped, err := newLiveHandler(lookup, cfg, &limited)
-	if err != nil {
-		t.Fatal(err)
+	capped := open(&limited)
+	const walkFirst = `,"attribute_order":[6,3,8,9,13,14,15,16,21,22,23]`
+	checkCap := func(h http.Handler, preference string) string {
+		t.Helper()
+		body := post(h, preference, 200)
+		var report struct{ CandidateLimitNotice string }
+		if err := json.Unmarshal([]byte(body), &report); err != nil || !strings.Contains(report.CandidateLimitNotice, "Some nearby zones were not checked") {
+			t.Fatalf("missing cap disclosure: %s", body)
+		}
+		return body
 	}
-	post(capped, order, 503)
+	if body := checkCap(capped, order); strings.Contains(body, `"zone":`) {
+		t.Fatalf("unexpected stop without evidence for zone 7: %s", body)
+	}
+	total(checkCap(capped, walkFirst), 8)
 	before := total(post(h, order, 200), 8)
 	if body := post(h, order+`,"max_walk_metres":0`, 200); strings.Contains(body, `"zone":`) {
 		t.Fatalf("ignored limit: %s", body)
 	}
 	env["TURFGPS_EXIT_AND_LOCK"] = "4s"
-	after := total(post(open(), order, 200), 8)
+	after := total(post(open(plans), order, 200), 8)
 	if after-before != time.Second || total(post(h, order, 200), 8) != before {
 		t.Fatalf("timing settings not isolated: %s %s", before, after)
 	}
 	pin("TURFGPS_STOP_EVIDENCE", header+strings.Replace(row, "service-walk\troadside", "exclude\t-", 1))
-	if body := post(open(), order, 200); strings.Contains(body, `"zone":`) {
+	if body := post(open(plans), order, 200); strings.Contains(body, `"zone":`) {
 		t.Fatalf("excluded stop returned: %s", body)
-	}
-	// Removing both walking files must withhold a walk without suppressing a
-	// directly reachable zone with a complete independent ground review.
-	for _, key := range []string{"TURFGPS_GROUND_SURVEY", "TURFGPS_WALK_CLEARANCE"} {
-		delete(env, key+"_FILE")
-		delete(env, key+"_SHA256")
 	}
 	const direct = "7\t59\t18\t1\t59\t18\tservice-direct\troadside\tfield-27\n" +
 		"ground\tclear\tclear\tconflicts-clear\tknown-surface\tcomplete-compatible\tprofile-2\n" +
 		"way\t73\tarea:highway=service\tsurface=asphalt\n" +
 		"1\t58.999\t17.999\n2\t59.001\t17.999\n3\t59.001\t18.001\n4\t58.999\t18.001\n1\t58.999\t17.999\n"
 	pin("TURFGPS_STOP_EVIDENCE", header+row+direct)
-	if got := total(post(open(), order, 200), 7); got >= before {
+	// With both stops verified, changing only the rank changes the visit.
+	capped = open(&limited)
+	total(checkCap(capped, order), 7)
+	total(checkCap(capped, walkFirst), 8)
+	// Removing both walking files must withhold a walk without suppressing a
+	// directly reachable zone with a complete independent ground review.
+	for _, key := range []string{"TURFGPS_GROUND_SURVEY", "TURFGPS_WALK_CLEARANCE"} {
+		delete(env, key+"_FILE")
+		delete(env, key+"_SHA256")
+	}
+	if got := total(post(open(plans), order, 200), 7); got >= before {
 		t.Fatalf("direct stop charged %v, walk %v", got, before)
 	}
 	pin("TURFGPS_STOP_EVIDENCE", strings.Replace(header, "\t1\t", "\t2\t", 1)+row)
-	post(open(), order, 503)
+	post(open(plans), order, 503)
 	env["TURFGPS_STOP_EVIDENCE_SHA256"] = strings.Repeat("0", 64)
-	post(open(), order, 503)
+	post(open(plans), order, 503)
 	delete(env, "TURFGPS_STOP_EVIDENCE_SHA256")
 	if _, err := newLiveHandler(lookup, cfg, plans); err == nil {
 		t.Fatal("accepted partial evidence")

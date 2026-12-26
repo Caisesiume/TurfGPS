@@ -84,10 +84,6 @@ func WithRecommendations(open OpenRecommendations) Option {
 // ErrOrderRequired lets a provider require an explicit player order.
 var ErrOrderRequired = errors.New("attribute_order is required")
 
-// ErrSelectionUnavailable refuses a report when its candidate set requires a
-// selection policy that the service cannot supply.
-var ErrSelectionUnavailable = errors.New("candidate selection unavailable")
-
 var errWarning = errors.New("stop reports cannot convey private route warnings")
 
 func (s RecommendationSession) report(ctx context.Context, req planner.Request) ([]byte, error) {
@@ -158,7 +154,7 @@ func recommendations(open OpenRecommendations, timeout time.Duration) http.Handl
 		switch {
 		case ctx.Err() != nil:
 			http.Error(w, "recommendation request expired", http.StatusGatewayTimeout)
-		case !ready || errors.Is(err, ErrSelectionUnavailable) || errors.Is(err, planner.ErrNoZoneCopy) || errors.Is(err, planner.ErrZoneCopyUnreadable) || errors.Is(err, planner.ErrNoEndTolerance):
+		case !ready || errors.Is(err, planner.ErrNoZoneCopy) || errors.Is(err, planner.ErrZoneCopyUnreadable) || errors.Is(err, planner.ErrNoEndTolerance):
 			http.Error(w, unavailable, http.StatusServiceUnavailable)
 		case errors.Is(err, planner.ErrPlacement) || errors.Is(err, planner.ErrNotACoordinate) || errors.Is(err, planner.ErrReturnToOrigin):
 			http.Error(w, "invalid journey", http.StatusBadRequest)

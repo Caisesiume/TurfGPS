@@ -5486,3 +5486,20 @@ Interpretation: Require independent ground-level evidence for the actual
 Rung:           n/a — Owner decision on accessibility classification.
 Affects:        FR-082, FR-083 and SPECIFICATION.md § Terrain confidence.
 ```
+
+## RD-105 — Which zones proceed when a road exceeds its cap?
+
+```
+Date:           2026-12-27
+Decided-by:     The Owner on #468,
+                https://github.com/Caisesiume/TurfGPS/issues/468#issuecomment-8105962589
+Question:       How should attribute priority and proximity determine which
+                zones proceed to full evaluation?
+Interpretation: Apply the configured cap separately to each road. Prefer
+                higher player attribute priority, then nearer zones within
+                each priority. Break remaining ties deterministically by zone
+                ID. Keep the cap disclosure and all subsequent eligibility,
+                access, routing and timing checks.
+Rung:           n/a — Owner decision on candidate selection.
+Affects:        FR-064 and CalculationSpecification.md § Bounding the candidate set.
+```

@@ -37,7 +37,13 @@ The reason for stating this as a general distinction rather than a carve-out is 
 
 The floor keeps a corridor usable even for a very small budget. The cap is generous on purpose: a highly ranked attribute is rare enough, per *Attribute rarity* in `SPECIFICATION.md`, that a genuinely valuable zone may sit well off the main road, and a tight corridor would never see it.
 
-**A hard cap on candidates promoted to routing.** Corridor membership is cheap; routing and access analysis are not. Zones inside the corridor are scored on straight-line proximity and estimated value, and only the best **300 per route alternative** proceed to full evaluation.
+**A hard cap on candidates promoted to routing.** The proposed cap is **300 per route alternative**. If a road's combined corridor contains more distinct zones than the configured cap, fill the cap in this order (RD-105):
+
+1. Higher player attribute priority first.
+2. Within each priority, shorter straight-line distance to that road's route first.
+3. For equal priority and distance, break ties deterministically by zone ID.
+
+Proximity serves only to select candidates for full evaluation. It cannot establish access, price a detour or authorise a stop.
 
 This is the point at which the pipeline's cost becomes bounded and predictable, and it is what makes the wide corridor affordable. Both figures are configuration, and the arithmetic connecting them to the per-journey call volume belongs under *The call budget* in `Architecture.md`.
 

@@ -8,7 +8,6 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 	"github.com/Caisesiume/TurfGPS/service/internal/elevation"
-	"github.com/Caisesiume/TurfGPS/service/internal/httpapi"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
@@ -52,7 +51,7 @@ func newLiveHandler(lookup config.LookupFunc, cfg *planning, plans *planner.Plan
 			return recommendationInputs{}, errors.New("missing stop evidence")
 		}
 		return recommendationInputs{
-			Ranking: ranking, Choose: selectForReport,
+			Ranking: ranking, Choose: ranking.SelectCandidates,
 			Ground: stops.CheckGround, Timings: timing.Timings,
 			Checks: planner.AccessChecks{
 				Excluded: stops.Excluded, Manoeuvre: stops.Manoeuvre,
@@ -73,9 +72,4 @@ func newLiveHandler(lookup config.LookupFunc, cfg *planning, plans *planner.Plan
 // between zones. Keep each stop independent without a verified link.
 func independentWalks(ctx context.Context, _, _ corridor.Zone) (planner.WalkingLeg, error) {
 	return planner.WalkingLeg{}, ctx.Err()
-}
-
-// #74 leaves pre-evaluation ranking open. Only called for over-cap roads.
-func selectForReport(context.Context, planner.Journey, []corridor.Zone, int) ([]int32, error) {
-	return nil, httpapi.ErrSelectionUnavailable
 }

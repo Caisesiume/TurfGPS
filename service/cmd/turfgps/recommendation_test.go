@@ -36,7 +36,10 @@ func (reportMap) ResolveDrivingStop(_ context.Context, p planner.StoppingPositio
 	return &planner.DrivingStop{At: p.At, WayID: 1, NodeID: 3, JoinedWays: []int64{1, 2}}, nil
 }
 func (reportMap) ZonesInCorridor(context.Context, []corridor.Point, float64) ([]corridor.Zone, error) {
-	return []corridor.Zone{{ID: 7, Latitude: 59, Longitude: 18}, {ID: 8, Latitude: 59.0001, Longitude: 18}}, nil
+	return []corridor.Zone{
+		{ID: 7, Latitude: 59, Longitude: 18, TypeID: new(int16(3))},
+		{ID: 8, Latitude: 59.0001, Longitude: 18, TypeID: new(int16(6))},
+	}, nil
 }
 func (reportMap) StoppingWay(context.Context, planner.AccessLoad, int64) (planner.StoppingWayEvidence, error) {
 	return planner.StoppingWayEvidence{Way: osmpbf.Way{ID: 1, Tags: map[string]string{"highway": "service", "maxspeed": "5"}}, ServiceRestriction: planner.NoRestrictionRecorded, LevelTagsComplete: true}, nil
