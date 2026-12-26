@@ -145,6 +145,7 @@ func TestSharedWalkCompetingShortcut(t *testing.T) {
 	}
 	// Exercise the offer boundary, including the last tick below the price.
 	priceWithCapture := before.Time + takeoverTime(nil, false)
+	single := price(1)
 	for _, limit := range []time.Duration{priceWithCapture, priceWithCapture - time.Nanosecond} {
 		p, req := presentationFixture(t, nil, b.road.Zones, nil)
 		setTestCap(t, p, len(b.road.Zones))
@@ -156,13 +157,16 @@ func TestSharedWalkCompetingShortcut(t *testing.T) {
 		}, RecommendationView{Show: func(_ context.Context, offers []PresentedAlternative, _ string) error {
 			for _, a := range offers {
 				for _, stop := range a.Stops {
+					if a.Stretch || a.JourneyTotal > limit || (limit < priceWithCapture && a.JourneyTotal != single.Time) {
+						t.Fatalf("limit %v: unexpected walk cost %v", limit, a.JourneyTotal)
+					}
 					shown = append(shown, stop.ZoneIDs()...)
 				}
 			}
 			return nil
 		}})
 		slices.Sort(shown)
-		var want []int32
+		want := single.ZoneIDs()
 		if limit == priceWithCapture {
 			want = []int32{1, 2, 3, 4}
 		}

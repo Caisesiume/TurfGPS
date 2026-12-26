@@ -56,8 +56,9 @@ func (b DetourBase) Promotion() Promotion {
 // DetourCandidate binds a classification to the exact road evaluated.
 // Neither the road nor the classification can be replaced by the caller.
 type DetourCandidate struct {
-	road      *Promotion
-	candidate ClassifiedCandidate
+	road        *Promotion
+	candidate   ClassifiedCandidate
+	individuals []DetourCandidate // Original verified stops in visit order, nil for a single.
 }
 
 func (c DetourCandidate) Candidate() ClassifiedCandidate { return c.candidate }
