@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"math/big"
-	"strings"
 	"time"
 )
 
@@ -50,6 +49,7 @@ func WriteStopNotices(w io.Writer) func(context.Context, []PresentedAlternative,
 
 // Keep the assessed nanoseconds exact even beyond float64 precision.
 func journeySeconds(total time.Duration) string {
-	seconds := big.NewRat(int64(total), int64(time.Second)).FloatString(9)
-	return strings.TrimSuffix(strings.TrimRight(seconds, "0"), ".")
+	seconds := big.NewRat(int64(total), int64(time.Second))
+	digits, _ := seconds.FloatPrec()
+	return seconds.FloatString(digits)
 }

@@ -8,10 +8,10 @@ function validSeconds(value: unknown) {
   if (typeof value !== 'string' || value === '-0') return false
   const match = /^(-?)(0|[1-9]\d{0,9})(?:\.(\d{0,8}[1-9]))?$/.exec(value)
   if (!match) return false
-  // Compare fixed-width nanosecond magnitudes before converting any input to BigInt.
+  // The grammar bounds the conversion. Reject any wrap in Go's signed time.Duration.
   const [, sign, whole, fraction = ''] = match
-  const nanos = whole!.padStart(10, '0') + fraction.padEnd(9, '0')
-  return nanos <= (sign ? '9223372036854775808' : '9223372036854775807')
+  const nanos = BigInt(`${sign}${whole}${fraction.padEnd(9, '0')}`)
+  return BigInt.asIntN(64, nanos) === nanos
 }
 
 function JourneyTime({ seconds }: { seconds?: string }) {

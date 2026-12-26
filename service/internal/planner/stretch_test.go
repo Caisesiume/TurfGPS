@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"math/big"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
@@ -100,10 +98,7 @@ func TestStretchDisclosureFollowsSurvivingRoad(t *testing.T) {
 				want = []int32{8}
 				wantTime = ceiling
 			}
-			seconds, ok := new(big.Rat).SetString(report.RouteInfo[i].AdditionalTimeSeconds)
-			if !ok || seconds.Cmp(big.NewRat(int64(wantTime), int64(time.Second))) != 0 {
-				t.Fatalf("wrong journey total: %s", &out)
-			}
+			checkJourneySeconds(t, report.RouteInfo[i].AdditionalTimeSeconds, wantTime)
 			if !slices.Equal(report.RouteInfo[i].Gain, want) {
 				t.Fatalf("incorrect stretch gain: %s", &out)
 			}
