@@ -73,7 +73,7 @@ test('service comparison shows each whole-journey time including zero with no st
     routes: [emptyRoute, result.routes[1]],
     routeInfo: [{ ...timed.routeInfo[0], additionalTimeSeconds: zero }, timed.routeInfo[1]],
   }), 'service')
-  render(<Visits report={report} sample />)
+  render(<Visits report={report} />)
   screen.getByRole('radio', { name: new RegExp(`No stops.*whole journey: ${zero} s`) })
   fireEvent.click(screen.getByRole('radio', { name: new RegExp(`Stretch route.*whole journey: ${shortSeconds} s`) }))
   screen.getByText('Stretch route exceeds your additional-time limit.')

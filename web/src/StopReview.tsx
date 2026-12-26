@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 
 type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
 type RouteInfo = { stretch: boolean; gain?: number[]; zoneDataStale?: boolean; additionalTimeSeconds?: string }
@@ -73,10 +73,12 @@ export function parse(text: string, source: 'file' | 'service' = 'file') {
     throw new Error('Unsupported report')
   }
   const data = report as Report
-  return { ...data, reasons: explanations(data) }
+  return { ...data, source, reasons: explanations(data) }
 }
 
-export function Visits({ report, sample = false }: { report: ReturnType<typeof parse>; sample?: boolean }) {
+export function Visits({ report }: { report: ReturnType<typeof parse> }) {
+  const routeGroup = useId()
+  const compareRoutes = report.source === 'service' && report.routes.length > 1
   const [route, setRoute] = useState(0)
   const [index, setIndex] = useState(0)
   const visits = report.routes[route] ?? []
@@ -89,25 +91,25 @@ export function Visits({ report, sample = false }: { report: ReturnType<typeof p
           {report.candidateLimitNotice}
         </p>
       )}
-      {sample && report.routes.length > 1 && (
+      {compareRoutes && (
         <fieldset>
           <legend className="mb-2 text-sm font-medium">Choose a route</legend>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2">
             {report.routes.map((stops, i) => {
               const zones = new Set(stops.flatMap(s => [s.zone, ...s.additionalZones ?? []])).size
               return (
                 <label key={i} className="cursor-pointer rounded-lg border border-slate-300 p-3 text-sm has-checked:border-teal-700 has-checked:bg-teal-50">
-                  <span className="flex items-center gap-2 font-semibold">
-                    <input type="radio" name="sample-route" className="accent-teal-800" checked={route === i} onChange={() => {
+                  <span className="flex flex-wrap items-center gap-x-2 font-semibold">
+                    <input type="radio" name={routeGroup} className="accent-teal-800" checked={route === i} onChange={() => {
                       setRoute(i)
                       setIndex(0)
                     }} />
-                    Route {i + 1}
-                  </span>
-                  <span className="mt-1 block">{zones ? `${zones} ${zones === 1 ? 'zone' : 'zones'}` : 'No stops'}</span>
+                    Route {i + 1}{' '}
+                    <span className="ml-auto font-normal">{zones ? `${zones} ${zones === 1 ? 'zone' : 'zones'}` : 'No stops'}</span>
+                  </span>{' '}
                   <span className={report.routeInfo?.[i]?.stretch ? 'font-medium text-amber-900' : 'text-slate-600'}>
                     {report.routeInfo?.[i]?.stretch ? 'Stretch route' : 'Within limit'}
-                  </span>
+                  </span>{' '}
                   <JourneyTime seconds={report.routeInfo?.[i]?.additionalTimeSeconds} />
                 </label>
               )
@@ -115,7 +117,7 @@ export function Visits({ report, sample = false }: { report: ReturnType<typeof p
           </div>
         </fieldset>
       )}
-      {!sample && report.routes.length > 1 && (
+      {!compareRoutes && report.routes.length > 1 && (
         <label className="flex items-center justify-between text-sm">
           Route
           <select aria-label="Route" className="rounded border p-2" value={route} onChange={event => {
@@ -129,7 +131,7 @@ export function Visits({ report, sample = false }: { report: ReturnType<typeof p
         </label>
       )}
       <div aria-live="polite" aria-atomic="true" className="space-y-2">
-        {(!sample || report.routes.length === 1) && <JourneyTime seconds={report.routeInfo?.[route]?.additionalTimeSeconds} />}
+        {!compareRoutes && <JourneyTime seconds={report.routeInfo?.[route]?.additionalTimeSeconds} />}
         {report.routeInfo?.[route]?.zoneDataStale && (
           <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-950">Zone data is stale. Details may have changed.</p>
         )}

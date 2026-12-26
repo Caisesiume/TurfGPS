@@ -84,7 +84,7 @@ export default function SampleJourney() {
           </div>
         </form>
         {state.kind === 'failed' && <p className="mt-3 text-sm text-red-800" role="alert">{state.message}</p>}
-        {state.kind === 'done' && <Visits report={state.report} sample />}
+        {state.kind === 'done' && <Visits report={state.report} />}
       </div>
     </section>
   )
