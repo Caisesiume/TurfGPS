@@ -33,6 +33,14 @@ func TestStoppingPublication(t *testing.T) {
 		return load
 	}
 	first := publish()
+	// A degree east at 60 N followed by a degree north. Distinct axes
+	// and lengths catch swapped coordinates, planar units and lost order.
+	a, b, c := planner.Point{Latitude: 60}, planner.Point{Latitude: 60, Longitude: 1}, planner.Point{Latitude: 61, Longitude: 1}
+	spans := []planner.WalkSpan{{WayID: 1, From: a, To: b}, {WayID: 1, From: b, To: c}}
+	d, err := store.WalkingDistances(ctx, first, spans)
+	if err != nil || len(d) != 2 || !(d[0] > 55799 && d[0] < 55800 && d[1] > 111420 && d[1] < 111421) {
+		t.Fatalf("spheroid metres %v %v", d, err)
+	}
 	var ramp, ordinary int64
 	if err := pool.QueryRow(ctx, `SELECT min(s.way_id) FILTER (WHERE tags->>'highway'='trunk_link'),
  min(s.way_id) FILTER (WHERE tags->>'highway'='residential')
@@ -123,6 +131,9 @@ func TestStoppingPublication(t *testing.T) {
 	}
 	check(second)
 	checkWalk(second)
+	if _, err := store.WalkingDistances(ctx, first, spans); !errors.Is(err, accessstore.ErrNoCurrentLoad) {
+		t.Fatalf("stale distance lookup: %v", err)
+	}
 	if _, err := store.PedestrianWays(ctx, first, []int64{pathA}); !errors.Is(err, accessstore.ErrNoCurrentLoad) {
 		t.Fatalf("stale pedestrian publication: %v", err)
 	}

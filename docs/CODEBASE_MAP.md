@@ -231,6 +231,16 @@ ways in visit order. The pinned Kungsgatan test exercises Valhalla and
 PostGIS together. A gap at either end or a restriction on either path
 rules the walk out. Way evidence alone leaves the walk unpriced.
 
+**Routed walking profiles (#423).** `AccessChecks.WithWalkTerrain`
+enables routed walks with a provider for the exact site and publication.
+Only mapped out-and-backs with matching reversed ways and vertices can
+use the existing single-zone time model. The provider must verify access
+in both directions and supply continuous terrain and surface evidence.
+`accessstore.Store.WalkingDistances` measures each adjacent pair in one
+ordered PostGIS query. Only a complete ordered profile supports timing.
+A known steep section can exclude even a partial profile. The production
+terrain provider, sampling mechanism and speed adjustment remain open.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls

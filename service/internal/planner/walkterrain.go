@@ -1,0 +1,165 @@
+package planner
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+)
+
+// WalkSpan is one directed pair of adjacent routed vertices.
+type WalkSpan struct {
+	WayID    int64
+	From, To Point
+}
+
+// A nil height means no sample. Zero is a valid measured elevation.
+type WalkSample struct {
+	Span                   WalkSpan
+	StartMetres, EndMetres *float64
+	Surface                string
+}
+
+// WalkTerrain covers the entire mapped path in BOTH directions, including
+// surrounding features, gates and area access. CompleteProfile requires
+// each span to represent a single grade and surface, including between
+// vertices. Withhold it for unresolved changes within a span.
+type WalkTerrain struct {
+	Site                            GroundSite
+	Drivable, Connected, AreasClear bool
+	Structures                      StructureResult
+	Barriers                        BarrierResult
+	KnownSurface, CompleteProfile   bool
+	Samples                         []WalkSample
+}
+
+// CheckWalkTerrain must report the site and ordered spans it actually
+// examined. It receives the outbound sequence only after the independent
+// return trace matches it in reverse. Failures abort the evaluation.
+type CheckWalkTerrain func(context.Context, GroundSite, []WalkSpan) (WalkTerrain, error)
+
+// WithWalkTerrain enables routed walks and the evidence provider together.
+func (checks AccessChecks) WithWalkTerrain(check CheckWalkTerrain) AccessChecks {
+	checks.walkTerrain = check
+	return checks.WithPedestrianRoutes()
+}
+
+type walkDistances interface {
+	WalkingDistances(context.Context, AccessLoad, []WalkSpan) ([]float64, error)
+}
+
+// Compare each traversed way and segment, even when the router splits a
+// way into different edges on the return. No tolerance bridges a gap.
+func (t WalkTrace) retracedSpans() []WalkSpan {
+	var path []WalkSpan
+	for _, e := range t.Outbound.Edges {
+		for i := 1; i < len(e.Shape); i++ {
+			if e.Shape[i-1] == e.Shape[i] {
+				return nil
+			}
+			path = append(path, WalkSpan{e.WayID, e.Shape[i-1], e.Shape[i]})
+		}
+	}
+	remaining := len(path)
+	for _, e := range t.Return.Edges {
+		for i := 1; i < len(e.Shape); i++ {
+			remaining--
+			if remaining < 0 || path[remaining] != (WalkSpan{e.WayID, e.Shape[i], e.Shape[i-1]}) {
+				return nil
+			}
+		}
+	}
+	if remaining != 0 {
+		return nil
+	}
+	return path
+}
+
+func (b DetourBase) checkWalkProfile(ctx context.Context, v *AccessValidation, site GroundSite, trace WalkTrace, check CheckWalkTerrain) error {
+	spans := trace.retracedSpans()
+	if len(spans) == 0 {
+		return nil
+	}
+	e, err := check(ctx, site, slices.Clone(spans))
+	if err != nil {
+		return fmt.Errorf("%w: walking terrain: %w", ErrAccessUnchecked, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if e.Site != site {
+		return nil
+	}
+	if e.Barriers == BarrierBetween || e.Structures == LevelsSeparated {
+		v.Connection.Disconnected = true
+		return nil
+	}
+	if len(e.Samples) == 0 {
+		return nil
+	}
+	store, ok := b.planner.markings.(walkDistances)
+	if !ok {
+		return fmt.Errorf("%w: missing routed distance store", ErrAccessUnchecked)
+	}
+	lengths, err := store.WalkingDistances(ctx, site.Load, spans)
+	if err != nil {
+		return fmt.Errorf("%w: walking distances: %w", ErrAccessUnchecked, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(lengths) != len(spans) {
+		return fmt.Errorf("%w: incomplete walking distances", ErrAccessUnchecked)
+	}
+
+	// Keep known grades for the hard exclusion even when some other
+	// evidence is missing. Incomplete profiles can never support pricing.
+	bySpan := make(map[WalkSpan]float64, len(spans))
+	for i, span := range spans {
+		if !positiveFinite(lengths[i]) {
+			return fmt.Errorf("%w: invalid walking distance", ErrAccessUnchecked)
+		}
+		bySpan[span] = lengths[i]
+	}
+	complete := e.CompleteProfile && len(e.Samples) == len(spans)
+	var profile []WalkSegment
+	for i, s := range e.Samples {
+		if i >= len(spans) || spans[i] != s.Span {
+			// A displaced sample can disprove a walk but cannot prove it.
+			complete = false
+		}
+		metres, known := bySpan[s.Span]
+		if !known || s.StartMetres == nil || s.EndMetres == nil {
+			complete = false
+			continue
+		}
+		rise := *s.EndMetres - *s.StartMetres
+		if math.IsNaN(rise) || math.IsInf(rise, 0) {
+			complete = false
+			continue
+		}
+		if i > 0 {
+			prev := e.Samples[i-1].EndMetres
+			if prev == nil || *prev != *s.StartMetres {
+				complete = false
+			}
+		}
+		if strings.TrimSpace(s.Surface) == "" {
+			complete = false
+		}
+		profile = append(profile, WalkSegment{Metres: metres, RiseMetres: &rise, Surface: s.Surface})
+	}
+	v.Connection.Profile = profile
+	if !complete || !e.Drivable || !e.Connected || !e.AreasClear || !e.KnownSurface || e.Barriers != BarriersClear || e.Structures != StructuresClear {
+		return nil
+	}
+	v.Drivable = true
+	v.Class = AccessParkAndWalk
+	v.Terrain = TerrainEvidence{
+		MappedTerrain: true, KnownSurface: true, KnownBarriers: true,
+		ClearStructures: true, KnownLevels: true, ConnectedPath: true,
+		CompleteProfile: true, RoutedDistance: true,
+	}
+	return nil
+}
