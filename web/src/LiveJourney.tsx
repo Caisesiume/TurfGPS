@@ -121,7 +121,12 @@ export default function LiveJourney() {
         {state.kind === 'done' && 'Journey report ready below.'}
       </p>
       {state.kind === 'failed' && <p role="alert" className="mt-3 text-sm text-red-800">{state.message}</p>}
-      {state.kind === 'done' && <Visits report={state.report} />}
+      {state.kind === 'done' && <>
+        {state.report.routes.some(stops => stops.length > 0) && (
+          <p className="mt-4 text-sm text-slate-600">Manoeuvre times are estimates. Slowing down and rejoining traffic may take longer.</p>
+        )}
+        <Visits report={state.report} />
+      </>}
     </section>
   )
 }

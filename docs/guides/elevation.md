@@ -80,8 +80,9 @@ database. No elevation data is redistributed here.
 RD-104 requires independent ground evidence before a walking grade can
 affect time or exclude a path. `elevation.OpenSurvey(path, digest, load)`
 reads a small, reviewed file once. It has no network or raster dependency.
-There is no production survey bundled with TurfGPS and the service does
-not yet activate this adapter.
+The [live recommendation service](../DEPLOYMENT.md) opens a configured
+survey with the current publication's other evidence. TurfGPS bundles
+no production survey.
 
 The operator must verify the field records, units, common vertical datum,
 map match and coverage of the **entire** directed stretch at a single

@@ -44,6 +44,7 @@ test('requires a chosen order and sends exact minutes and optional limits only o
   expect(post).not.toHaveBeenCalled()
   submit()
   await view.findByText('Check the approach.')
+  view.getByText(/manoeuvre times are estimates/i)
   view.getByText(/1 min 30 s/)
   const body = String(post.mock.calls[0]?.[0].body)
   expect(body).toContain('"additional_time_seconds":90.00000000000000006')
@@ -54,6 +55,7 @@ test('requires a chosen order and sends exact minutes and optional limits only o
   })
   edit('Rank for Holy', '2')
   expect(view.queryByText('Check the approach.')).toBeNull()
+  expect(view.queryByText(/manoeuvre times are estimates/i)).toBeNull()
 })
 
 test('rejects invalid numbers and hides error bodies, malformed reports and network details', async () => {

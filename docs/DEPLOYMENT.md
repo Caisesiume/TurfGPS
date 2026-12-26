@@ -263,8 +263,9 @@ Supply all three input groups together. Incomplete settings stop startup.
   the attributes for each search. No ranking is shared between players.
 
 The promotion cap still applies per road. If any corridor contains more
-candidates than its cap, the whole report returns 503 pending the selection
-decision in [#461](https://github.com/Caisesiume/TurfGPS/issues/461).
+candidates than its cap, the whole report returns 503 pending the
+[selection decision](https://github.com/Caisesiume/TurfGPS/issues/468)
+left open by [#74](https://github.com/Caisesiume/TurfGPS/issues/74).
 The service never truncates by database order or raises the configured cap.
 
 The service validates these independent
