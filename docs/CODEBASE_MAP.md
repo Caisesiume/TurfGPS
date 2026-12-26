@@ -224,6 +224,13 @@ way check alone cannot establish or price a visit.
 current publication. The loader and planner share `osmpbf.PedestrianTag`.
 See `TestStoppingPublication` for the file load, lookup and rollback tests.
 
+**Round trips (#421).** `AccessChecks.WithPedestrianRoutes` selects the
+detour base's own engine, store and publication. `planner.TraceWalk`
+requests each direction separately, retains the actual edges and checks
+ways in visit order. The pinned Kungsgatan test exercises Valhalla and
+PostGIS together. A gap at either end or a restriction on either path
+rules the walk out. Way evidence alone leaves the walk unpriced.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls

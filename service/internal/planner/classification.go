@@ -81,6 +81,7 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // stop time except walking, including car exit and entry for park-and-walk.
 // The planner adds walking exactly once.
 type AccessChecks struct {
+	routeWalks    bool
 	routeServices bool
 	ground        CheckGround
 	load          AccessLoad
@@ -112,6 +113,9 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 		return nil, err
 	}
 	checks.resolve = p.resolve
+	if checks.routeWalks {
+		return nil, fmt.Errorf("%w: walking routes need a checked detour base", ErrAccessUnchecked)
+	}
 	checks.tolerance = p.direct
 	checks.roadPolicy = p.stopping
 	checks.maximumWalk = p.maximumWalk
