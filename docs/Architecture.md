@@ -93,7 +93,7 @@ It does **not** answer the question of self-hosting versus metered APIs at globa
 
 ### D6 — Elevation sampled from Copernicus GLO-30 — *Proposed*
 
-The [Göteborg comparison](guides/elevation.md) measured both options and a prepared raw file. Try grouped PostGIS raster for the first adapter. Its results also show why matching a pixel or routing near the target cannot establish a usable walk.
+The [Göteborg comparison](guides/elevation.md) measured both options and a prepared raw file. The first adapter (#427) uses grouped PostGIS raster. Its observations cannot by themselves establish a usable walk. The raster release is independent of the OSM extract. A manifest digest pins the source files. A GiST index on the convex hull finds candidate blocks for each visit and the reader withholds ambiguous pixels. Sampling a route for terrain and enabling the provider remain separate decisions.
 
 Global 30-metre elevation as the baseline everywhere, with national high-resolution models added later as adapters under *Global data first, local data as enhancement*.
 
@@ -102,7 +102,7 @@ Two distinct consumers must not be conflated:
 * **Walking speed by gradient** is handled inside the routing engine, from elevation baked into its tiles.
 * **Barrier and feasibility detection** under *Elevation and feasibility rules* in `SPECIFICATION.md` — cliffs, embankments, retaining walls — requires sampling the raster directly along the candidate access path. A routing engine that has already declined to route somewhere cannot tell you why.
 
-**Proposed mechanism**, and the weakest decision here: sample Cloud-Optimized GeoTIFFs via `godal`, accepting a cgo dependency. The no-cgo alternative is PostGIS raster with `ST_Value`, which keeps the toolchain pure at some cost in bulk-sampling throughput. This should be settled by measurement against real access paths, not by preference.
+Migration 0011 stores in-database raster blocks for the first adapter. It uses `ST_Value` once per distinct pixel per batch and requires no GDAL linkage in the service. Direct GeoTIFF reads via `godal` remain a measured alternative if database load becomes limiting.
 
 **Confidence note.** A 30-metre global model is coarse relative to the barriers being detected — a retaining wall is narrower than one cell. This is a known limitation, it is exactly why *Terrain confidence* in `SPECIFICATION.md` exists, and stops analysed at this resolution must carry lower confidence than stops analysed against a national model. It must not be presented as though it resolved the question.
 
@@ -816,7 +816,7 @@ Ten things. The first is the one that matters most, and it disqualifies this sec
 
 **OSM-derived features have their own design and review.** See *The access-marking tables* below for access restrictions and stopping road evidence. Later spatial tables share the same convention of `geography`, SRID 4326 written explicitly, and the same three-assertion coordinate guard.
 
-Also outside it: the elevation surface, which cannot be designed until *§ D6* settles between `godal` and PostGIS raster; solve-session residency, which is an open question this document already carries and which decides whether unconfirmed sessions touch the database at all; connection pooling, and any role beyond the single `app_role` named above; and backup, restore and retention of the database itself as distinct from the plans inside it.
+Elevation observations have their own block store under D6. Solve-session residency, connection pooling, roles beyond `app_role` and database backup, restore and retention remain outside this schema discussion.
 
 And finally, this is a design and not a migration. **The DDL is written next, and it is its own reviewable item** — idempotent, with a documented rollback, applied by nobody without explicit human authorisation, against a database that does not yet exist.
 
@@ -1003,7 +1003,7 @@ The **access markings** were designed in *§ The access-marking tables* on ADR-0
 ## Open questions owned by this document
 
 * **Self-hosting versus metered APIs at global scope.** The largest cost risk in the project, stated under *The cost consequence*. D5 defers it; the adapter pattern makes it replaceable. It is not answered.
-* **The DEM sampling mechanism** — `godal` with cgo, or PostGIS raster. Settle by measurement, per D6.
+* **Elevation coverage and capacity** — evaluate the D6 adapter on the intended footprint under realistic load before deployment.
 * **Solve-session lifetime and residency.** Tied to the lifetime-of-an-unconfirmed-route entry under *Open questions owned by this document* in `SPECIFICATION.md`: whether sessions are in-memory only, and therefore lost on restart, or persisted. The product question and the architectural one must be answered together.
 * **Concrete per-journey call and latency figures**, per *The call budget*.
 * **Cross-device transfer** — anonymous server-side storage keyed by a short code, per *Persistence and cross-device transfer*. Proposed, and open to revision.

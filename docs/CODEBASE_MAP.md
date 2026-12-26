@@ -239,7 +239,14 @@ in both directions and supply continuous terrain and surface evidence.
 `accessstore.Store.WalkingDistances` measures each adjacent pair in one
 ordered PostGIS query. Only a complete ordered profile supports timing.
 A known steep section can exclude even a partial profile. The production
-terrain provider, sampling mechanism and speed adjustment remain open.
+terrain provider, profile construction and speed adjustment remain open.
+
+**Elevation observations (#427).** `elevation.Reader.Read` groups visits
+by raster block and pixel on one manifest, then replays input order.
+The [D6 measurements](guides/elevation.md) explain the tradeoffs. Check
+for a nil height before using a sample. The reader does not establish
+ground, surface material, barriers, pedestrian access or a complete
+profile. The service does not yet activate a terrain provider.
 
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
