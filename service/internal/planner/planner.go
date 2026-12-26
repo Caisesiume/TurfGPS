@@ -625,6 +625,7 @@ type Planner struct {
 	zones       ZoneCopy
 	markings    AccessMarkings
 	data        RoutingData
+	publication AccessLoad // nonzero only on a request's pinned copy
 
 	feedBound, fullSyncBound time.Duration
 
@@ -1257,6 +1258,31 @@ func joinEdges(edges []Edge) ([]Point, error) {
 	return shape, nil
 }
 
+// PinPublication binds a request's evidence to the current access load without
+// changing the shared planner. Routing still checks the engine at every boundary.
+func (p Planner) PinPublication(ctx context.Context) (*Planner, AccessLoad, error) {
+	load, err := p.currentPublication(ctx)
+	if err != nil {
+		return nil, AccessLoad{}, err
+	}
+	p.publication = load
+	return &p, load, nil
+}
+
+func (p *Planner) currentPublication(ctx context.Context) (AccessLoad, error) {
+	load, err := p.markings.CurrentLoad(ctx)
+	if err != nil {
+		return AccessLoad{}, fmt.Errorf("%w: the access markings' extract is unknown: %w", ErrAccessUnchecked, err)
+	}
+	if load.ID <= 0 || load.SHA256 == "" {
+		return AccessLoad{}, fmt.Errorf("%w: an extract's identity is empty", ErrAccessUnchecked)
+	}
+	if p.publication.ID != 0 && p.publication != load {
+		return AccessLoad{}, fmt.Errorf("%w: the request's map publication changed", ErrExtractMismatch)
+	}
+	return load, nil
+}
+
 // oneExtract checks the tile digest and returns the access load observed at
 // this boundary. Comparing both fields also catches a return to the same PBF.
 func (p *Planner) oneExtract(ctx context.Context) (AccessLoad, error) {
@@ -1265,12 +1291,12 @@ func (p *Planner) oneExtract(ctx context.Context) (AccessLoad, error) {
 		return AccessLoad{}, fmt.Errorf("%w: the routing data's extract is unknown: %w", ErrAccessUnchecked, err)
 	}
 
-	load, err := p.markings.CurrentLoad(ctx)
+	load, err := p.currentPublication(ctx)
 	if err != nil {
-		return AccessLoad{}, fmt.Errorf("%w: the access markings' extract is unknown: %w", ErrAccessUnchecked, err)
+		return AccessLoad{}, err
 	}
 
-	if data == "" || load.SHA256 == "" || load.ID == 0 {
+	if data == "" {
 		return AccessLoad{}, fmt.Errorf("%w: an extract's identity is empty", ErrAccessUnchecked)
 	}
 

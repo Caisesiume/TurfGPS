@@ -15,7 +15,7 @@ func TestLoadGroundSurvey(t *testing.T) {
 		t.Fatalf("unset: %v, %v", got, err)
 	}
 	got, err := LoadGroundSurvey(lookupMap(map[string]string{file: path, pin: digest}))
-	if err != nil || got == nil || *got != (GroundSurvey{Path: path, SHA256: digest}) {
+	if err != nil || got == nil || *got != (EvidenceFile{Path: path, SHA256: digest}) {
 		t.Fatalf("configured: %v, %v", got, err)
 	}
 	for name, env := range map[string]map[string]string{

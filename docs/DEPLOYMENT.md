@@ -245,6 +245,26 @@ source metadata and attribution separately. This does not select a
 collection for routing or qualify a terrain profile. No automatic download,
 scheduled refresh, production database apply or garbage collection occurs.
 
+**Optional walking terrain (#451).** The service validates these independent
+pairs at startup. Supply both variables in a pair or omit both. Each digest
+must be the separately trusted lowercase SHA-256 of the entire reviewed file.
+
+| Local file | Digest | Review and format |
+|---|---|---|
+| `TURFGPS_GROUND_SURVEY_FILE` | `TURFGPS_GROUND_SURVEY_SHA256` | [Surveyed ground grades](guides/elevation.md) |
+| `TURFGPS_WALK_CLEARANCE_FILE` | `TURFGPS_WALK_CLEARANCE_SHA256` | [Directional clearance](guides/clearance.md) |
+
+These settings alone cannot enable reports. The shipped service still
+answers 503 for `/recommendations` pending independent stop evidence,
+walking and timing inputs, and ranking preferences. No files or database
+rows are read for terrain at startup. With those providers connected, the
+first report for each map publication verifies every configured file against
+its pin, access load ID and extract digest. A failed check refuses the report.
+An omitted source supplies no evidence. The verified snapshot stays in memory
+for that publication. To replace or revoke evidence, stop the service, update
+the files and pins together and restart. Review the files again for every
+reload, even of identical map bytes. Never reuse test pins or survey samples.
+
 **Pedestrian evidence (#419).** Rehearse and apply `0010_pedestrian_way.sql`
 after 0009 before upgrading the loader or readers. Check that the new table
 name is unused on first installation. It starts empty. Budget staging and

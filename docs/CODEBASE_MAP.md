@@ -304,6 +304,12 @@ fails the search.
 It refuses a warned route because the report cannot convey the marked
 geometry and confirmation step. The production binary leaves the provider
 unset (503) pending live stop evidence, timing and player preferences.
+The service constructor in `cmd/turfgps/terrain.go` validates optional
+[terrain file pins](DEPLOYMENT.md) before listening. When a report provider
+is present, `Planner.PinPublication` binds its request to the same map
+publication as the cached walking evidence. Every routing check still verifies
+the current load and engine. A new load ID requires fresh evidence even when
+the extract digest matches.
 The synthetic HTTP example exists only in the planner test binary.
 From `service/`, run
 `go test ./internal/planner -run '^TestRecommendationHTTP$' -v -count=1 -timeout 0 -args -serve-sample`

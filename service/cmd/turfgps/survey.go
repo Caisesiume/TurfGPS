@@ -7,7 +7,7 @@ import (
 )
 
 // openGroundSurvey verifies the reviewed file against this exact map publication.
-func openGroundSurvey(cfg *config.GroundSurvey, load planner.AccessLoad) (*elevation.Survey, error) {
+func openGroundSurvey(cfg *config.EvidenceFile, load planner.AccessLoad) (*elevation.Survey, error) {
 	if cfg == nil {
 		return nil, nil
 	}
