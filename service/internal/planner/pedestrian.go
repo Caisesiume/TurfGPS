@@ -14,6 +14,9 @@ type PedestrianWay struct {
 	WayID                               int64
 	Checked                             bool
 	PedestriansBarred, AccessRestricted bool
+	// PlainSurfaceTag is a raw observation only. It cannot establish
+	// continuous coverage, a walking speed or permission to walk.
+	PlainSurfaceTag string
 }
 
 // ValidateWalk returns provider-ordered connections for the same stop and

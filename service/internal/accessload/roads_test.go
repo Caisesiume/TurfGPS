@@ -89,6 +89,27 @@ func TestServiceTagsStayOnTheirWay(t *testing.T) {
 	}
 }
 
+func TestWalkSurfaceEvidence(t *testing.T) {
+	t.Parallel()
+	want := map[string]string{
+		"highway": "footway", "surface": "asphalt", "surface:conditional": "gravel @ (wet)",
+		"sidewalk:right:surface": "", " SURFACE ": "wood", "foot": "designated", "access": "no",
+	}
+	input := maps.Clone(want)
+	input["name"] = "omitted"
+	b := roadBatch{}
+	if err := b.addWalk(osmpbf.Way{ID: 1, Tags: input}); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.rows[0][1].(map[string]string); !maps.Equal(got, want) {
+		t.Fatalf("pedestrian evidence %v", got)
+	}
+	input["surface"] = "\xff"
+	if err := b.addWalk(osmpbf.Way{ID: 2, Tags: input}); err == nil {
+		t.Fatal("invalid surface encoding accepted")
+	}
+}
+
 func TestStoppingEvidenceExtract(t *testing.T) {
 	t.Parallel()
 	var ramps, roads int

@@ -87,9 +87,17 @@ func TestStoppingPublication(t *testing.T) {
 	walk := planner.PedestrianPath{Edges: []planner.Edge{{WayID: pathA}, {WayID: pathB}, {WayID: private}, {WayID: pathA}, {WayID: missing}}}
 	checkWalk := func(load planner.AccessLoad) {
 		t.Helper()
+		raw, err := store.PedestrianWays(ctx, load, []int64{pathB})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags := raw.Ways[pathB].Tags
+		if tags["surface"] != "paving_stones" || tags["footway:surface"] != "paving_stones" || tags["cycleway:surface"] != "paving_stones" {
+			t.Fatalf("missing surface qualifiers: %v", tags)
+		}
 		got, err := walk.CheckWays(ctx, load, store)
 		if err != nil || len(got) != 5 ||
-			got[0] != (planner.PedestrianWay{WayID: pathA, Checked: true}) ||
+			got[0] != (planner.PedestrianWay{WayID: pathA, Checked: true, PlainSurfaceTag: "asphalt"}) ||
 			got[1] != (planner.PedestrianWay{WayID: pathB, Checked: true}) ||
 			got[2] != (planner.PedestrianWay{WayID: private, Checked: true, AccessRestricted: true}) ||
 			got[3] != got[0] || got[4] != (planner.PedestrianWay{WayID: missing}) {

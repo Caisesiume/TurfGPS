@@ -843,13 +843,17 @@ The migration, the loader and the check are #255's: `migrations/0003_access_mark
 
 **Pedestrian ways (#419).** Migration 0010 adds `pedestrian_way`, keyed by
 OSM way ID. The third file pass stages the highway value and every tag
-with a foot or access component, including qualified and malformed spellings
-recognised by RD-103. Ways without a speed or permission tag still need a
+with a foot, access or surface component, including qualified and malformed
+spellings. Ways without a speed or permission tag still need a
 row. The loader publishes these batches in the guarded swap. An access-only
 load clears them. Each trace uses a single query that checks the current
 publication ID, digest and classification revision. A missing row on that
 publication remains unchecked. The planner classifies the raw permissions
-in visit order. This lookup supplies no gate, area or terrain evidence.
+in visit order under RD-103. Each visit can also report a plain surface
+tag (#435). Any additional surface key withholds that observation.
+Older imports lack the plain tag and require reloading for this evidence.
+The tag alone cannot verify continuous material coverage, clear a gate
+or area, establish a grade or price a walk.
 
 **Stopping ways (#399).** `stopping_way` is separate from the marking tables.
 Its primary key is the resolved OSM way ID. A way with a highway key and

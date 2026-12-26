@@ -67,7 +67,7 @@ func TestRoutedWalkAdmission(t *testing.T) {
 						t.Fatal(l, ids)
 					}
 					id := ids[0]
-					tags := map[string]string{"highway": "footway"}
+					tags := map[string]string{"highway": "footway", "surface": "asphalt"}
 					batch := PedestrianWayBatch{Load: l, Ways: map[int64]osmpbf.Way{id: {ID: id, Tags: tags}}}
 					if tc == "outbound private" && reads == 1 {
 						tags["access"] = "private"
