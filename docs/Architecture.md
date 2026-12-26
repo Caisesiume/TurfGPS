@@ -99,7 +99,7 @@ Global 30-metre elevation as the baseline everywhere, with national high-resolut
 
 Two distinct consumers must not be conflated:
 
-* **Walking speed by gradient** is handled inside the routing engine, from elevation baked into its tiles.
+* **Walking speed by gradient** may influence the engine's choice of path. The planner prices the verified walking profile separately. Engine times and surface rasters cannot establish a ground grade (RD-104). The [field survey adapter](guides/elevation.md#independent-ground-surveys) binds each measurement to a directed stretch and map publication. It can supply evidence for a steep section even when coverage is incomplete. Pricing also requires the remaining terrain and access checks.
 * **Barrier and feasibility detection** under *Elevation and feasibility rules* in `SPECIFICATION.md` — cliffs, embankments, retaining walls — requires sampling the raster directly along the candidate access path. A routing engine that has already declined to route somewhere cannot tell you why.
 
 Migration 0011 stores in-database raster blocks for the first adapter. It uses `ST_Value` once per distinct pixel per batch and requires no GDAL linkage in the service. Direct GeoTIFF reads via `godal` remain a measured alternative if database load becomes limiting.

@@ -74,3 +74,45 @@ The native grid is 2400 by 3600. GDAL writes the raw comparison file,
 raster2pgsql loads 128 by 128 blocks and a convex-hull index, and the Go
 probe checks sample equality on every iteration. Run only on a disposable
 database. No elevation data is redistributed here.
+
+## Independent ground surveys
+
+RD-104 requires independent ground evidence before a walking grade can
+affect time or exclude a path. `elevation.OpenSurvey(path, digest, load)`
+reads a small, reviewed file once. It has no network or raster dependency.
+There is no production survey bundled with TurfGPS and the service does
+not yet activate this adapter.
+
+The operator must verify the field records, units, common vertical datum,
+map match and coverage of the **entire** directed stretch at a single
+grade. Omit a stretch if the interior is unknown or the grade changes.
+Do not convert raster pixels, routing estimates or isolated endpoint
+measurements to survey records. Retain the reviewed source and pin the
+file's lowercase SHA-256 separately. A checksum establishes identity.
+It cannot establish how the measurements were made.
+
+Use unquoted tab-separated fields with LF line endings. The final LF is
+optional. The reader limits a file to 4 MiB and each line to 1024 bytes.
+
+1. Header fields in order are `ground-grade-v1`, current access load ID,
+   lowercase extract SHA-256 and vertical datum identifier.
+2. Each subsequent line holds a positive OSM way ID, start latitude,
+   start longitude, end latitude, end longitude, start height in metres,
+   end height in metres and the field record identifier. Include at least
+   one stretch. The datum and record identifiers start with an ASCII
+   letter or digit and permit up to 127 more letters, digits or `._:/-`.
+3. Use WGS84 degrees matching the exact routed vertices. Write IDs as
+   decimal integers without leading zeros. Use the shortest fixed-point
+   decimal representation that round-trips to the float64 value
+   (`strconv.FormatFloat(v, 'f', -1, 64)`). Zero and negative heights are valid.
+
+Duplicate directed stretches and conflicting heights at the same vertex
+on the same way invalidate the file. Validation treats both spellings
+of the antimeridian and all longitudes at each pole as the same location.
+It rejects zero-length stretches. Lookups still require the exact original
+coordinates. Recheck the survey after any new
+map publication, including a reload of the same extract. Missing and
+reverse-only records leave grades unknown. The adapter reports the file
+digest, line and field record ID for each match. It supplies no evidence
+about surfaces, structures, barriers, connectivity or permission. Even
+complete survey coverage alone cannot establish a price.
