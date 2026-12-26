@@ -62,6 +62,7 @@ func offers(ctx context.Context, assessed []TimeAssessment, value ZoneValue) ([]
 		}
 		// Keep the assessment attached through every removal. The fits
 		// slice also requires a capture and cannot identify stretches.
+		a.Alternative.JourneyTotal = a.Total
 		a.Alternative.Stretch = !a.WithinLimit
 		eligible = append(eligible, a.Alternative)
 		fits = append(fits, a.WithinLimit && len(a.Alternative.Stops) > 0)

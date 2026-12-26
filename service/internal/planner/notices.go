@@ -4,16 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math/big"
+	"strings"
+	"time"
 )
 
 // WriteStopNotices adapts RecommendationView.Show to the browser's
 // read-only stop report. Preserve visit order and supplied disclosure text.
-// Do not export locations, journey geometry, user information or costs.
+// Do not export locations, journey geometry, user information or component costs.
 func WriteStopNotices(w io.Writer) func(context.Context, []PresentedAlternative, string) error {
 	type routeInfo struct {
-		ZoneDataStale bool    `json:"zoneDataStale"`
-		Stretch       bool    `json:"stretch"`
-		Gain          []int32 `json:"gain,omitempty"`
+		ZoneDataStale         bool    `json:"zoneDataStale"`
+		Stretch               bool    `json:"stretch"`
+		AdditionalTimeSeconds string  `json:"additionalTimeSeconds"`
+		Gain                  []int32 `json:"gain,omitempty"`
 	}
 	type visit struct {
 		Zone            int32    `json:"zone"`
@@ -24,6 +28,7 @@ func WriteStopNotices(w io.Writer) func(context.Context, []PresentedAlternative,
 		routes := make([][]visit, len(offers))
 		info := make([]routeInfo, len(offers))
 		for i, a := range offers {
+			info[i].AdditionalTimeSeconds = journeySeconds(a.JourneyTotal)
 			info[i].Stretch = a.Stretch
 			info[i].ZoneDataStale = a.Journey.ZoneDataStale
 			info[i].Gain = a.Gain
@@ -41,4 +46,10 @@ func WriteStopNotices(w io.Writer) func(context.Context, []PresentedAlternative,
 			Limit     string      `json:"candidateLimitNotice"`
 		}{routes, info, notice})
 	}
+}
+
+// Keep the assessed nanoseconds exact even beyond float64 precision.
+func journeySeconds(total time.Duration) string {
+	seconds := big.NewRat(int64(total), int64(time.Second)).FloatString(9)
+	return strings.TrimSuffix(strings.TrimRight(seconds, "0"), ".")
 }
