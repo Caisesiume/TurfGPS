@@ -270,6 +270,17 @@ directed stretch. See RD-104 and `TestRoutedWalkProfile`.
 `Survey.CheckWalkTerrain` provides grades only. It leaves access and
 terrain clearance unresolved. See `TestSurveyGrades`.
 
+**Walking clearance (#439).** `elevation.NewTerrain` combines the optional
+ground survey with independent field or map checks for a site and exact
+two-way route. The trusted caller supplies the source for each traversal,
+including surrounding features and all intervening gates and access areas.
+The adapter checks the recorded identities, ordering and completeness.
+An unresolved direction cannot grant clearance. A verified barrier or
+level separation in either direction survives missing grades. Continuous
+surface evidence must agree on every visit. See `TestTerrainClearance`
+and `TestClearanceRepeatAndReturnOnly`. There is no live clearance feed
+connected yet.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls
