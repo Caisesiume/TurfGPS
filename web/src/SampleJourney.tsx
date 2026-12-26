@@ -1,3 +1,4 @@
+import AttributeOrderEditor from './AttributeOrderEditor'
 import { useEffect, useRef, useState } from 'react'
 import { fetchRecommendations } from './api'
 import { parse, Visits } from './StopReview'
@@ -14,6 +15,7 @@ type State =
   | { kind: 'done'; report: ReturnType<typeof parse> }
 
 export default function SampleJourney() {
+  const [order, setOrder] = useState<number[]>()
   const [minutes, setMinutes] = useState('')
   const [state, setState] = useState<State>({ kind: 'ready' })
   const active = useRef<AbortController | null>(null)
@@ -25,7 +27,7 @@ export default function SampleJourney() {
     active.current = controller
     setState({ kind: 'pending' })
     try {
-      const result = await fetchRecommendations(sample, minutes, controller.signal)
+      const result = await fetchRecommendations({ ...sample, attribute_order: order }, minutes, controller.signal)
       if (controller.signal.aborted) return
       if (result.text === undefined) {
         setState({ kind: 'failed', message: result.error })
@@ -62,6 +64,11 @@ export default function SampleJourney() {
           event.preventDefault()
           void compare()
         }}>
+          <AttributeOrderEditor value={order} onChange={next => {
+            active.current?.abort()
+            setOrder(next)
+            setState({ kind: 'ready' })
+          }} />
           <label htmlFor="minutes" className="block text-sm font-medium">Extra time in minutes</label>
           <div className="mt-2 flex flex-wrap gap-2">
             <input id="minutes" autoComplete="off" inputMode="decimal" required value={minutes}

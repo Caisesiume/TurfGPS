@@ -1,3 +1,5 @@
+import { completeOrder } from './attributes'
+
 // Browser calls to the service.
 //
 // The base is fixed into the bundle at build time by `vite.config.ts`, under
@@ -18,19 +20,38 @@ function seconds(minutes: string) {
 }
 
 type Point = { latitude: number; longitude: number }
-export async function fetchRecommendations(journey: { origin: Point; destination: Point }, minutes: string, signal: AbortSignal) {
+export type RecommendationJourney = {
+  origin: Point
+  destination: Point
+  attribute_order?: readonly number[]
+  max_walk_metres?: number
+  max_gain_metres?: number
+  max_gradient?: number // absolute rise over run
+}
+
+export async function fetchRecommendations(journey: RecommendationJourney, minutes: string, signal: AbortSignal) {
+  const { attribute_order, max_walk_metres, max_gain_metres, max_gradient } = journey
+  if (attribute_order !== undefined && !completeOrder(attribute_order)) {
+    return { error: 'Rank all eleven attributes exactly once.' }
+  }
+  if ([max_walk_metres, max_gain_metres, max_gradient].some(n => n !== undefined && (!Number.isFinite(n) || n < 0))) {
+    return { error: 'Enter a finite, non-negative number for each walking limit.' }
+  }
   const budget = seconds(minutes)
   if (!budget) return { error: 'Enter a positive number of minutes.' }
-  const origin = JSON.stringify(journey.origin)
-  const destination = JSON.stringify(journey.destination)
+  // Append decimal seconds as a JSON number without losing precision.
+  const fields = JSON.stringify({
+    origin: journey.origin, destination: journey.destination,
+    attribute_order, max_walk_metres, max_gain_metres, max_gradient,
+  })
   const response = await fetch(`${apiBaseUrl}/recommendations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: `{"origin":${origin},"destination":${destination},"additional_time_seconds":${budget}}`,
+    body: `${fields.slice(0, -1)},"additional_time_seconds":${budget}}`,
     signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
   })
   if (response.status === 422) return { error: 'This route needs private access review. No stops can be shown.' }
-  if (response.status === 503) return { error: 'Recommendations are unavailable. Check that the local sample service is running.' }
+  if (response.status === 503) return { error: 'Recommendations are unavailable. Please try again later.' }
   if (response.status === 504 || response.status === 408) return { error: 'The request timed out. Try again.' }
   if (!response.ok) return { error: 'Could not get recommendations. Check your input and try again.' }
   if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/json') {

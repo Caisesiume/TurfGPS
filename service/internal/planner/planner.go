@@ -229,6 +229,9 @@ type Request struct {
 	// serve callers that only need the road route.
 	AdditionalTimeLimit TimeLimit
 	MaximumWalk         WalkingLimit
+
+	// AttributeOrder is the player's complete preference order, or nil when omitted.
+	AttributeOrder []int16
 }
 
 // Journey is a planned journey.

@@ -133,3 +133,46 @@ test.each([
   expect(error.textContent).toContain(message)
   expect(error.textContent).not.toContain('secret details')
 })
+
+test('opts into a complete order, replaces it and returns to the original sample', async () => {
+  const { request, change, submit } = setup(async () => answer(offers))
+  change('3')
+  async function compare() {
+    submit()
+    await screen.findByText('Candidate search limited.')
+    return JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body))
+  }
+  const sample = await compare()
+  expect(sample).not.toHaveProperty('attribute_order')
+  const toggle = screen.getByRole('checkbox', { name: 'Use my attribute order' })
+  fireEvent.click(toggle)
+  expect(screen.queryByText('Candidate search limited.')).toBeNull()
+  expect(screen.getAllByRole('combobox')).toHaveLength(11)
+  const initial = [23, 22, 14, 3, 6, 16, 21, 15, 13, 8, 9]
+  expect(await compare()).toEqual({ ...sample, attribute_order: initial })
+  fireEvent.change(screen.getByRole('combobox', { name: 'Rank for Holy' }), { target: { value: '1' } })
+  expect(screen.queryByText('Candidate search limited.')).toBeNull()
+  expect(await compare()).toEqual({ ...sample, attribute_order: [9, ...initial.slice(0, -1)] })
+  fireEvent.click(toggle)
+  expect(await compare()).toEqual(sample)
+  fireEvent.click(toggle)
+  expect(await compare()).toEqual({ ...sample, attribute_order: initial })
+})
+
+test('dragging a preference aborts an outstanding comparison and ignores a late report', async () => {
+  let finish!: (response: Response) => void
+  const late = new Promise<Response>(resolve => { finish = resolve })
+  const { request, change, submit } = setup(vi.fn().mockReturnValueOnce(late).mockResolvedValueOnce(answer(offers)))
+  change('4')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Use my attribute order' }))
+  submit()
+  const pending = request.mock.calls[0]?.[1]?.signal
+  fireEvent.dragStart(screen.getByText('Summit'))
+  fireEvent.drop(screen.getByText('National Park'))
+  expect(pending?.aborted).toBe(true)
+  await act(async () => { finish(answer(offers)) })
+  expect(screen.queryByText('Candidate search limited.')).toBeNull()
+  submit()
+  await screen.findByText('Candidate search limited.')
+  expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body)).attribute_order.slice(0, 3)).toEqual([22, 23, 14])
+})
