@@ -155,7 +155,10 @@ WITH decoded AS MATERIALIZED (
  WHERE ST_SRID(r)=4326 AND ST_NumBands(r)=1 AND ST_BandPixelType(r,1)='32BF'
    AND ST_Width(r) IN (3600,2400,1800,1200,720,360) AND ST_Height(r)=3600
    AND ST_SkewX(r)=0 AND ST_SkewY(r)=0
-   AND ST_ScaleX(r)=1::float8/ST_Width(r) AND ST_ScaleY(r)= -1::float8/3600
+   -- One binary64 epsilon over the full degree. The public N57 E011
+   -- pixel width is one representable step below the reciprocal of 2400.
+   AND abs(ST_ScaleX(r)*ST_Width(r)-1)<=power(2::float8,-52)
+   AND abs(ST_ScaleY(r)*ST_Height(r)+1)<=power(2::float8,-52)
    AND ST_UpperLeftX(r)=$2::float8-ST_ScaleX(r)/2
    AND ST_UpperLeftY(r)=$3::float8+1-ST_ScaleY(r)/2
 ), inserted AS (

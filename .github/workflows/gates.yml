@@ -300,7 +300,7 @@ jobs:
           echo '04cc37917e97648ef45f822971db8ca496ebbb1563f7d2ab10b695a35523bec3  '"$file" > "$RUNNER_TEMP/SHA256SUMS"
           sha=$(sha256sum "$RUNNER_TEMP/SHA256SUMS" | cut -d' ' -f1)
           cd service
-          go run ./cmd/elevation-load -manifest "$RUNNER_TEMP/SHA256SUMS" -sha256 "$sha"
+          go run ./cmd/turfgps load-elevation -manifest "$RUNNER_TEMP/SHA256SUMS" -sha256 "$sha"
           test "$(psql -At -d "$db" -c "SELECT count(*) FROM elevation_block WHERE manifest_sha256='$sha'")" = 551
           psql -v ON_ERROR_STOP=1 -d "$db" -c 'SELECT pg_total_relation_size('"'elevation_block'"'),sum(ST_Width(rast)*ST_Height(rast)) FROM elevation_block'
 
