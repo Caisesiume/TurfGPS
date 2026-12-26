@@ -25,7 +25,7 @@ func TestTerrainReport(t *testing.T) {
 	in.Planner = nil
 	in.Walks = nil
 	in.Checks.Walking.Threshold = planner.GradientThreshold{}
-	inputs := func(_ context.Context, _ planner.Request, load planner.AccessLoad) (recommendationInputs, error) {
+	inputs := func(_ context.Context, _ planner.Request, load planner.AccessLoad, _ *elevation.Stops) (recommendationInputs, error) {
 		if load.ID != 1 || load.SHA256 != clearSHA256 {
 			t.Fatalf("unbound publication %v", load)
 		}
@@ -44,7 +44,7 @@ func TestTerrainReport(t *testing.T) {
 	}
 	open := func(provider reportProvider) http.Handler {
 		t.Helper()
-		h, err := newServiceHandler(lookupOnly(env), plans, provider)
+		h, err := newServiceHandler(lookupOnly(env), plans, nil, provider)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +87,7 @@ func TestTerrainReport(t *testing.T) {
 	pin("TURFGPS_WALK_CLEARANCE", "terrain-clearance-v1\t1\t"+clearSHA256+"\nsite\t8\t59.0001\t18\t1\t59\t18\tservice-road\tw\t1\tnone\tyes\nout\tfield-A\tyes\tyes\tclear\tclear\t1\n2\t59\t18\t59.0001\t18\tstone\nback\tfield-B\tyes\tyes\tclear\tclear\t1\n2\t59.0001\t18\t59\t18\tstone\n")
 	check(open(nil), 503)
 	delete(env, config.EnvGradientOrigin)
-	if _, err := newServiceHandler(lookupOnly(env), plans, inputs); err == nil {
+	if _, err := newServiceHandler(lookupOnly(env), plans, nil, inputs); err == nil {
 		t.Fatal("enabled reports without gradient calibration")
 	}
 	env[config.EnvGradientOrigin] = "test"
@@ -117,12 +117,12 @@ func TestTerrainReport(t *testing.T) {
 	check(open(inputs), 503)
 	for _, bad := range []string{"", strings.Repeat("A", 64), "not-a-pin"} {
 		env["TURFGPS_WALK_CLEARANCE_SHA256"] = bad
-		if _, err := newServiceHandler(lookupOnly(env), nil, nil); err == nil {
+		if _, err := newServiceHandler(lookupOnly(env), nil, nil, nil); err == nil {
 			t.Fatal("accepted malformed clearance configuration")
 		}
 	}
 	delete(env, "TURFGPS_WALK_CLEARANCE_SHA256")
-	if _, err := newServiceHandler(lookupOnly(env), nil, nil); err == nil {
+	if _, err := newServiceHandler(lookupOnly(env), nil, nil, nil); err == nil {
 		t.Fatal("accepted partial clearance configuration")
 	}
 }
@@ -131,16 +131,17 @@ func TestTerrainRefresh(t *testing.T) {
 	first := planner.AccessLoad{ID: 1, SHA256: clearSHA256}
 	current := first
 	var reads atomic.Int32
-	snapshots := newTerrainCache(func(load planner.AccessLoad) (*elevation.Terrain, error) {
+	snapshots := newEvidenceCache(func(load planner.AccessLoad) (*mapEvidence, error) {
 		reads.Add(1)
 		if load.ID == 3 {
 			return nil, fmt.Errorf("file for %d unavailable", load.ID)
 		}
-		return elevation.NewTerrain(load, nil, nil)
+		terrain, err := elevation.NewTerrain(load, nil, nil)
+		return &mapEvidence{terrain: terrain}, err
 	})
 	verify := func(context.Context) error { return nil }
 	var wg sync.WaitGroup
-	results := make([]*elevation.Terrain, 20)
+	results := make([]*mapEvidence, 20)
 	for i := range results {
 		wg.Go(func() {
 			got, err := snapshots.open(t.Context(), first, verify)

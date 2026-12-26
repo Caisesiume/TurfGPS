@@ -5,9 +5,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
 	"github.com/Caisesiume/TurfGPS/service/internal/httpapi"
+	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
+
+func newPlanner(lookup config.LookupFunc, store *pgxpool.Pool) (*planner.Planner, error) {
+	cfg, err := loadPlanning(lookup)
+	if err != nil {
+		return nil, err
+	}
+	return cfg.connect(lookup, store)
+}
 
 // unreachableStore is a DSN nothing answers at: port 1 on loopback, as
 // `zonesyncstop_test.go` uses for the same reason, with a short connect

@@ -183,18 +183,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	plans, err := newPlanner(os.LookupEnv, pools.request())
+	handler, err := newRuntime(os.LookupEnv, pools.request())
 	if err != nil {
 		pools.close()
-		slog.Error("the routing engine's configuration is refused, so the service is not starting", "error", err)
-		os.Exit(1)
-	}
-
-	// No live source of the remaining stop evidence, prices and preferences yet.
-	handler, err := newServiceHandler(os.LookupEnv, plans, nil)
-	if err != nil {
-		pools.close()
-		slog.Error("the HTTP or terrain configuration is refused, so the service is not starting", "error", err)
+		slog.Error("the service configuration is refused, so the service is not starting", "error", err)
 		os.Exit(1)
 	}
 
@@ -533,7 +525,20 @@ func (p jobPools) close() {
 	}
 }
 
-// newPlanner returns the journey planner, routing every leg through the
+// newRuntime shares a single policy and request pool between journeys and reports.
+func newRuntime(lookup config.LookupFunc, store *pgxpool.Pool) (http.Handler, error) {
+	cfg, err := loadPlanning(lookup)
+	if err != nil {
+		return nil, err
+	}
+	plans, err := cfg.connect(lookup, store)
+	if err != nil {
+		return nil, err
+	}
+	return newLiveHandler(lookup, cfg, plans)
+}
+
+// connect returns the journey planner, routing every leg through the
 // Valhalla instance config.EnvValhallaURL names (#6) and planning against the
 // store that store is a pool on (#249) — the one place the adapters are
 // joined to the ports `internal/planner` declares:
@@ -555,10 +560,9 @@ func (p jobPools) close() {
 // stops before anything listens. Nor does it ask the engine or the store
 // whether either is up, for the reason openJobPools does not: one that is down
 // fails the journeys asked of it, and not the start.
-func newPlanner(lookup config.LookupFunc, store *pgxpool.Pool) (*planner.Planner, error) {
-	cfg, err := loadPlanning(lookup)
-	if err != nil || cfg == nil {
-		return nil, err
+func (cfg *planning) connect(lookup config.LookupFunc, store *pgxpool.Pool) (*planner.Planner, error) {
+	if cfg == nil {
+		return nil, nil
 	}
 
 	if store == nil {

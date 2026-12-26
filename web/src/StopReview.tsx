@@ -22,7 +22,7 @@ function JourneyTime({ seconds }: { seconds?: string }) {
   const fraction = decimal ? `.${decimal}` : ''
   const duration = (seconds.startsWith('-') ? '−' : '') +
     (minutes ? `${minutes} min ` : '') + `${whole % 60n}${fraction} s`
-  return <span className="block text-sm wrap-anywhere">Additional time for the whole journey: {duration}</span>
+  return <span className="block text-sm text-balance wrap-anywhere">Additional time for the whole journey: {duration}</span>
 }
 
 function explanations(report: Report) {
