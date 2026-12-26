@@ -220,6 +220,9 @@ RD-103 uses the RD-063 permission values for explicit `foot` tags.
 The classifier withholds unknown values, unresolved qualifiers and
 missing records. `usableWays` rejects a path with any such gap. A passing
 way check alone cannot establish or price a visit.
+`accessstore.Store.PedestrianWays` (#419) reads these tags from the
+current publication. The loader and planner share `osmpbf.PedestrianTag`.
+See `TestStoppingPublication` for the file load, lookup and rollback tests.
 
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped

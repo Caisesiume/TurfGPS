@@ -88,11 +88,8 @@ func pedestrianAccess(w osmpbf.Way) PedestrianWay {
 		}
 		// This includes conditional, directional, negated and one-way
 		// forms in either key order. A malformed spelling cannot grant access.
-		for field := range strings.SplitSeq(key, ":") {
-			name := strings.TrimSpace(field)
-			if strings.EqualFold(name, "foot") || strings.EqualFold(name, "access") {
-				return way
-			}
+		if osmpbf.PedestrianTag(key) {
+			return way
 		}
 	}
 	way.Checked = true

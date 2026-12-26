@@ -11,6 +11,10 @@ and nothing here is compiled into the Go module.
 
 ## Files
 
+`0010_pedestrian_way.sql` creates an empty lookup for pedestrian evidence
+(#419). No existing table is altered. Rehearse on a disposable copy before
+upgrading the loader as described in `docs/DEPLOYMENT.md`.
+
 `0008_stopping_way.sql` creates a separate lookup by OSM way ID for
 stopping evidence (#399). No existing table is altered. Rehearse on a
 disposable copy and follow `docs/DEPLOYMENT.md` before using the new loader.

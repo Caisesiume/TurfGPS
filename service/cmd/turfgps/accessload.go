@@ -93,6 +93,7 @@ func loadAccessMarkings(args []string, lookup config.LookupFunc) error {
 	slog.Info("the access markings are loaded and current",
 		"extract_sha256", rec.SHA256, "load", rec.ID,
 		"stopping_ways", rec.StoppingWays,
+		"pedestrian_ways", rec.PedestrianWays,
 		"ways", rec.WayRows, "barriers", rec.BarrierRows, "areas", rec.AreaRows,
 		"barrier_ways", rec.BarrierWayRows, "way_exits", rec.WayExitRows,
 		skippedAttr("areas_skipped", rec.AreasSkipped), skippedAttr("ways_skipped", rec.WaysSkipped))
