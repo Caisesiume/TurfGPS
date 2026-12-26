@@ -112,8 +112,40 @@ func TestPedestrianWaysGoteborg(t *testing.T) {
 		t.Fatalf("return %+v %v", back, err)
 	}
 	link := AccessConnection{Ways: append(out, back...)}
+	if out[0].PlainSurfaceTag != "asphalt" || out[1].PlainSurfaceTag != "" || back[0] != out[1] || back[1].PlainSurfaceTag != "" || back[2] != out[0] {
+		t.Fatal("wrong walking surfaces", out, back)
+	}
 	if link.pedestrianAccess() {
 		t.Fatal("private return way admitted")
+	}
+}
+
+func TestWalkingSurfaceObservations(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		value, key, want string
+	}{
+		{"paving_stones", "", "paving_stones"},
+		{"asphalt;gravel", "", ""},
+		{"asphalt @ (wet)", "", ""},
+		{"asphalt", "surface:conditional", ""},
+		{"asphalt", "sidewalk:both:surface", ""},
+		{"asphalt", " Surface ", ""},
+		{"", "surface:forward", ""},
+		{"gravel", "name", "gravel"},
+	} {
+		tags := map[string]string{"highway": "path", "surface": tc.value}
+		if tc.key != "" {
+			tags[tc.key] = ""
+		}
+		w := osmpbf.Way{ID: 1, Tags: tags}
+		if got := pedestrianAccess(w); !got.Checked || got.PlainSurfaceTag != tc.want {
+			t.Fatal(tags, got)
+		}
+		tags["access"] = "private"
+		if got := pedestrianAccess(w); !got.AccessRestricted {
+			t.Fatal(tags, got)
+		}
 	}
 }
 

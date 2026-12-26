@@ -14,3 +14,14 @@ func PedestrianTag(key string) bool {
 	}
 	return false
 }
+
+// WalkingSurfaceTag retains qualified and malformed keys even when their
+// values are blank. Keep this independent of RD-103 permission checks.
+func WalkingSurfaceTag(key string) bool {
+	for field := range strings.SplitSeq(key, ":") {
+		if strings.EqualFold(strings.TrimSpace(field), "surface") {
+			return true
+		}
+	}
+	return false
+}

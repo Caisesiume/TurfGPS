@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
@@ -76,6 +77,7 @@ func pedestrianAccess(w osmpbf.Way) PedestrianWay {
 	if w.ID <= 0 || strings.TrimSpace(w.Tags["highway"]) == "" {
 		return way
 	}
+	way.PlainSurfaceTag = plainSurfaceTag(w.Tags)
 	foot, hasFoot := w.Tags["foot"]
 	access, hasAccess := w.Tags["access"]
 	explicit := hasFoot && openPedestrianValue(foot)
@@ -94,6 +96,23 @@ func pedestrianAccess(w osmpbf.Way) PedestrianWay {
 	}
 	way.Checked = true
 	return way
+}
+
+var singleSurface = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// No inference from the highway class, an adjoining way, a subfeature
+// or a qualifier. Legacy loads lack the plain key and remain unknown.
+func plainSurfaceTag(tags map[string]string) string {
+	value := tags["surface"]
+	if !singleSurface.MatchString(value) {
+		return ""
+	}
+	for k := range tags {
+		if k != "surface" && osmpbf.WalkingSurfaceTag(k) {
+			return ""
+		}
+	}
+	return value
 }
 
 // Reuse the project's explicit permission vocabulary (RD-063), without

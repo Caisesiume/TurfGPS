@@ -224,6 +224,12 @@ way check alone cannot establish or price a visit.
 current publication. The loader and planner share `osmpbf.PedestrianTag`.
 See `TestStoppingPublication` for the file load, lookup and rollback tests.
 
+**Walking surfaces (#435).** `osmpbf.WalkingSurfaceTag` retains raw
+surface keys in the same pedestrian batch. `PedestrianWay.PlainSurfaceTag`
+reports a single unqualified tag per visit, including the return. Missing,
+compound and qualified evidence stays unresolved. See
+`TestPedestrianWaysGoteborg` and `TestWalkingSurfaceObservations`.
+
 **Round trips (#421).** `AccessChecks.WithPedestrianRoutes` selects the
 detour base's own engine, store and publication. `planner.TraceWalk`
 requests each direction separately, retains the actual edges and checks

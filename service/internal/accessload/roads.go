@@ -102,7 +102,7 @@ func (b *roadBatch) addWalk(w osmpbf.Way) error {
 		if !utf8.ValidString(key) {
 			return errors.New("invalid UTF-8 in pedestrian way key")
 		}
-		if key != "highway" && !osmpbf.PedestrianTag(key) {
+		if key != "highway" && !osmpbf.PedestrianTag(key) && !osmpbf.WalkingSurfaceTag(key) {
 			continue
 		}
 		if !utf8.ValidString(value) {
