@@ -63,6 +63,12 @@ func TestD6(t *testing.T) {
 			}
 			paths++
 			first, last := joined(out.Edges), joined(back.Edges)
+			gap := func(x, y planner.Point) float64 {
+				var d float64
+				check(conn.QueryRow(ctx, "SELECT ST_Distance(ST_MakePoint($1,$2)::geography,ST_MakePoint($3,$4)::geography)", x.Longitude, x.Latitude, y.Longitude, y.Latitude).Scan(&d))
+				return d
+			}
+			t.Logf("D6 pair%d endpoint gaps m %.4f %.4f %.4f %.4f", paths, gap(a, first[0]), gap(b, first[len(first)-1]), gap(b, last[0]), gap(a, last[len(last)-1]))
 			if first[0] == a && first[len(first)-1] == b && last[0] == b && last[len(last)-1] == a {
 				exact++
 			}
@@ -112,16 +118,33 @@ func TestD6(t *testing.T) {
 	check(conn.QueryRow(ctx, "SELECT pg_total_relation_size('d6')").Scan(&sizes))
 	t.Log("D6 postgis bytes", sizes)
 	var truth []float32
-	for _, name := range []string{"godal", "prepared", "postgis"} {
+	for _, name := range []string{"godal", "prepared", "postgis", "grouped"} {
 		var samples []time.Duration
 		for iter := 0; iter <= 100; iter++ {
 			start := time.Now()
 			vals := make([]float32, len(points))
-			if name == "postgis" {
+			if name == "postgis" || name == "grouped" {
+				xs, ys := lon, lat
+				which := make([]int, len(points))
+				if name == "grouped" {
+					xs, ys = nil, nil
+					index := map[int]int{}
+					for i, p := range points {
+						k := cell(p)
+						idx, found := index[k]
+						if !found {
+							idx = len(xs)
+							index[k] = idx
+							xs = append(xs, p.Longitude)
+							ys = append(ys, p.Latitude)
+						}
+						which[i] = idx
+					}
+				}
 				rows, err := conn.Query(ctx, `SELECT ST_Value(r.rast,p.pt) FROM
      (SELECT ST_SetSRID(ST_MakePoint(x,y),4326) pt,n FROM unnest($1::float8[],$2::float8[]) WITH ORDINALITY AS t(x,y,n)) p
      JOIN d6 r ON ST_ConvexHull(r.rast) && p.pt
-     WHERE ST_Value(r.rast,p.pt) IS NOT NULL ORDER BY p.n`, lon, lat)
+     ORDER BY p.n`, xs, ys)
 				check(err)
 				n := 0
 				for rows.Next() {
@@ -129,8 +152,14 @@ func TestD6(t *testing.T) {
 					n++
 				}
 				check(rows.Err())
-				if n != len(points) {
+				if n != len(xs) {
 					t.Fatal(n)
+				}
+				if name == "grouped" {
+					heights := slices.Clone(vals[:n])
+					for i, j := range which {
+						vals[i] = heights[j]
+					}
 				}
 			} else {
 				for i, p := range points {
