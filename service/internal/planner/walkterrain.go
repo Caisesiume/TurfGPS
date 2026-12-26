@@ -91,7 +91,12 @@ func (b DetourBase) checkWalkProfile(ctx context.Context, v *AccessValidation, s
 	if e.Site != site {
 		return nil
 	}
-	if e.Barriers == BarrierBetween || e.Structures == LevelsSeparated {
+	// Shared endpoints do not identify a route. Even when heights are
+	// unavailable the provider must identify every span it examined.
+	samePath := slices.EqualFunc(spans, e.Samples, func(span WalkSpan, sample WalkSample) bool {
+		return span == sample.Span
+	})
+	if samePath && (e.Barriers == BarrierBetween || e.Structures == LevelsSeparated) {
 		v.Connection.Disconnected = true
 		return nil
 	}
@@ -122,13 +127,9 @@ func (b DetourBase) checkWalkProfile(ctx context.Context, v *AccessValidation, s
 		}
 		bySpan[span] = lengths[i]
 	}
-	complete := e.CompleteProfile && len(e.Samples) == len(spans)
+	complete := e.CompleteProfile && samePath
 	var profile []WalkSegment
 	for i, s := range e.Samples {
-		if i >= len(spans) || spans[i] != s.Span {
-			// A displaced sample can disprove a walk but cannot prove it.
-			complete = false
-		}
 		metres, known := bySpan[s.Span]
 		if !known || s.StartMetres == nil || s.EndMetres == nil {
 			complete = false

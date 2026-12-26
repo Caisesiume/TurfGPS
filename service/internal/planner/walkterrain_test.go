@@ -28,6 +28,7 @@ func TestRoutedWalkProfile(t *testing.T) {
 		"missing sample", "partial profile", "wrong site", "reloaded", "wrong span", "reordered",
 		"nonfinite", "no rise", "step", "steep", "steep despite missing", "steep after gap",
 		"over limit", "terrain failure", "distance failure", "missing distance", "bad distance", "cancel",
+		"other barrier", "other level", "reordered barrier", "incomplete barrier", "separated", "barrier without heights",
 	} {
 		t.Run(tc, func(t *testing.T) {
 			b, checks := chainFixture(t, 1)
@@ -101,6 +102,26 @@ func TestRoutedWalkProfile(t *testing.T) {
 				case "missing level":
 					e.Structures = 0
 				case "barrier":
+					e.Barriers = BarrierBetween
+				case "other barrier", "other level":
+					other := northBy(1)(mid)
+					e.Samples[0].Span = WalkSpan{43, shops, other}
+					e.Samples[1].Span = WalkSpan{43, other, target}
+					if tc == "other barrier" {
+						e.Barriers = BarrierBetween
+					} else {
+						e.Structures = LevelsSeparated
+					}
+				case "reordered barrier":
+					slices.Reverse(e.Samples)
+					e.Barriers = BarrierBetween
+				case "incomplete barrier":
+					e.Samples = e.Samples[1:]
+					e.Barriers = BarrierBetween
+				case "separated":
+					e.Structures = LevelsSeparated
+				case "barrier without heights":
+					e.Samples[1].EndMetres = nil
 					e.Barriers = BarrierBetween
 				case "area unknown":
 					e.AreasClear = false
@@ -183,7 +204,11 @@ func TestRoutedWalkProfile(t *testing.T) {
 					t.Fatalf("walk %+v stop %+v surfaces %v", walk, price, surfaces)
 				}
 				return
-			case "steep", "steep despite missing", "steep after gap", "barrier", "barred", "snapped", "over limit":
+			case "other barrier", "other level", "reordered barrier", "incomplete barrier":
+				if c.Class() != AccessUncertain {
+					t.Fatal(c.Class())
+				}
+			case "steep", "steep despite missing", "steep after gap", "barrier", "barred", "snapped", "over limit", "separated", "barrier without heights":
 				if c.Class() != AccessExcluded {
 					t.Fatal(c.Class())
 				}
