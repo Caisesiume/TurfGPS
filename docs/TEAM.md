@@ -1,6 +1,10 @@
 # Working on TurfGPS
 
-One operator owns a change through verification. Start with [AGENTS.md](../AGENTS.md). Use the issue, current code and applicable decisions. Keep changes and tests together. There is no agent roster to boot, claim table to update or handoff format to fill in.
+Start with [AGENTS.md](../AGENTS.md). The primary thread owns integration and delivery across parallel work. The [Owner's decision in #443](https://github.com/Caisesiume/TurfGPS/issues/443) retains the single operator from ADR-0010 and allows concurrent implementation.
+
+- Dispatch independent work immediately with `gpt-6.3-astra`. Send issue IDs, file paths and acceptance criteria. Request concise results, tests and unresolved risks. Release finished workers.
+- Keep separate changes in isolated branches and worktrees. Within a change, assign disjoint files. Serialize edits to shared files and checks competing for the same database, ports or other exclusive resources.
+- Run verification and independent reviews across PRs concurrently where possible. Preserve the review order below within each PR. Only the coordinator merges, one PR at a time in dependency order. Recheck affected work after upstream changes.
 
 ## Local lookup
 
