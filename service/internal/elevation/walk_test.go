@@ -9,6 +9,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func TestWalkRejectsCoincidentSeams(t *testing.T) {
+	t.Parallel()
+	for _, lat := range []float64{0, 90, -90} {
+		a, b := planner.Point{Latitude: lat, Longitude: 180}, planner.Point{Latitude: lat, Longitude: -180}
+		if lat != 0 {
+			b.Longitude = 23
+		}
+		c := planner.Point{Latitude: 30}
+		site := planner.GroundSite{Load: surveyLoad, ZoneID: 3, Stop: planner.StoppingPosition{At: a, DrivingWayID: 1}, Target: c}
+		if err := validateWalk(site, []planner.WalkSpan{{WayID: 1, From: a, To: b}, {WayID: 1, From: b, To: c}}); err == nil {
+			t.Errorf("accepted zero run at %v", a)
+		}
+	}
+}
+
 func TestObserveWalkRequiresAnIdentifiedPath(t *testing.T) {
 	t.Parallel()
 	// A malformed path must fail before attempting I/O.

@@ -53,6 +53,7 @@ func OpenSurvey(path, digest string, load planner.AccessLoad) (*Survey, error) {
 		at  planner.Point
 	}
 	heights := make(map[vertex]float64)
+	seen := make(map[planner.WalkSpan]bool)
 	n := 0
 	for line := range lines {
 		n++
@@ -71,18 +72,20 @@ func OpenSurvey(path, digest string, load planner.AccessLoad) (*Survey, error) {
 		if !ok {
 			return nil, fmt.Errorf("invalid survey record at line %d", n)
 		}
-		if _, duplicate := s.grades[span]; duplicate {
-			return nil, fmt.Errorf("duplicate survey stretch at line %d", n)
+		key := planner.WalkSpan{WayID: span.WayID, From: physicalKey(span.From), To: physicalKey(span.To)}
+		if key.From == key.To || seen[key] {
+			return nil, fmt.Errorf("empty or duplicate survey stretch at line %d", n)
 		}
+		seen[key] = true
 		for _, p := range []struct {
 			at     planner.Point
 			height float64
-		}{{span.From, g.start}, {span.To, g.end}} {
-			key := vertex{span.WayID, p.at}
-			if h, known := heights[key]; known && h != p.height {
+		}{{key.From, g.start}, {key.To, g.end}} {
+			v := vertex{span.WayID, p.at}
+			if h, known := heights[v]; known && h != p.height {
 				return nil, fmt.Errorf("conflicting survey height at line %d", n)
 			}
-			heights[key] = p.height
+			heights[v] = p.height
 		}
 		g.source = fmt.Sprintf("%s#%d/%s", digest, n, g.source)
 		s.grades[span] = g

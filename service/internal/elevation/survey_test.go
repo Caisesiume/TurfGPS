@@ -93,6 +93,37 @@ func TestSurveyGrades(t *testing.T) {
 	}
 }
 
+func TestSurveyCoordinateSeams(t *testing.T) {
+	t.Parallel()
+	const edge = "42\t0\t179.999\t0\t180\t0\t0\tA"
+	for _, rows := range []string{
+		edge + "\n42\t0\t179.999\t0\t-180\t0\t100\tB",
+		edge + "\n42\t0\t179.999\t0\t-180\t0\t0\tB",
+		edge + "\n42\t0\t-180\t0\t-179.99\t1\t1\tC",
+		"42\t0\t180\t0\t-180\t0\t30\tA",
+		"42\t90\t0\t90\t23\t0\t30\tA",
+		"42\t-90\t7\t-90\t23\t0\t30\tA",
+	} {
+		path, digest := surveyFile(t, strings.Replace(surveyData(), surveyRow, rows, 1))
+		if _, err := OpenSurvey(path, digest, surveyLoad); err == nil {
+			t.Errorf("accepted ambiguous or empty stretch %q", rows)
+		}
+	}
+	path, digest := surveyFile(t, strings.Replace(surveyData(), surveyRow, edge, 1))
+	s, err := OpenSurvey(path, digest, surveyLoad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lon := range []float64{180, -180} {
+		a, b := planner.Point{Longitude: 179.999}, planner.Point{Longitude: lon}
+		site := planner.GroundSite{Load: surveyLoad, ZoneID: 3, Stop: planner.StoppingPosition{At: a, DrivingWayID: 1}, Target: b}
+		got, err := s.CheckWalkTerrain(t.Context(), site, []planner.WalkSpan{{WayID: 42, From: a, To: b}})
+		if err != nil || (got.Samples[0].Ground != nil) != (lon == 180) {
+			t.Fatal(got, err)
+		}
+	}
+}
+
 func TestSurveyRejectsInvalidInput(t *testing.T) {
 	t.Parallel()
 	data := surveyData()

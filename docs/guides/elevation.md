@@ -107,7 +107,10 @@ optional. The reader limits a file to 4 MiB and each line to 1024 bytes.
    (`strconv.FormatFloat(v, 'f', -1, 64)`). Zero and negative heights are valid.
 
 Duplicate directed stretches and conflicting heights at the same vertex
-on the same way invalidate the file. Recheck the survey after any new
+on the same way invalidate the file. Validation treats both spellings
+of the antimeridian and all longitudes at each pole as the same location.
+It rejects zero-length stretches. Lookups still require the exact original
+coordinates. Recheck the survey after any new
 map publication, including a reload of the same extract. Missing and
 reverse-only records leave grades unknown. The adapter reports the file
 digest, line and field record ID for each match. It supplies no evidence

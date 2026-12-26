@@ -62,14 +62,25 @@ func validVertex(p planner.Point) bool {
 	return p.Longitude >= -180 && p.Longitude <= 180 && p.Latitude >= -90 && p.Latitude <= 90
 }
 
+// physicalKey collapses aliases only for validation. Routed vertices
+// and grade lookups must still match exactly as published.
+func physicalKey(p planner.Point) planner.Point {
+	if p.Latitude == 90 || p.Latitude == -90 {
+		p.Longitude = 0
+	} else if p.Longitude == -180 {
+		p.Longitude = 180
+	}
+	return p
+}
+
 func validateWalk(site planner.GroundSite, spans []planner.WalkSpan) error {
 	if site.Load.ID <= 0 || site.Load.SHA256 == "" || site.Stop.DrivingWayID <= 0 || site.ZoneID <= 0 ||
-		len(spans) == 0 || site.Stop.At == site.Target || !validVertex(site.Stop.At) {
+		len(spans) == 0 || physicalKey(site.Stop.At) == physicalKey(site.Target) || !validVertex(site.Stop.At) {
 		return errors.New("missing site or walking path")
 	}
 	at := site.Stop.At
 	for _, s := range spans {
-		if s.WayID <= 0 || s.From != at || s.To == s.From || !validVertex(s.To) {
+		if s.WayID <= 0 || s.From != at || physicalKey(s.To) == physicalKey(s.From) || !validVertex(s.To) {
 			return errors.New("unidentified or disconnected walking stretch")
 		}
 		at = s.To
