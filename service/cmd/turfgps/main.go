@@ -141,8 +141,16 @@ func main() {
 		return
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "load-elevation" {
+		if err := loadElevation(os.Args[2:]); err != nil {
+			slog.Error("loading elevation", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	// FR-091 applies to the service, including starts without an engine.
-	// The offline load command above does not serve journeys.
+	// The offline load commands above do not serve journeys.
 	if err := config.ValidateEnforcement(os.LookupEnv); err != nil {
 		slog.Error("refusing to start", "error", err)
 		os.Exit(1)

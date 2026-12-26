@@ -248,6 +248,12 @@ for a nil height before using a sample. The reader does not establish
 ground, surface material, barriers, pedestrian access or a complete
 profile. The service does not yet activate a terrain provider.
 
+**Offline elevation import (#429).** `turfgps load-elevation` runs
+`elevation.Load` on a dedicated local builder. See the manifest format
+and prerequisites in [DEPLOYMENT](DEPLOYMENT.md). `TestOfflineElevation`
+uses disposable PostGIS to exercise adjoining latitudes, checksum failure
+after a previous tile, wrong location and publication isolation.
+
 **Recommendation reports (#387).** `POST /recommendations` accepts the
 same JSON input as `POST /journeys`. With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls

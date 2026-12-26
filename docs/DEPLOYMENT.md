@@ -127,7 +127,7 @@ Five units, deployed independently — four on one host, and the client on Verce
 | The client | `web/` | A directory of static files, deployed on Vercel rather than on the host |
 | The reverse proxy | — | Caddy, configured from `deploy/proxy/` |
 | The data plane | — | PostgreSQL with PostGIS, and Valhalla with its tiles, per `Architecture.md § D4` and `Architecture.md § D3` |
-| The elevation surface | — | The first D6 reader uses PostGIS raster. Production coverage and loading are still pending. |
+| The elevation surface | — | The D6 reader uses PostGIS raster. Build the collection offline. Production coverage is still pending. |
 
 **The proxy is counted even though nothing in this repository builds it**, because three of the five rows share that property and deploying it is a deliberate act with configuration of its own. What decides a row is whether the unit has to be put in place and kept correct there, not whether a build produces it.
 
@@ -212,6 +212,38 @@ metres of at most 128 by 128 pixels. Preserve native spacing and nodata.
 Do not treat unvalidated samples as ground height. Stop readers before
 rolling back 0011. Rollback drops the blocks and retains the extension.
 To restore, reapply the migration and reload the verified collection.
+
+**Offline elevation build (#429).** Run only on a development or CI
+builder with a dedicated loopback PostgreSQL database named
+`turfgps_elevation_build` and migrations through 0011. Use normal libpq
+environment settings for the builder's port and user. The build role needs
+permission to restrict the transaction's PostGIS GDAL drivers to GTiff
+and disable out-of-database raster access. No server starts in this mode.
+
+Obtain trusted [public Copernicus GLO-30 COG files](https://copernicus-dem-30m.s3.amazonaws.com/readme.html)
+before running the tool. Verify source, release, rights, vertical reference,
+coverage and file integrity independently. Retain the original file names.
+Place a trusted SHA256SUMS manifest next to the files, one lowercase digest,
+two spaces and one filename per line, sorted by filename in byte order.
+Use LF endings. Pin the SHA-256 of those exact manifest bytes separately.
+An example line for the measured Göteborg tile follows.
+
+```text
+04cc37917e97648ef45f822971db8ca496ebbb1563f7d2ab10b695a35523bec3  Copernicus_DSM_COG_10_N57_00_E011_00_DEM.tif
+```
+
+```sh
+turfgps load-elevation -manifest /data/glo30/SHA256SUMS -sha256 "$EXPECTED_MANIFEST_SHA256"
+```
+
+Budget space for the new collection, existing publications and transaction
+log. The loader processes one compressed file at a time, verifies its bytes
+before decoding and publishes all blocks together. A failed build leaves
+no partial collection. Reusing the same manifest is refused. Keep the
+reported digest and block count with the release. Preserve the manifest,
+source metadata and attribution separately. This does not select a
+collection for routing or qualify a terrain profile. No automatic download,
+scheduled refresh, production database apply or garbage collection occurs.
 
 **Pedestrian evidence (#419).** Rehearse and apply `0010_pedestrian_way.sql`
 after 0009 before upgrading the loader or readers. Check that the new table
