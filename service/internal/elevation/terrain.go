@@ -179,20 +179,23 @@ func (c Clearance) apply(out *planner.WalkTerrain) {
 	materials := make(map[planner.WalkSpan]string, len(out.Samples))
 	for i, s := range out.Samples {
 		material := f.Steps[i].Surface
-		prior, seen := materials[s.Span]
+		// Treat both spellings of a seam as one physical stretch for
+		// conflict detection only. Route and grade lookup stay exact.
+		key := planner.WalkSpan{WayID: s.Span.WayID, From: physicalKey(s.Span.From), To: physicalKey(s.Span.To)}
+		prior, seen := materials[key]
 		if strings.TrimSpace(material) == "" || material != r.Steps[len(out.Samples)-1-i].Surface || seen && prior != material {
 			out.KnownSurface = false
 		} else {
-			materials[s.Span] = material
-			materials[planner.WalkSpan{WayID: s.Span.WayID, From: s.Span.To, To: s.Span.From}] = material
+			materials[key] = material
+			materials[planner.WalkSpan{WayID: key.WayID, From: key.To, To: key.From}] = material
 		}
 		if s.Ground == nil || i > 0 && (out.Samples[i-1].Ground == nil || *out.Samples[i-1].Ground.EndMetres != *s.Ground.StartMetres) {
 			complete = false
 		}
 	}
 	if out.KnownSurface {
-		for i, s := range out.Samples {
-			out.Samples[i].Surface = materials[s.Span]
+		for i := range out.Samples {
+			out.Samples[i].Surface = f.Steps[i].Surface
 		}
 	}
 	out.CompleteProfile = complete && out.KnownSurface && out.Drivable && out.Connected &&

@@ -9,6 +9,28 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
+func TestClearanceMaterialSeams(t *testing.T) {
+	t.Parallel()
+	for _, lat := range []float64{0, -90, 90} {
+		a, b, c := planner.Point{Latitude: lat, Longitude: 180}, planner.Point{Latitude: lat / 2, Longitude: 179.999}, planner.Point{Latitude: lat, Longitude: -180}
+		if lat != 0 {
+			c.Longitude = 23
+		}
+		ab := planner.WalkSpan{WayID: 42, From: a, To: b}
+		bc := planner.WalkSpan{WayID: 42, From: b, To: c}
+		record := Clearance{Drivable: true,
+			Outbound: Direction{Connected: true, AreasClear: true, Structures: planner.StructuresClear, Barriers: planner.BarriersClear, Steps: []Step{{ab, "stone"}, {bc, "sand"}}},
+			Return:   Direction{Connected: true, AreasClear: true, Structures: planner.StructuresClear, Barriers: planner.BarriersClear, Steps: []Step{{planner.WalkSpan{WayID: 42, From: c, To: b}, "sand"}, {planner.WalkSpan{WayID: 42, From: b, To: a}, "stone"}}}}
+		h := 0.0
+		g := &planner.GroundGrade{StartMetres: &h, EndMetres: &h}
+		got := planner.WalkTerrain{Samples: []planner.WalkSample{{Span: ab, Ground: g}, {Span: bc, Ground: g}}}
+		record.apply(&got)
+		if got.KnownSurface || got.CompleteProfile {
+			t.Errorf("accepted conflicting material at %v", a)
+		}
+	}
+}
+
 func TestClearanceRepeatAndReturnOnly(t *testing.T) {
 	t.Parallel()
 	a, b := planner.Point{Latitude: 1}, planner.Point{Latitude: 2}
