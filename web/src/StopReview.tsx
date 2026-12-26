@@ -94,19 +94,19 @@ export function Visits({ report }: { report: ReturnType<typeof parse> }) {
       {compareRoutes && (
         <fieldset>
           <legend className="mb-2 text-sm font-medium">Choose a route</legend>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2">
             {report.routes.map((stops, i) => {
               const zones = new Set(stops.flatMap(s => [s.zone, ...s.additionalZones ?? []])).size
               return (
                 <label key={i} className="cursor-pointer rounded-lg border border-slate-300 p-3 text-sm has-checked:border-teal-700 has-checked:bg-teal-50">
-                  <span className="flex items-center gap-2 font-semibold">
+                  <span className="flex flex-wrap items-center gap-x-2 font-semibold">
                     <input type="radio" name={routeGroup} className="accent-teal-800" checked={route === i} onChange={() => {
                       setRoute(i)
                       setIndex(0)
                     }} />
-                    Route {i + 1}
+                    Route {i + 1}{' '}
+                    <span className="ml-auto font-normal">{zones ? `${zones} ${zones === 1 ? 'zone' : 'zones'}` : 'No stops'}</span>
                   </span>{' '}
-                  <span className="mt-1 block">{zones ? `${zones} ${zones === 1 ? 'zone' : 'zones'}` : 'No stops'}</span>{' '}
                   <span className={report.routeInfo?.[i]?.stretch ? 'font-medium text-amber-900' : 'text-slate-600'}>
                     {report.routeInfo?.[i]?.stretch ? 'Stretch route' : 'Within limit'}
                   </span>{' '}
