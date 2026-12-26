@@ -193,6 +193,8 @@ The optimizer should evaluate:
 * The presence of stairs, crossings, gates, tunnels, bridges, or similar access features.
 * Whether the path appears legally and physically usable by a pedestrian.
 
+Check the mapped ways on the outbound and return paths separately (RD-103). Explicit pedestrian permission on a way can override `access=no` for walking. A private way remains excluded from automatic suggestions even with `foot=yes`. A pedestrian prohibition always blocks that path. This exception grants no driving, stopping, gate or area permission.
+
 A straight-line measurement may be used as an early candidate filter, but it must not be treated as the final walking distance when topographical or path data is available. Walking time is then calculated from that path and its elevation profile, per *Elevation-aware walking time* in `CalculationSpecification.md`, and the access cost reflects vertical effort as well as horizontal movement.
 
 ### Stops serving several zones
