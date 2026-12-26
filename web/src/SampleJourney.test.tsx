@@ -46,6 +46,51 @@ test('sends an exact user budget and renders a shared stretch with disclosures',
   expect(screen.queryByText('Zones 1, 2, 3')).toBeNull()
 })
 
+test('keeps walking disclosures with the selected route and visit when zones repeat', async () => {
+  const approach = 'The final approach is unmapped, so the estimate is uncertain.'
+  const profile = 'The elevation profile is incomplete, so the estimate is uncertain.'
+  const { change, submit } = setup(async () => answer({
+    routes: [
+      [{ zone: 7, notices: [approach, profile] }, { zone: 8, notices: [] }],
+      [{ zone: 7, additionalZones: [9], notices: [profile] }, { zone: 8, notices: [approach] }],
+    ],
+    routeInfo: [{ stretch: false, zoneDataStale: false }, { stretch: true, gain: [9], zoneDataStale: true }],
+    candidateLimitNotice: '',
+  }))
+  change('9')
+  submit()
+  await screen.findByRole('heading', { name: 'Zone 7' })
+  screen.getByText(approach)
+  screen.getByText(profile)
+  fireEvent.click(screen.getByRole('button', { name: 'Next stop' }))
+  screen.getByText('Zone 8')
+  expect(screen.queryByText(approach)).toBeNull()
+  expect(screen.queryByText(profile)).toBeNull()
+
+  fireEvent.click(screen.getByRole('radio', { name: /Route 2.*Stretch route/ }))
+  screen.getByText('Zones 7, 9')
+  screen.getByText('The extra time adds zone 9.')
+  screen.getByText(/Zone data is stale/)
+  screen.getByText(profile)
+  expect(screen.queryByText(approach)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Next stop' }))
+  screen.getByText('Zone 8')
+  screen.getByText(approach)
+  expect(screen.queryByText(profile)).toBeNull()
+
+  fireEvent.click(screen.getByRole('radio', { name: /Route 1.*Within limit/ }))
+  screen.getByText('Zone 7')
+  screen.getByText(approach)
+  screen.getByText(profile)
+  expect(screen.queryByText(/Zone data is stale/)).toBeNull()
+  expect(screen.queryByText(/The extra time/)).toBeNull()
+
+  fireEvent.click(screen.getByRole('radio', { name: /Route 2.*Stretch route/ }))
+  screen.getByText('Zones 7, 9')
+  screen.getByText(profile)
+  expect(screen.queryByText(approach)).toBeNull()
+})
+
 test('ignores a late response and allows a retry', async () => {
   let finish!: (response: Response) => void
   const late = new Promise<Response>(resolve => { finish = resolve })
