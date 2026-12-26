@@ -41,7 +41,8 @@ func TestOfflineElevation(t *testing.T) {
 		if err := tx.QueryRow(ctx, `
    SELECT ST_AsGDALRaster(ST_AddBand(ST_MakeEmptyRaster($1::int,3600,
     11-0.5::float8/$1::int,$2::int+1+0.5::float8/3600,
-    1::float8/$1::int,-1::float8/3600,0,0,4326),
+    CASE WHEN $1::int=2400 THEN 0.00041666666666666664::float8
+         ELSE 1::float8/$1::int END,-1::float8/3600,0,0,4326),
     '32BF'::text,$3::float8,-9999),'GTiff',ARRAY['COMPRESS=DEFLATE'])`, width, south, height).Scan(&data); err != nil {
 			t.Fatal(err)
 		}
@@ -89,5 +90,9 @@ func TestOfflineElevation(t *testing.T) {
 	values, err := reader.Read(ctx, points)
 	if err != nil || len(values) != 2 || values[0].Metres == nil || *values[0].Metres != -3 || values[1].Metres == nil || *values[1].Metres != 0 || values[0].Cell.Width == values[1].Cell.Width {
 		t.Fatalf("seam %+v %v", values, err)
+	}
+	// Match the native pixel width observed in the public N57 E011 tile.
+	if _, n, err := load(makeTile(57, 2400, 7)); err != nil || n != 551 {
+		t.Fatalf("native rounding: %d %v", n, err)
 	}
 }
