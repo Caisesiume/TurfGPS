@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type Ref, useEffect, useRef, useState } from 'react'
 import AttributeOrderEditor from './AttributeOrderEditor'
 import { apiBaseUrl, fetchRecommendations } from './api'
 import { parse, Visits } from './StopReview'
@@ -8,11 +8,13 @@ type State =
   | { kind: 'failed'; message: string }
   | { kind: 'done'; report: ReturnType<typeof parse> }
 
-function Field({ label, name, optional = false }: { label: string; name: string; optional?: boolean }) {
+function Field({ label, name, optional = false, ref }: {
+  label: string; name: string; optional?: boolean; ref?: Ref<HTMLInputElement>
+}) {
   return (
     <label className="block min-w-0 text-sm font-medium">
       {label}
-      <input name={name} required={!optional} inputMode={optional || name === 'minutes' ? 'decimal' : 'text'}
+      <input ref={ref} name={name} required={!optional} inputMode={optional || name === 'minutes' ? 'decimal' : 'text'}
         className="mt-1 block w-full min-w-0 rounded-lg border border-slate-400 px-3 py-2 text-base focus:outline-2 focus:outline-teal-700" />
     </label>
   )
@@ -27,12 +29,24 @@ export default function LiveJourney() {
   const [order, setOrder] = useState<number[]>()
   const [state, setState] = useState<State>({ kind: 'ready' })
   const active = useRef<AbortController | null>(null)
+  const minutes = useRef<HTMLInputElement>(null)
   useEffect(() => () => active.current?.abort(), [])
 
   function invalidate() {
     active.current?.abort()
     setState({ kind: 'ready' })
   }
+
+  useEffect(() => {
+    // The back/forward cache can restore the entire form without a fresh mount.
+    function onPageShow(event: PageTransitionEvent) {
+      if (!event.persisted || !minutes.current) return
+      minutes.current.value = ''
+      invalidate()
+    }
+    window.addEventListener('pageshow', onPageShow)
+    return () => window.removeEventListener('pageshow', onPageShow)
+  }, [])
 
   async function plan(data: FormData) {
     active.current?.abort()
@@ -97,7 +111,7 @@ export default function LiveJourney() {
             <Field label={place + ' longitude'} name={place.toLowerCase() + 'Longitude'} />
           </div>
         ))}
-        <Field label="Extra time in minutes" name="minutes" />
+        <Field ref={minutes} label="Extra time in minutes" name="minutes" />
         <fieldset className="min-w-0 space-y-3">
           <legend className="font-semibold">Walking limits (optional)</legend>
           <Field label="Maximum walk (metres)" name="max_walk_metres" optional />
