@@ -70,7 +70,7 @@ func TraceWalk(ctx context.Context, router PedestrianRouter, source PedestrianWa
 	return trace, nil
 }
 
-func (b DetourBase) routedWalk() ValidateWalk {
+func (b DetourBase) routedWalk(terrain CheckWalkTerrain) ValidateWalk {
 	return func(ctx context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
 		router, _ := b.planner.routing.(PedestrianRouter)
 		store, _ := b.planner.markings.(PedestrianWaySource)
@@ -83,9 +83,14 @@ func (b DetourBase) routedWalk() ValidateWalk {
 		backStart, backEnd := trace.Return.ends()
 		link := &AccessConnection{From: pos, To: target, WalkStart: &start, WalkEnd: &end, Ways: trace.Ways,
 			Disconnected: backStart != end || backEnd != start}
-		// Geometry and way permissions alone establish neither terrain nor
-		// pedestrian connectivity. Do not manufacture a profile or a fallback.
-		return []AccessValidation{{Class: AccessUncertain, Connection: link}}, nil
+		v := AccessValidation{Class: AccessUncertain, Connection: link}
+		if terrain != nil && link.pedestrianAccess() && !link.unreachable(pos.At, target) {
+			site := GroundSite{Load: b.load, Stop: pos, ZoneID: z.ID, Target: target}
+			if err := b.checkWalkProfile(ctx, &v, site, trace, terrain); err != nil {
+				return nil, err
+			}
+		}
+		return []AccessValidation{v}, nil
 	}
 }
 
