@@ -51,7 +51,10 @@ def occupancy(start, end, points, radius):
     delta = points - start
     along = delta @ unit
     across = delta @ np.array([-unit[1], unit[0]])
-    inside = (along >= 0) & (along <= length) & (np.abs(across) <= radius)
+    # Project from each endpoint so that an exact endpoint always
+    # compares against zero, independent of rounding in the length.
+    past_end = (points - end) @ unit
+    inside = (along >= 0) & (past_end <= 0) & (np.abs(across) <= radius)
     count = math.ceil(length)
     indices = np.minimum(count - 1, (along[inside] * count / length).astype(int))
     return np.bincount(indices, minlength=count)

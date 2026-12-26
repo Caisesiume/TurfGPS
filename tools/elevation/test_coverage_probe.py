@@ -14,6 +14,12 @@ class CoverageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             occupancy([0, 0], [0, 0], points, 1)
 
+    def test_exact_diagonal_end(self):
+        points = np.array([[2., 3.], [2., np.nextafter(3., 4.)]])
+        counts = occupancy([0, 0], [2, 3], points, 0.5)
+        self.assertEqual(list(counts), [0, 0, 0, 1])
+        self.assertEqual(list(occupancy([2, 3], [0, 0], points, 0.5)), [1, 0, 0, 0])
+
     def test_direction(self):
         points = np.array([[0, 0.3], [0.1, 0.4]])
         self.assertEqual(list(occupancy([0, 2], [0, 0], points, 0.5)), [0, 2])
