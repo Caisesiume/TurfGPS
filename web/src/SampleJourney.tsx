@@ -1,6 +1,7 @@
 import AttributeOrderEditor from './AttributeOrderEditor'
 import { useEffect, useRef, useState } from 'react'
 import { fetchRecommendations } from './api'
+import PrivateAccessAlert from './PrivateAccessAlert'
 import { parse, Visits } from './StopReview'
 
 // The fixed, synthetic HTTP fixture. Never use device coordinates here.
@@ -10,7 +11,7 @@ const sample = {
 }
 
 type State =
-  | { kind: 'ready' | 'pending' }
+  | { kind: 'ready' | 'pending' | 'privateAccess' }
   | { kind: 'failed'; message: string }
   | { kind: 'done'; report: ReturnType<typeof parse> }
 
@@ -29,6 +30,10 @@ export default function SampleJourney() {
     try {
       const result = await fetchRecommendations({ ...sample, attribute_order: order }, minutes, controller.signal)
       if (controller.signal.aborted) return
+      if (result.privateAccess) {
+        setState({ kind: 'privateAccess' })
+        return
+      }
       if (result.text === undefined) {
         setState({ kind: 'failed', message: result.error })
         return
@@ -83,6 +88,7 @@ export default function SampleJourney() {
             </button>
           </div>
         </form>
+        {state.kind === 'privateAccess' && <PrivateAccessAlert />}
         {state.kind === 'failed' && <p className="mt-3 text-sm text-red-800" role="alert">{state.message}</p>}
         {state.kind === 'done' && <Visits report={state.report} />}
       </div>

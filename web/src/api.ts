@@ -53,7 +53,7 @@ export async function fetchRecommendations(journey: RecommendationJourney, minut
     body: `${fields.slice(0, -1)},"additional_time_seconds":${budget}}`,
     signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
   })
-  if (response.status === 422) return { error: 'This route needs private access review. No stops can be shown.' }
+  if (response.status === 422) return { privateAccess: true as const }
   if (response.status === 503) return { error: 'Recommendations are unavailable. Please try again later.' }
   if (response.status === 504 || response.status === 408) return { error: 'The request timed out. Try again.' }
   if (!response.ok) return { error: 'Could not get recommendations. Check your input and try again.' }
