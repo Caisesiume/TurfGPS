@@ -10,6 +10,10 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 )
 
+func testZoneAgeBounds() Option {
+	return ZoneAgeBounds(time.Minute, time.Hour)
+}
+
 // ReportFixture exposes synthetic evidence to the external HTTP integration
 // test only. Each call to open gets its own mutable corridor query state.
 func ReportFixture(t *testing.T, stale bool) (Request, func() *Planner, EvaluatePromoted, AttributeRanking) {
@@ -46,7 +50,7 @@ func reportWithGround(t *testing.T, stale bool, wayID int64, direct, missingNode
 	if err := WithCeilingMultiplier(testMultiplier(t, MaxCeilingMultiplier))(p); err != nil {
 		t.Fatal(err)
 	}
-	if err := ZoneAgeBounds(time.Minute, time.Hour)(p); err != nil {
+	if err := testZoneAgeBounds()(p); err != nil {
 		t.Fatal(err)
 	}
 	var snapshot ZoneCopy = copyHeld

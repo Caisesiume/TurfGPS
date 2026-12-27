@@ -237,7 +237,8 @@ type Request struct {
 // Journey is a planned journey.
 type Journey struct {
 	// ZoneDataStale records the copy's currency when planning began (#35).
-	ZoneDataStale bool
+	ZoneDataStale      bool
+	snapshotConfidence snapshotConfidence
 
 	// Locations are the journey's required locations in the order they are
 	// visited, including confirmed placements. LocationEnd distinguishes
@@ -851,6 +852,7 @@ func (p *Planner) plan(ctx context.Context, req Request, general bool) ([]Journe
 			}
 		}
 	}
+	visits.snapshotConfidence = snapshot.confidence()
 	return assembleRoutes(ctx, visits, choices, p.stale(snapshot))
 }
 
