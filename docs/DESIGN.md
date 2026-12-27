@@ -120,7 +120,7 @@ stateDiagram-v2
     Dropped --> Reviewing: continue to next zone
     Dropped --> Ready: continue without last stop
     Reviewing --> Ready: finish review with no pending zone decisions
-    Ready --> Confirmed: no warned leg or warning already covers all crossings
+    Ready --> Confirmed: no warned leg or a previously confirmed warning covers all crossings
     Ready --> Warning: confirmation required
     Warning --> Reviewing: back to review
     Warning --> Confirmed: explicitly confirm taking this route
