@@ -16,7 +16,17 @@ import (
 
 // FR-040: interior examples near both ends of SPECIFICATION.md § User time constraints.
 func TestRecommendationOrdinaryBudgets(t *testing.T) {
-	for _, seconds := range []string{"673.125", "10387.875"} {
+	checkRecommendationBudgets(t, "673.125", "10387.875")
+}
+
+// FR-057: beyond the ordinary range, then seven times as much.
+func TestRecommendationLargeBudgets(t *testing.T) {
+	checkRecommendationBudgets(t, "90060.126000003", "630420.882000021")
+}
+
+func checkRecommendationBudgets(t *testing.T, limits ...string) {
+	t.Helper()
+	for _, seconds := range limits {
 		t.Run(seconds, func(t *testing.T) {
 			target, err := time.ParseDuration(seconds + "s")
 			if err != nil {
