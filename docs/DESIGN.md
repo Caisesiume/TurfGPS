@@ -129,17 +129,19 @@ stateDiagram-v2
 
 ### Reviewing a route across private property
 
+The [Owner accepted the map treatment, warning text and controls in #272](https://github.com/Caisesiume/TurfGPS/issues/272#issuecomment-8116567804). The Owner still needs to assess the built mobile screen under FR-135 (#273 AC8).
+
 The user can view a warned alternative without confirming it. Show the private parts and the warning when presenting the alternative, before asking for confirmation. An alternative with no warned leg has none of these markings, no private property warning and no warning confirmation step (FR-132 to FR-134).
 
-**Proposed map treatment (FR-131, FR-132).** Wherever the map shows the alternative, draw every marked stretch the service identifies along a way as a band of contrasting diagonal stripes from its exact start to its end. Include the run into or out of a location the user entered as well as stretches in transit. At each identified barrier point draw a gate in a striped circle centred on the crossing, visible even over a striped band. Reserve both symbols exclusively for these markings. Show both samples beside **Private property** in the map key so the distinction survives without colour.
+**Map treatment (FR-131, FR-132).** Wherever the map shows the alternative, draw every marked stretch the service identifies along a way as a band of contrasting diagonal stripes from its exact start to its end. Include the run into or out of a location the user entered as well as stretches in transit. At each identified barrier point draw a gate in a striped circle centred on the crossing, visible even over a striped band. Reserve both symbols exclusively for these markings. Show both samples beside **Private property** in the map key so the distinction survives without colour.
 
-**Proposed warning (FR-133).** Keep this text in view with the map and key, above the review actions on a phone.
+**Warning (FR-133).** Keep this text in view with the map and key, above the review actions on a phone.
 
 > This route includes private property. Please reconsider this route.
 
 **Confirmation (FR-134).** At `Ready`, when the review would otherwise make this the confirmed route, ask once per alternative for all its warned legs together (`DECISIONS.md § RD-068`). Accepting the alternative, accepting its zones or confirming access to a stop never confirms the warning. Until the required confirmation, the route remains unconfirmed, no portion can be dispatched and the route cannot be stored.
 
-**Proposed controls.** In `Warning`, keep the marked map and warning visible and offer **Back to review** and **I confirm taking this route across private property**. Only the latter confirms the warning.
+**Controls.** In `Warning`, keep the marked map and warning visible and offer **Back to review** and **I confirm taking this route across private property**. Only the latter confirms the warning.
 
 Recheck changes during review and when reviewing a stored plan. If a change adds a warned leg or marked stretch the confirmed warning did not present, show the updated markings and warning. The changed route must pass through `Ready` and `Warning` again. Until fresh confirmation, it remains unconfirmed, no portion can be dispatched and it cannot be stored. Removing a crossing alone requires no fresh confirmation (`DECISIONS.md § RD-071`).
 
@@ -283,7 +285,6 @@ The interaction is specified; the visual layer is not. Outstanding, per the desc
 
 ## Open questions owned by this document
 
-* **Private property warning** — the map treatment, wording and controls in *Reviewing a route across private property* await Owner review (#272).
 * **Round-rollover messaging** — a non-blocking banner, per *Communicating a round rollover*. Proposed, and open to revision.
 * **The device's current position as an origin**, per *Locations*. Proposed, not decided.
 * **Third-party hand-off limits** are a standing obligation rather than a question: they are owned by Google, held as configuration rather than code, and change without notice.
