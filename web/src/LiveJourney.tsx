@@ -1,10 +1,11 @@
 import { type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AttributeOrderEditor from './AttributeOrderEditor'
 import { apiBaseUrl, fetchRecommendations } from './api'
+import PrivateAccessAlert from './PrivateAccessAlert'
 import { parse, Visits } from './StopReview'
 
 type State =
-  | { kind: 'ready' | 'pending' }
+  | { kind: 'ready' | 'pending' | 'privateAccess' }
   | { kind: 'failed'; message: string }
   | { kind: 'done'; report: ReturnType<typeof parse> }
 
@@ -114,6 +115,10 @@ export default function LiveJourney() {
         max_gradient: limit('max_gradient'),
       }, field('minutes'), controller.signal)
       if (controller.signal.aborted) return
+      if (result.privateAccess) {
+        setState({ kind: 'privateAccess' })
+        return
+      }
       if (result.text === undefined) {
         setState({ kind: 'failed', message: result.error })
         return
@@ -186,6 +191,7 @@ export default function LiveJourney() {
         {state.kind === 'pending' && 'Planning journey…'}
         {state.kind === 'done' && 'Journey report ready below.'}
       </p>
+      {state.kind === 'privateAccess' && <PrivateAccessAlert />}
       {state.kind === 'failed' && <p role="alert" className="mt-3 text-sm text-red-800">{state.message}</p>}
       {state.kind === 'done' && <>
         {state.report.routes.some(stops => stops.length > 0) && (

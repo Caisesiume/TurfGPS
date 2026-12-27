@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, isInaccessible, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App'
 import LiveJourney from './LiveJourney'
@@ -106,6 +106,46 @@ test('compares live routes in service order and keeps the sample selection indep
   sample.getByRole('radio', { name: /Route 1/, checked: true })
 })
 
+const refusal = 'This route includes private property. Please reconsider this route.'
+const noStops = 'No stops can be shown.'
+
+test('a 422 replaces stops with a private property alert until an edit or successful retry', async () => {
+  const confirm = vi.fn()
+  vi.stubGlobal('confirm', confirm)
+  const { view, edit, rank, submit } = await setup(vi.fn()
+    .mockResolvedValueOnce(Response.json(report))
+    .mockResolvedValueOnce(new Response('provider details', { status: 422 }))
+    .mockResolvedValueOnce(new Response(null, { status: 422 }))
+    .mockResolvedValueOnce(Response.json(report)))
+  rank()
+  submit()
+  await view.findByText('Zone 7')
+
+  submit()
+  const alert = await view.findByRole('alert')
+  expect(alert.textContent).toContain(refusal)
+  expect(alert.textContent).toContain(noStops)
+  expect(isInaccessible(view.getByText(refusal, { exact: false }))).toBe(false)
+  expect(view.queryByText(/provider details/)).toBeNull()
+  expect(view.queryByRole('dialog')).toBeNull()
+  expect(view.queryByRole('alertdialog')).toBeNull()
+  expect(view.queryByText('Zone 7')).toBeNull()
+  expect(view.queryByText('Check the approach.')).toBeNull()
+  expect(view.queryByRole('group', { name: 'Choose a route' })).toBeNull()
+  expect(view.queryByRole('button', { name: /confirm|proceed|continue/i })).toBeNull()
+  expect(confirm).not.toHaveBeenCalled()
+
+  edit('Origin longitude', '2')
+  expect(view.queryByRole('alert')).toBeNull()
+  submit()
+  const retryAlert = await view.findByRole('alert')
+  expect(retryAlert.textContent).toContain(refusal)
+  expect(retryAlert.textContent).toContain(noStops)
+  submit()
+  await view.findByText('Zone 7')
+  expect(view.queryByRole('alert')).toBeNull()
+})
+
 test('rejects invalid numbers and hides error bodies, malformed reports and network details', async () => {
   const { post, view, edit, rank, submit } = await setup(vi.fn()
     .mockResolvedValueOnce(new Response('private details', { status: 503 }))
@@ -126,7 +166,10 @@ test('rejects invalid numbers and hides error bodies, malformed reports and netw
   expect(post).not.toHaveBeenCalled()
   for (const message of [/unavailable/i, /invalid report/i, /reach/i]) {
     submit()
-    expect((await view.findByRole('alert')).textContent).toMatch(message)
+    const error = await view.findByRole('alert')
+    expect(error.textContent).toMatch(message)
+    expect(error.textContent).not.toContain(refusal)
+    expect(error.textContent).not.toContain(noStops)
     expect(view.queryByText(/private details/)).toBeNull()
   }
 })

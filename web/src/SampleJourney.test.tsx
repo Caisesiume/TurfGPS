@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, act } from '@testing-library/react'
+import { cleanup, fireEvent, isInaccessible, render, screen, act } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import SampleJourney from './SampleJourney'
 import { apiBaseUrl } from './api'
@@ -120,8 +120,48 @@ test('rejects invalid budgets before the request and ignores incomplete service 
   expect(request.mock.calls.at(-1)?.[1]?.body).toContain('"additional_time_seconds":6}')
 })
 
+const refusal = 'This route includes private property. Please reconsider this route.'
+const noStops = 'No stops can be shown.'
+
+test('a 422 replaces stops with a private property alert until an edit or successful retry', async () => {
+  const confirm = vi.fn()
+  vi.stubGlobal('confirm', confirm)
+  const { change, submit } = setup(vi.fn()
+    .mockResolvedValueOnce(Response.json(offers))
+    .mockResolvedValueOnce(new Response('provider details', { status: 422 }))
+    .mockResolvedValueOnce(new Response(null, { status: 422 }))
+    .mockResolvedValueOnce(Response.json(offers)))
+  change('9')
+  submit()
+  fireEvent.click(await screen.findByRole('radio', { name: /Route 2/ }))
+  screen.getByText('Zones 1, 2, 3')
+
+  submit()
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain(refusal)
+  expect(alert.textContent).toContain(noStops)
+  expect(isInaccessible(screen.getByText(refusal, { exact: false }))).toBe(false)
+  expect(screen.queryByText(/provider details/)).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.queryByText('Zones 1, 2, 3')).toBeNull()
+  expect(screen.queryByText('Check the approach.')).toBeNull()
+  expect(screen.queryByRole('group', { name: 'Choose a route' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /confirm|proceed|continue/i })).toBeNull()
+  expect(confirm).not.toHaveBeenCalled()
+
+  change('3')
+  expect(screen.queryByRole('alert')).toBeNull()
+  submit()
+  const retryAlert = await screen.findByRole('alert')
+  expect(retryAlert.textContent).toContain(refusal)
+  expect(retryAlert.textContent).toContain(noStops)
+  submit()
+  await screen.findByText('Candidate search limited.')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
 test.each([
-  [422, 'private access'],
   [503, 'unavailable'],
   [504, 'timed out'],
   [200, 'invalid report'],
@@ -131,6 +171,8 @@ test.each([
   submit()
   const error = await screen.findByRole('alert')
   expect(error.textContent).toContain(message)
+  expect(error.textContent).not.toContain(refusal)
+  expect(error.textContent).not.toContain(noStops)
   expect(error.textContent).not.toContain('secret details')
 })
 
