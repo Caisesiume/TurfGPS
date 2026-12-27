@@ -326,6 +326,10 @@ The per-journey external call volume must therefore be **bounded and known**. Tw
 
 **Matrix batching bounds the count.** `sources_to_targets` collapses each alternative's candidate set into a small number of matrix calls. The cap in *Bounding the candidate set* in `CalculationSpecification.md` — 300 candidates per alternative — is what makes the matrix a fixed, known size.
 
+**Count access checks per checked car leg** (ADR-0008). A single Valhalla `route` call can return several alternatives for the same leg. Each alternative the planner checks adds one `trace_attributes` call to Valhalla and one PostGIS statement to read access markings, even if the planner later rejects it.
+
+Each re-request in [Avoiding, not only refusing](#avoiding-not-only-refusing) adds another `route` call. The planner checks the new route with its own trace and statement. A request that returns no route incurs neither. The planner’s attempt bound limits re-requests for a refused leg. Its value remains open in [What is not decided](#what-is-not-decided).
+
 **Turf API calls per journey are already bounded and small:** one `POST /v7/users` for rank, held zones, and medals; one `GET /v7/regions` for the Region Lord flag. Zone data comes from the local sync, which removes zone fetching from the per-journey cost entirely. None of these scales with candidate count.
 
 ```mermaid
@@ -340,7 +344,17 @@ sequenceDiagram
     U->>S: journey: origin, destination, budget
     S->>T: POST /v7/users — rank, held zones, medals
     S->>T: GET /v7/regions — Region Lord flag
-    S->>V: general route alternatives
+    loop per car leg
+        loop initial request and each re-request within the attempt bound
+            S->>V: route (may return general route alternatives)
+            loop per returned route
+                S->>V: trace_attributes (shape_match=edge_walk)
+            end
+            loop per checked route
+                S->>P: check access markings in one statement
+            end
+        end
+    end
     loop per route alternative
         S->>P: corridor query, capped candidate set
         S->>V: sources_to_targets matrix
