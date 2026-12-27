@@ -5503,3 +5503,23 @@ Interpretation: Apply the configured cap separately to each road. Prefer
 Rung:           n/a — Owner decision on candidate selection.
 Affects:        FR-064 and CalculationSpecification.md § Bounding the candidate set.
 ```
+
+## RD-106 — Where does the restricted run end on a road that leaves a marked area?
+
+```
+Date:           2026-12-27
+Decided-by:     The Owner on #293, option A,
+                https://github.com/Caisesiume/TurfGPS/issues/293#issuecomment-8116566798
+Question:       Where does the restriction end if the road carrying a location
+                the user entered continues outside a marked area without an
+                OSM junction?
+Interpretation: Use the first proven unrestricted point at the geographic
+                boundary. No junction is required. All other restrictions
+                still apply, including independently marked ways, overlapping
+                areas and gates. Withhold the route if either the exit or the
+                least run cannot be proven. This grants no access for through
+                traffic or stops the system chose.
+Rung:           n/a — FR-128 applies FR-126 to the marked part of a way but
+                leaves the junction question to the Owner.
+Affects:        FR-128 as it applies FR-126.
+```
