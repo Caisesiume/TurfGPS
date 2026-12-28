@@ -81,7 +81,9 @@ type osmWay struct {
 type osmRelation struct {
 	id        int64
 	tags      map[string]string
+	nodes     []int64
 	ways      []int64
+	perimeter int64 // ID in ways with role perimeter
 	relations []int64
 }
 
@@ -150,8 +152,19 @@ func (e constructed) write(t *testing.T) string {
 		var roles, refs, types []uint64
 
 		var prev int64
+		for _, n := range r.nodes {
+			roles, refs, types, prev = append(roles, str("")), append(refs, pbZig(n-prev)), append(types, 0), n
+		}
+
 		for _, w := range r.ways {
-			roles, refs, types, prev = append(roles, str("outer")), append(refs, pbZig(w-prev)), append(types, 1), w
+			role := "outer"
+			if w == r.perimeter {
+				role = "perimeter"
+			} else if r.tags["type"] == "site" {
+				role = ""
+			}
+
+			roles, refs, types, prev = append(roles, str(role)), append(refs, pbZig(w-prev)), append(types, 1), w
 		}
 
 		for _, m := range r.relations {

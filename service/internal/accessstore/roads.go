@@ -23,14 +23,17 @@ func (s *Store) StoppingWay(ctx context.Context, load planner.AccessLoad, id int
  SELECT w.tags,
         COALESCE(l.service_tags_revision=2 AND w.tags->>'highway'='service', false),
         CASE WHEN l.service_tags_revision IN (1,2) AND w.tags->>'highway'='service'
-             THEN public.access_feature_marked(
-                 w.tags->>'motorcar',w.tags->>'motor_vehicle',w.tags->>'vehicle',w.tags->>'access',
-                 w.tags->>'motorcar:forward',w.tags->>'motor_vehicle:forward',w.tags->>'vehicle:forward',w.tags->>'access:forward',
-                 w.tags->>'motorcar:backward',w.tags->>'motor_vehicle:backward',w.tags->>'vehicle:backward',w.tags->>'access:backward')
+             -- Raw stopping tags cannot show a restriction lent by a site.
+             THEN EXISTS (SELECT FROM public.access_way a WHERE a.way_id=w.way_id AND a.marked)
+                  OR public.access_feature_marked(
+                     w.tags->>'motorcar',w.tags->>'motor_vehicle',w.tags->>'vehicle',w.tags->>'access',
+                     w.tags->>'motorcar:forward',w.tags->>'motor_vehicle:forward',w.tags->>'vehicle:forward',w.tags->>'access:forward',
+                     w.tags->>'motorcar:backward',w.tags->>'motor_vehicle:backward',w.tags->>'vehicle:backward',w.tags->>'access:backward')
         END
  FROM public.osm_extract_load l
  LEFT JOIN public.stopping_way w ON w.load_id=l.id AND w.way_id=$3
- WHERE l.current AND l.id=$1 AND l.extract_sha256=$2 AND l.classification_revision='RD-088'`,
+ WHERE l.current AND l.site_member_rows IS NOT NULL
+   AND l.id=$1 AND l.extract_sha256=$2 AND l.classification_revision='RD-088'`,
 		load.ID, load.SHA256, id).Scan(&way.Tags, &way.LevelTagsComplete, &marked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return planner.StoppingWayEvidence{}, ErrNoCurrentLoad

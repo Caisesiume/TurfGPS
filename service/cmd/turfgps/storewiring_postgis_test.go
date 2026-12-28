@@ -55,8 +55,8 @@ const (
 
 	insertLoad = `
 		INSERT INTO osm_extract_load (extract_sha256, way_features, way_rows, barrier_features, barrier_rows,
-		                              barrier_way_rows, way_exit_rows, area_features, area_rows, current, classification_revision)
-		VALUES ($1, 1, 1, 0, 0, 0, 0, 0, 0, true, 'RD-088')`
+		                              barrier_way_rows, way_exit_rows, area_features, area_rows, current, classification_revision, site_member_rows)
+		VALUES ($1, 1, 1, 0, 0, 0, 0, 0, 0, true, 'RD-088', 0)`
 
 	// insertWay writes a way marked private along the line $2 gives.
 	insertWay = `
@@ -69,7 +69,7 @@ const (
 )
 
 // emptied is every table a case writes, in an order the foreign keys allow.
-var emptied = []string{"access_way_exit", "access_barrier_way", "access_barrier", "access_area", "access_way", "osm_extract_load", "zone", "sync_run", "zone_feed_success"}
+var emptied = []string{"access_way_exit", "access_barrier_way", "access_barrier", "access_area", "access_way", "access_site_member", "osm_extract_load", "zone", "sync_run", "zone_feed_success"}
 
 // scratchURL is the scratch database's URL, refused unless it is on loopback.
 func scratchURL(t *testing.T) string {

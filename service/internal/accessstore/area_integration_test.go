@@ -716,6 +716,14 @@ func TestSameExtractNeedsCurrentClassification(t *testing.T) {
 	}
 	refused()
 
+	// Isolate the older classification guard. A missing site count would
+	// otherwise mask both a missing revision and an incompatible one.
+	if _, err := fx.pool.Exec(ctx, `UPDATE public.osm_extract_load
+		SET site_member_rows=(SELECT count(*) FROM public.access_site_member) WHERE id=$1`, legacy); err != nil {
+		t.Fatal(err)
+	}
+	refused()
+
 	ex, err := accessload.ReadFile(extractPath, nil)
 	if err != nil {
 		t.Fatal(err)

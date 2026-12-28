@@ -30,7 +30,8 @@ func (s *Store) WalkingDistances(ctx context.Context, load planner.AccessLoad, s
         WITH ORDINALITY AS p(x1,y1,x2,y2,ord)
    ORDER BY p.ord)
  FROM public.osm_extract_load l
- WHERE l.current AND l.id=$1 AND l.extract_sha256=$2 AND l.classification_revision='RD-088'`,
+ WHERE l.current AND l.site_member_rows IS NOT NULL
+   AND l.id=$1 AND l.extract_sha256=$2 AND l.classification_revision='RD-088'`,
 		load.ID, load.SHA256, x1, y1, x2, y2).Scan(&lengths)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoCurrentLoad

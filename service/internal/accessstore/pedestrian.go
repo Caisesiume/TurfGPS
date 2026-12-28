@@ -28,7 +28,8 @@ func (s *Store) PedestrianWays(ctx context.Context, load planner.AccessLoad, ids
  SELECT l.id,l.extract_sha256,w.way_id,w.tags
  FROM public.osm_extract_load l
  LEFT JOIN public.pedestrian_way w ON w.load_id=l.id AND w.way_id=ANY($3::bigint[])
- WHERE l.current AND l.id=$1 AND l.extract_sha256=$2 AND l.classification_revision='RD-088'`, load.ID, load.SHA256, ids)
+ WHERE l.current AND l.site_member_rows IS NOT NULL
+   AND l.id=$1 AND l.extract_sha256=$2 AND l.classification_revision='RD-088'`, load.ID, load.SHA256, ids)
 	if err != nil {
 		return empty, fmt.Errorf("querying pedestrian ways: %w", err)
 	}

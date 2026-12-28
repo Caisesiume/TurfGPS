@@ -204,3 +204,58 @@ func TestStoppingPublication(t *testing.T) {
 		t.Fatalf("stale rows %d %v", count, err)
 	}
 }
+
+func TestSiteServicePublication(t *testing.T) {
+	ctx := t.Context()
+	pool := migratedScratch(t, "turfgps_site_service")
+	store, err := accessstore.New(pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With an outline, even an explicit yes on the service way cannot
+	// lift the restriction. Without one the same raw tags reopen it.
+	e := constructed{
+		nodes: []osmNode{{id: 1, lat: 57, lon: 11}, {id: 2, lat: 57, lon: 11.001}},
+		ways: []osmWay{{id: 3, nodes: []int64{1, 2}, tags: map[string]string{
+			"highway": "service", "maxspeed": "30", "access": "yes",
+		}}},
+		rels: []osmRelation{{id: 4, ways: []int64{3}, perimeter: 3,
+			tags: map[string]string{"type": "site", "access": "private"}}},
+	}
+	path := e.write(t)
+	pub := func(path string, want planner.StopRestriction) {
+		t.Helper()
+		rec, err := LoadFile(ctx, pool, path, &SkipMargin{Origin: "fixture"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		load, err := store.CurrentLoad(ctx)
+		if err != nil || load.ID != rec.ID || rec.SiteMemberRows != 1 {
+			t.Fatalf("site publication %+v, %+v, %v", load, rec, err)
+		}
+		way, err := store.StoppingWay(ctx, load, 3)
+		if err != nil || way.Tags["access"] != "yes" || way.ServiceRestriction != want {
+			t.Fatalf("service way %+v, %v, want restriction %v", way, err, want)
+		}
+	}
+	pub(path, planner.RestrictionRecorded)
+	if _, err := pool.Exec(ctx, `UPDATE public.osm_extract_load SET site_member_rows=NULL WHERE current`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CurrentLoad(ctx); !errors.Is(err, accessstore.ErrClassification) {
+		t.Fatalf("legacy publication: %v", err)
+	}
+	var jump *SkipJumpError
+	if _, err := LoadFile(ctx, pool, path, nil, nil); !errors.As(err, &jump) || !jump.PredecessorCurrent {
+		t.Fatalf("unguarded legacy reload: %v", err)
+	}
+	pub(path, planner.RestrictionRecorded)
+	if _, err := pool.Exec(ctx, `DELETE FROM public.access_site_member`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CurrentLoad(ctx); err == nil || !strings.Contains(err.Error(), "access_site_member") {
+		t.Fatalf("lost membership: %v", err)
+	}
+	e.rels[0].perimeter = 0
+	pub(e.write(t), planner.NoRestrictionRecorded)
+}
