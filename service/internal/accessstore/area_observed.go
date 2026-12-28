@@ -19,7 +19,11 @@ const observedSegments = `
    FROM unnest($1::bigint[], $2::float8[], $3::float8[], $4::float8[], $5::float8[])
      WITH ORDINALITY AS s(way_id,ax,ay,bx,by,seq)
  ), clipped AS MATERIALIZED (
-   SELECT seq,line, CASE WHEN EXISTS (
+   SELECT seq,line, EXISTS (
+     SELECT FROM public.access_area a WHERE a.marked AND
+       (ST_Intersects(a.geom::geometry,s.line) OR ST_Intersects(a.geom,s.line::geography))
+       AND public.area_run_consistent(s.line,a.geom) IS NOT TRUE
+   ) AS inconsistent, CASE WHEN EXISTS (
      SELECT FROM public.access_way w WHERE w.way_id=s.way_id AND w.marked
    ) THEN line ELSE (
      SELECT ST_Union(ST_Intersection(s.line,a.geom::geometry))
@@ -28,6 +32,7 @@ const observedSegments = `
    FROM segments s
  )
  SELECT CASE
+   WHEN inconsistent THEN 'invalid'
    WHEN hit IS NULL THEN 'clear'
    WHEN ST_Equals(hit,ST_StartPoint(line)) THEN 'touch'
    WHEN ST_Equals(hit,line) THEN 'full'

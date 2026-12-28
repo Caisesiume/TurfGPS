@@ -48,6 +48,7 @@ func TestObservedAreaRun(t *testing.T) {
  CREATE TEMP TABLE access_area(geom geography(MultiPolygon,4326), marked boolean);
  INSERT INTO access_way VALUES (8,true);
  INSERT INTO access_area VALUES
+ ('SRID=4326;MULTIPOLYGON(((-.01 59.999,.02 59.999,.02 60.001,.04 60.001,.04 60.000005,.06 60.000005,.06 60.002,-.01 60.002,-.01 59.999)))',true),
  ('SRID=4326;MULTIPOLYGON(((-.001 .001,.003 .001,.003 -.0001,.007 -.0001,.007 .0000001,.008 .0000001,.008 -.002,-.001 -.002,-.001 .001)))',true),
  ('SRID=4326;MULTIPOLYGON(((.02 -.001,.023 -.001,.023 .001,.02 .001,.02 -.001)))',true),
  ('SRID=4326;MULTIPOLYGON(((.022 -.001,.025 -.001,.025 .001,.022 .001,.022 -.001)))',true),
@@ -60,6 +61,9 @@ func TestObservedAreaRun(t *testing.T) {
 	source.Shape[1].Latitude = .0000004
 	marked := traceEdge(.004, .006)
 	marked.WayID = 8
+	// The same polygon is crossed again only on the geographic arc.
+	arc := traceEdge(0, .1)
+	arc.Shape[0].Latitude, arc.Shape[1].Latitude = 60, 60
 	for _, tc := range []struct {
 		name   string
 		edges  []planner.Edge
@@ -67,6 +71,7 @@ func TestObservedAreaRun(t *testing.T) {
 		valid  bool
 	}{
 		{"source misses second lobe", []planner.Edge{source}, run, true},
+		{"geographic reentry under one planar hit", []planner.Edge{arc}, run, false},
 		{"rounded reentry under one hit", rounded, run, false},
 		{"overlap", []planner.Edge{traceEdge(.021, .026)}, run, true},
 		{"isolated tangent after exit", []planner.Edge{traceEdge(.021, .029)}, run, false},

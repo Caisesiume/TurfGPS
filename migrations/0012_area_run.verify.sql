@@ -23,6 +23,8 @@ UPDATE public.osm_extract_load SET current=false WHERE current;
 -- Two different OSM namespaces share an ID. The permissive area covers the
 -- entire road and must contribute neither a restriction nor an exit.
 INSERT INTO public.access_area(osm_type,osm_id,access,geom) VALUES
+ ('w',43,'private','SRID=4326;MULTIPOLYGON(((-.01 59.999,.02 59.999,.02 60.001,.04 60.001,.04 60.000005,.06 60.000005,.06 60.002,-.01 60.002,-.01 59.999)))'),
+ ('w',44,'private','SRID=4326;MULTIPOLYGON(((0 0,.001 .001,-.001 .001,0 0)))'),
  ('w',41,'private',ST_Multi(ST_MakeEnvelope(10.002,59.999,10.006,60.001,4326))),
  ('r',41,'no',     ST_Multi(ST_MakeEnvelope(10.004,59.999,10.008,60.001,4326))),
  ('r',42,'yes',    ST_Multi(ST_MakeEnvelope(9.99,59.99,10.02,60.01,4326)));
@@ -34,7 +36,7 @@ INSERT INTO public.access_way(way_id,nodes,access,geom) VALUES
 INSERT INTO public.osm_extract_load
  (extract_sha256,way_features,way_rows,barrier_features,barrier_rows,barrier_way_rows,
   way_exit_rows,area_features,area_rows,current,classification_revision,service_tags_revision)
-VALUES (repeat('a',64),2,2,0,0,0,0,3,3,true,'RD-088',2);
+VALUES (repeat('a',64),2,2,0,0,0,0,5,5,true,'RD-088',2);
 
 DO $$
 BEGIN
@@ -58,18 +60,37 @@ BEGIN
 END $$;
 
 INSERT INTO pg_temp.run_node VALUES
+ (16,0,60),(17,0.1,60),
  (1,10,60),(2,10.010,60),(3,10.011,60),
  (4,10,60.0005),(5,10.010,60.0005),
  (6,10,60.005),(7,10.010,60.005),(8,10.011,60.005),(15,10.012,60.005),
  (9,10.010,60.005),(10,10.012,60.005),
- (11,10,60.001),(12,10.010,60.001),
- -- Exact binary offsets from the corner keep this a point, even in float8.
- (13,10.002::float8-1.0/1024,60.001::float8-1.0/1024),
- (14,10.002::float8+1.0/1024,60.001::float8+1.0/1024);
+ -- Follow the western boundary of r41 inside w41 on a meridian.
+ (11,10.004,59.998),(12,10.004,60.002),
+ -- The equator touches only the southern vertex of w44.
+ (13,-.002,0),(14,.002,0);
 INSERT INTO pg_temp.run_road VALUES
  (101,'{1,2,3}'), (102,'{4,5}'),
  (104,'{7,8,15}'), (105,'{9,10}'), (106,'{6,999,10}'),
- (107,'{11,12}'), (108,'{13,14}');
+ (107,'{11,12}'), (108,'{13,14}'), (109,'{16,17}');
+
+-- One planar prefix hides an exit, re-entry and second exit on the arc.
+DO $$
+DECLARE
+    edge geometry := 'SRID=4326;LINESTRING(0 60,0.1 60)';
+    feature geography := (SELECT geom FROM public.access_area WHERE osm_type='w' AND osm_id=43);
+BEGIN
+    SET CONSTRAINTS ALL IMMEDIATE;
+    IF ST_Equals(ST_Intersection(edge,feature::geometry),
+                 'SRID=4326;LINESTRING(0 60,0.02 60)'::geometry) IS NOT TRUE
+       OR (SELECT count(*) FROM ST_DumpSegments(feature::geometry) side
+           WHERE ST_Intersects(edge::geography,side.geom::geography)) <> 3 THEN
+        RAISE EXCEPTION 'expected one planar prefix and three geographic boundary crossings on 109';
+    END IF;
+    IF public.area_run_consistent(edge,feature) IS NOT FALSE THEN
+        RAISE EXCEPTION 'geographic re-entry on 109 accepted as a single exit';
+    END IF;
+END $$;
 
 -- Omit one clear continuation during insertion to test publication validation.
 CREATE FUNCTION pg_temp.omit_row() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -165,6 +186,10 @@ BEGIN
     END IF;
     IF (SELECT count(*) FROM public.area_run_unknown WHERE load_id=load AND node_id IN (6,10)) <> 2 THEN
         RAISE EXCEPTION 'missing node 999 must poison both known incidences';
+    END IF;
+    IF EXISTS (SELECT FROM public.area_run_part WHERE load_id=load AND way_id=109)
+       OR (SELECT count(*) FROM public.area_run_unknown WHERE load_id=load AND node_id IN (16,17)) <> 2 THEN
+        RAISE EXCEPTION 'geographic re-entry must discard way 109 and mark both endpoints unknown';
     END IF;
     IF NOT EXISTS (SELECT FROM public.area_run_part WHERE load_id=load AND way_id=107
                    AND areas @> ARRAY['w41','r41'] AND lo<0.5 AND hi>0.5)

@@ -74,6 +74,26 @@ CREATE OR REPLACE TRIGGER invalidate_area_runs
 AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.area_run_unknown
 FOR EACH STATEMENT EXECUTE FUNCTION public.invalidate_area_runs();
 
+-- A feature hit alone loses multiplicity. For each straight pair,
+-- compare both ends and each individual ring edge with the geography
+-- predicate used by access_crossings. A second lobe can intersect the
+-- great circle even when the planar clip only sees the first one.
+CREATE OR REPLACE FUNCTION public.area_run_consistent(line geometry, area geography)
+RETURNS boolean LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT ST_Intersects(line, area::geometry) = ST_Intersects(line::geography, area)
+       AND ST_Intersects(ST_StartPoint(line), area::geometry) =
+           ST_Intersects(ST_StartPoint(line)::geography, area)
+       AND ST_Intersects(ST_EndPoint(line), area::geometry) =
+           ST_Intersects(ST_EndPoint(line)::geography, area)
+       AND NOT EXISTS (
+           SELECT FROM ST_DumpSegments(area::geometry) e
+           WHERE ST_Intersects(line, e.geom) IS DISTINCT FROM
+                 ST_Intersects(line::geography, e.geom::geography)
+       )
+$$;
+
 -- Called once inside the loader's feature replacement transaction. The
 -- loader checks COPY counts against the reader. Consume staging on success.
 CREATE OR REPLACE FUNCTION public.publish_area_runs(p_load bigint)
@@ -176,7 +196,12 @@ BEGIN
     WHERE a IS NULL OR b IS NULL OR a <= 0 OR b <= 0 OR a = b
        OR line IS NULL OR NOT (ST_Length(line::geography) > 0)
     UNION
-    SELECT id FROM pg_temp.run_road WHERE cardinality(nodes) < 2;
+    SELECT id FROM pg_temp.run_road WHERE cardinality(nodes) < 2
+    UNION
+    SELECT s.way_id FROM pg_temp.ar_segment s
+    JOIN public.access_area a ON a.marked AND
+         (ST_Intersects(a.geom::geometry,s.line) OR ST_Intersects(a.geom,s.line::geography))
+    WHERE public.area_run_consistent(s.line,a.geom) IS NOT TRUE;
     ANALYZE pg_temp.ar_bad;
 
     CREATE TEMP TABLE ar_unknown ON COMMIT DROP AS

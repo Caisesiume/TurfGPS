@@ -973,6 +973,11 @@ highway length beyond the cut or node. A tangent or dead end cannot
 establish one.
 
 `area_run_unknown` flags known nodes incident to incomplete roads.
+The loader also withholds a road if planar and geographic intersection
+checks disagree on a marked area, either endpoint or any boundary segment.
+The same check applies separately to the rounded route. A feature hit
+alone cannot distinguish a single exit from a later entry into another
+lobe of that same feature.
 `area_run_publication` records the load ID, revision `RD-106` and counts
 of parts and unknown nodes after validation. Any change to either graph
 table invalidates the publication in the same transaction. `Store.AreaRun`
