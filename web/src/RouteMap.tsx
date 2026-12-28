@@ -204,8 +204,12 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
       const a = screen(leg[index - 1] ?? point)
       const b = screen(point)
       const dx = b.x - a.x, dy = b.y - a.y
-      const t = Math.max(0, Math.min(1, ((center.x - a.x) * dx + (center.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
-      return Math.abs(a.x + t * dx - center.x) > width || Math.abs(a.y + t * dy - center.y) > height
+      // Separating axes for a segment and a box: both screen axes and
+      // the segment normal. A nearest-point check can miss a corner.
+      if (Math.min(a.x, b.x) > center.x + width || Math.max(a.x, b.x) < center.x - width ||
+          Math.min(a.y, b.y) > center.y + height || Math.max(a.y, b.y) < center.y - height) return true
+      return Math.abs((center.x - a.x) * dy - (center.y - a.y) * dx) >
+        width * Math.abs(dy) + height * Math.abs(dx)
     }))
   }
   const gates = crossings.map(({ gate, path }) => gate ? screen(path[0]!) : null)
@@ -231,8 +235,8 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
       .filter(p => p.x >= 28 && p.x <= width - 28 && p.y >= 14 && p.y <= height - 14 &&
         clearOfControls(p, 25, 11) && clearOfStopSymbols(p, 25, 11) &&
         // Even a fallback label must leave the entire private stroke clear.
-        // 32px covers the half-diagonal of the label plus the road radius.
-        clearOfPaths(p, privatePaths, 32, 32) &&
+        // Half of the 50 × 22 label plus the 3px stroke radius.
+        clearOfPaths(p, privatePaths, 28, 14) &&
         gatePoints.every(g => Math.abs(g.x - p.x) > 34 || Math.abs(g.y - p.y) > 20))
     const free = options.filter(p => occupied.every(q => Math.abs(q.x - p.x) > 54 || Math.abs(q.y - p.y) > 29))
     const label = free.find(p => clearOfPaths(p, legs, 34, 20)) ?? free[0] ?? options[0]

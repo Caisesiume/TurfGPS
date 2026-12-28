@@ -214,6 +214,14 @@ test('fallback endpoint labels leave the short private stretch visible', () => {
   }
 })
 
+test('a short private stretch beside Start leaves room for its label above', () => {
+  const shape = ([[0, 0], [24, -6], [24, 6], [196, 0]] as [number, number][]).map(mapPoint)
+  render(<RouteMap journey={{ locations: [shape[0]!, shape.at(-1)!], zone_data_stale: false, legs: [
+    { shape, warned: true, marked: [{ kind: 'way', osm_type: 'w', osm_id: '1', from: 1, to: 2 }] },
+  ] }} />)
+  expect(screen.getByText('Start').parentElement!.getAttribute('transform')).toBe('translate(62,104)')
+})
+
 test('a gate at a right angle follows the road on both sides of the supplied point', () => {
   const shape = ([[0, 0], [100, 0], [100, 100]] as [number, number][]).map(mapPoint)
   render(<RouteMap journey={{ locations: [shape[0]!, shape.at(-1)!], zone_data_stale: false, legs: [
