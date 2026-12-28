@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -389,10 +391,8 @@ func TestClosedHighwayAreaOnlyTags(t *testing.T) {
 	}
 }
 
-// TestAnAreaThatCannotBeTakenWholeIsRefused: a marked area read as smaller
-// than it is reads its missing part as unmarked, so no area the reader cannot
-// take whole is drawn. Each is refused here with its reason, and ReadFile
-// skips it with a warning (ADR-0009, skip_test.go).
+// The whole-area reader refuses incomplete geometry. The relations pass
+// keeps direct ways of marked relations for ring recovery (FR-146).
 func TestAnAreaThatCannotBeTakenWholeIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -458,9 +458,20 @@ func TestAnAreaThatCannotBeTakenWholeIsRefused(t *testing.T) {
 			t.Errorf("an area relation carrying an access key with %s fails the read, want it skipped: %v", name, err)
 		}
 
-		if got := rels.skips.counts[SkipRelationMember] + rels.skips.counts[SkipNoWay]; got != 1 || len(rels.areas) != 0 || len(rels.members) != 0 {
-			t.Errorf("an area relation carrying an access key with %s is skipped %d times under %v and taken as %+v naming %v, want skipped once and not taken",
-				name, got, rels.skips.counts, rels.areas, rels.members)
+		reason := SkipNoWay
+		if r.Members[0].Type == osmpbf.MemberWay {
+			reason = SkipRelationMember
+			v, _ := valuesOf(r.Tags)
+			want := areaRelation{id: r.ID, kind: r.Tags["type"], values: v, ways: []int64{10}}
+			if !reflect.DeepEqual(rels.areas, []areaRelation{want}) || !maps.Equal(rels.members, map[int64]bool{10: true}) {
+				t.Errorf("%s: got %+v naming %v, want only direct way 10 with the relation's marking", name, rels.areas, rels.members)
+			}
+		} else if len(rels.areas) != 0 || len(rels.members) != 0 {
+			t.Errorf("%s: got %+v naming %v, want no areas or members", name, rels.areas, rels.members)
+		}
+
+		if !maps.Equal(rels.skips.counts, map[SkipReason]int64{reason: 1}) {
+			t.Errorf("%s: got skips %v, want %s once", name, rels.skips.counts, reason)
 		}
 	}
 

@@ -15,8 +15,8 @@
 // Owner's decisions on PR #306): an area the reader cannot take whole, an area
 // read whole that PostGIS draws nothing from (write.go), and a way whose
 // geometry cannot be built are each skipped with one warning and counted
-// apart by reason, never counted as taken, so the count still catches a
-// feature lost after it was taken (below). A feature is skipped only for one
+// apart by reason. A skipped relation can also contribute one retained area
+// (FR-146), subject to the same row check. A feature is skipped only for one
 // of the reasons skippable names; any other reason it cannot be read for
 // fails the load (the lead's ruling B1 on PR #306). And a load that skipped
 // more features than its predecessor by more than a configured margin is not
@@ -52,8 +52,8 @@
 // CONTINUES (ADR-0009, the Owner's decision on PR #306): a member way or node
 // the file does not hold, a relation naming a relation or no way, linework
 // whose ends do not close into rings, or a closed way with too few nodes to
-// enclose anything. Its area is not stored; every way carrying a key keeps its
-// own marking in access_way, so only the area's fill is lost. Each skipped
+// enclose anything. A marked relation keeps its closing rings (FR-146).
+// Every marked way keeps its own values in access_way. Each skipped
 // area is logged once, as a warning naming it and the reason and no
 // coordinate, and counted by reason in Extract.Skipped. Node members are not
 // linework and are passed over: they enclose nothing under any reading.
@@ -153,8 +153,11 @@ type Area struct {
 	Kind string
 
 	// Lines is the area's linework: the closed way itself, or each way the
-	// relation names, in member order.
+	// relation contributes, in member order.
 	Lines []Line
+
+	// partial means the reader already warned and counted this relation.
+	partial bool
 }
 
 // Line is one way of an area's linework, its coordinates in node order.
@@ -188,7 +191,7 @@ type Extract struct {
 	// WayFeatures, BarrierFeatures and AreaFeatures are the counts of
 	// features in the file carrying any of the keys, counted as they were
 	// read; WayFeatures counts only the ways whose geometry was built, and
-	// AreaFeatures only the areas read whole.
+	// AreaFeatures the areas sent for drawing, including retained rings.
 	WayFeatures, BarrierFeatures, AreaFeatures int64
 
 	// Skipped counts, by reason, the areas the reader could not take whole
@@ -288,7 +291,7 @@ func newSkipper(log *slog.Logger, msg string) *skipper {
 	return &skipper{log: log, msg: msg, seen: map[skipped]bool{}, counts: map[SkipReason]int64{}}
 }
 
-// skip records that the feature typ/id is not stored, for reason, naming the
+// skip records that the feature typ/id cannot be taken whole, for reason, naming the
 // member or node it concerns; a second call for the same feature does nothing.
 // The warning carries ids and no coordinate. A reason skippable does not name
 // skips nothing, logs nothing and is returned as the error that fails the load.
@@ -405,8 +408,8 @@ func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, 
 		ex.Ways = append(ex.Ways, w)
 	}
 
-	// An area that cannot be drawn whole is skipped and leaves the count of
-	// areas read, so the writer's check still holds every area taken.
+	// A skipped area leaves the count unless it contributes retained rings.
+	// The writer checks every area sent for drawing.
 	for _, a := range first.areaWays {
 		area, err := second.wayArea(a)
 		if err != nil {
@@ -428,10 +431,16 @@ func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, 
 			if err := skipUnreadable(skips, 'r', r.id, r.kind, err); err != nil {
 				return nil, fmt.Errorf("relation %d is a type=%s relation carrying an access key and %w, so its area cannot be drawn", r.id, r.kind, err)
 			}
+		}
 
-			ex.AreaFeatures--
-
-			continue
+		// A relation member was reported in pass one, even if all direct
+		// ways close. Only marked relations reach this loop.
+		if skips.seen[skipped{'r', r.id}] {
+			area = second.retainedArea(r, first.memberNodes)
+			if len(area.Lines) == 0 {
+				ex.AreaFeatures--
+				continue
+			}
 		}
 
 		ex.Areas = append(ex.Areas, area)
@@ -649,8 +658,12 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 		case osmpbf.MemberRelation:
 			// Neither the area reader takes a member relation's linework
 			// nor the guard its ways (#301, AC7).
-			return p.skips.skip('r', r.ID, kind, SkipRelationMember, m.Ref, fmt.Sprintf(
+			err := p.skips.skip('r', r.ID, kind, SkipRelationMember, m.Ref, fmt.Sprintf(
 				"names relation %d as a member, whose ways this reader does not take", m.Ref))
+			if err != nil || !carrying {
+				return err
+			}
+			// Keep gathering direct ways for FR-146, never descend into the member.
 		case osmpbf.MemberNode:
 		}
 	}
