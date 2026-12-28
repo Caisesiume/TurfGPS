@@ -32,10 +32,11 @@ function refreshed(points: Point[], name: string) {
       const stop = { latitude: 57, longitude: 11.03 + i * 0.005 + route * 0.001 }
       return { id: 200 + route * 10 + i, name: label, ...stop, stop }
     })
-    const path = [origin, ...points, ...zones.map(z => z.stop), destination]
     return {
       locations, placed_stop_indices: points.map((_, i) => i + 1), zones,
-      legs: path.slice(1).map((end, i) => ({ shape: [path[i], end] })),
+      legs: locations.slice(1).map((end, i) => ({
+        shape: i === points.length ? [locations[i], ...zones.map(z => z.stop), end] : [locations[i], end],
+      })),
     }
   })
   return Response.json({
@@ -54,7 +55,7 @@ function recommendation(notices: string[]) {
     routeInfo: [{
       stretch: false, zoneDataStale: false, additionalTimeSeconds: '120',
       map: {
-        legs: [{ shape: [origin, snapped] }, { shape: [snapped, destination] }],
+        legs: [{ shape: [origin, snapped, destination] }],
         zones: [{ id: 102, name: 'Beacon', latitude: 57.0005, longitude: 11.013, stop: car }],
       },
     }],

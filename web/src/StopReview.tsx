@@ -89,6 +89,7 @@ function validMap(value: unknown, visits: StopNotice[], request?: ReturnType<typ
   request?.checkEcho(value.locations, value.placed_stop_indices)
   const { legs, zones } = value
   if (!Array.isArray(zones) || !Array.isArray(legs) || !legs.length) return false
+  if (request && legs.length !== request.locations.length - 1) return false
   if (!legs.every((leg: unknown) => exactFields(leg, 'shape') && Array.isArray(leg.shape) &&
     leg.shape.length >= 2 && leg.shape.every(validPoint))) return false
 
@@ -138,7 +139,7 @@ export function parse(text: string, source: 'file' | 'service' = 'file', input?:
     (report.routeInfo !== undefined && (!Array.isArray(report.routeInfo) ||
       report.routeInfo.length !== report.routes.length ||
       !report.routeInfo.every(info => typeof info?.stretch === 'boolean' &&
-        (info.additionalTimeSeconds === undefined || validSeconds(info.additionalTimeSeconds)) &&
+        ((!placed && info.additionalTimeSeconds === undefined) || validSeconds(info.additionalTimeSeconds)) &&
         (typeof info.zoneDataStale === 'boolean' || (source === 'file' && info.zoneDataStale === undefined))))) ||
     (source === 'service' && !report.routeInfo)) {
     throw new Error('Unsupported report')

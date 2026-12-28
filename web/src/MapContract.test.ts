@@ -9,7 +9,7 @@ const zones = [7, 3, 5].map(id => ({
   id, name: 'Zone ' + id, ...origin, stop: id === 5 ? destination : origin,
 }))
 const route = [{ zone: 7, additionalZones: [3], notices: ['Check parking'] }, { zone: 5, notices: [] }]
-const info = { stretch: false, zoneDataStale: false }
+const info = { stretch: false, zoneDataStale: false, additionalTimeSeconds: '12' }
 function report(map?: unknown) {
   return JSON.stringify({ routes: [route], routeInfo: [{ ...info, map }], candidateLimitNotice: '' })
 }
@@ -69,7 +69,20 @@ const via = { latitude: 57.5, longitude: 11.5 }
 const placement = { after: 0, at: via, accessConfirmedAt: via }
 const input = { origin, destination, intermediates: [via], placements: [placement, { ...placement, after: 1 }] }
 const locations = [origin, via, via, via, destination]
-const placedMap = { legs, zones, locations, placed_stop_indices: [1, 3] }
+const placedMap = {
+  legs: locations.slice(1).map((end, i) => ({ shape: [locations[i], end] })),
+  zones, locations, placed_stop_indices: [1, 3],
+}
+
+test.each(['missing leg', 'extra leg', 'missing time'])('rejects a second placed alternative with %s', fault => {
+  const valid = { ...info, map: placedMap }
+  const invalid = fault === 'missing time'
+    ? { ...valid, additionalTimeSeconds: undefined }
+    : { ...valid, map: { ...placedMap, legs: fault === 'missing leg' ? legs : [...placedMap.legs, ...legs] } }
+  const body = JSON.stringify({ routes: [route, route], routeInfo: [valid, invalid], candidateLimitNotice: '' })
+  expect(() => parse(body, 'service', input)).toThrow()
+  expect(() => parse(report(placedMap), 'service', input)).not.toThrow()
+})
 
 test('requires exact merged locations and roles inside every placed recommendation map', () => {
   const read = (map: unknown) => parse(JSON.stringify({
