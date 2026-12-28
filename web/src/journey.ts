@@ -12,7 +12,7 @@ export type Mark = {
 export type Leg = { shape: Point[]; warned: boolean; marked?: Mark[] }
 export type Journey = { locations: Point[]; legs: Leg[]; zone_data_stale: boolean; placed_stop_indices?: number[] }
 export type Placement = { after: number; at: Point; accessConfirmedAt: Point }
-export type Input = { origin: Point; destination: Point; intermediates?: Point[]; placements?: Placement[] }
+export type Input = { origin: Point; destination: Point; intermediates?: readonly Point[]; placements?: Placement[] }
 
 function check(valid: unknown): asserts valid {
   if (!valid) throw new Error('Invalid journey')
@@ -103,10 +103,7 @@ function leg(value: unknown): Leg {
   return { shape, warned, marked }
 }
 
-export async function fetchJourney(input: Input, signal: AbortSignal, minutes: string): Promise<Journey> {
-  check(typeof minutes === 'string')
-  const budget = seconds(minutes)
-  check(budget)
+export function journeyRequest(input: Input) {
   const origin = point(input.origin)
   const destination = point(input.destination)
   check(input.intermediates === undefined || Array.isArray(input.intermediates))
@@ -130,10 +127,28 @@ export async function fetchJourney(input: Input, signal: AbortSignal, minutes: s
     return { after, at, access_confirmed_at }
   })
   locations.push(...intermediates.slice(preceding), destination)
-  const body = JSON.stringify({
+  const request = {
     origin, destination, intermediates: intermediates.length ? intermediates : undefined,
     placed_stops: placed_stops.length ? placed_stops : undefined,
-  })
+  }
+  // Only locations echo the request exactly. Routed endpoints may snap.
+  function checkEcho(echoed: unknown, roles: unknown) {
+    check(Array.isArray(echoed) && echoed.length === locations.length)
+    check(locations.every((p, i) => same(p, point(echoed[i]))))
+    if (indices.length) {
+      check(Array.isArray(roles) && roles.length === indices.length)
+      check(indices.every((expected, i) => roles[i] === expected))
+    }
+  }
+  return { request, locations, indices, checkEcho }
+}
+
+export async function fetchJourney(input: Input, signal: AbortSignal, minutes: string): Promise<Journey> {
+  check(typeof minutes === 'string')
+  const budget = seconds(minutes)
+  check(budget)
+  const { request, locations, indices, checkEcho } = journeyRequest(input)
+  const body = JSON.stringify(request)
   const response = await fetch(`${apiBaseUrl}/journeys`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -145,15 +160,9 @@ export async function fetchJourney(input: Input, signal: AbortSignal, minutes: s
   fields(data, 'locations', 'legs', 'zone_data_stale', ...(indices.length ? ['placed_stop_indices'] : []))
   const { locations: echoed, legs, zone_data_stale, placed_stop_indices } = data
   check(typeof zone_data_stale === 'boolean')
-  // Only locations echo the request exactly. Routed endpoints may snap.
-  check(Array.isArray(echoed) && echoed.length === locations.length)
-  check(locations.every((p, i) => same(p, point(echoed[i]))))
+  checkEcho(echoed, placed_stop_indices)
   check(Array.isArray(legs) && legs.length === locations.length - 1)
   const journey: Journey = { locations, legs: legs.map(leg), zone_data_stale }
-  if (indices.length) {
-    check(Array.isArray(placed_stop_indices) && placed_stop_indices.length === indices.length)
-    check(indices.every((expected, i) => placed_stop_indices[i] === expected))
-    journey.placed_stop_indices = placed_stop_indices
-  }
+  if (indices.length) journey.placed_stop_indices = indices
   return journey
 }

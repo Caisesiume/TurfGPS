@@ -66,8 +66,8 @@ function focusReview(heading: HTMLHeadingElement | null) {
   heading?.scrollIntoView?.({ block: 'nearest' })
 }
 
-export default function JourneyReview({ journey, onEdit, editor, backLabel = 'Back to edit' }: {
-  journey: Journey; onEdit?: () => void; editor?: StopEditor; backLabel?: string
+export default function JourneyReview({ journey, onEdit, editor }: {
+  journey: Journey; onEdit?: () => void; editor?: StopEditor
 }) {
   const descriptionId = useId()
   const warned = journey.legs.some(leg => leg.warned)
@@ -79,7 +79,7 @@ export default function JourneyReview({ journey, onEdit, editor, backLabel = 'Ba
         <h3 ref={focusReview} tabIndex={-1} aria-describedby={descriptionId} className="sr-only">Driving route without recommended stops</h3>
         <p id={descriptionId} className="sr-only">Confirming this driving route cannot approve a withheld stop report.</p>
         {onEdit && (
-          <button type="button" aria-label={editor?.editing ? 'Cancel placement' : backLabel} onClick={editor?.editing ? editor.cancel : onEdit} className="grid size-11 place-items-center rounded-full bg-[#f5f7f9] hover:bg-slate-200 focus-visible:outline-[#2256dd]">
+          <button type="button" aria-label={editor?.editing ? 'Cancel placement' : 'Back to edit'} onClick={editor?.editing ? editor.cancel : onEdit} className="grid size-11 place-items-center rounded-full bg-[#f5f7f9] hover:bg-slate-200 focus-visible:outline-[#2256dd]">
             <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M20 12H4m7-7-7 7 7 7" />
             </svg>

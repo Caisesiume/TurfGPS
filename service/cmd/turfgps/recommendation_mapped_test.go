@@ -20,6 +20,10 @@ import (
 type namedReportMap struct{ reportMap }
 
 func (m namedReportMap) ZonesInCorridor(ctx context.Context, line []corridor.Point, width float64) ([]corridor.Zone, error) {
+	// Only the final leg offers candidates, so its start determines the walk.
+	if line[len(line)-1].Longitude != 18.01 {
+		return nil, nil
+	}
 	zones, err := m.reportMap.ZonesInCorridor(ctx, line, width)
 	for i, z := range zones {
 		switch z.ID {
@@ -27,6 +31,9 @@ func (m namedReportMap) ZonesInCorridor(ctx context.Context, line []corridor.Poi
 			zones[i].Name = "Road"
 		case 8:
 			zones[i].Name = "Sjöpark"
+			if line[0].Longitude == 18.003 {
+				zones[i].ID, zones[i].Name = 9, "East"
+			}
 		}
 	}
 	return zones, err
@@ -74,14 +81,21 @@ func TestMappedRankedRecommendation(t *testing.T) {
 	h := httpapi.NewHandler(nil, httpapi.WithPlanTimeout(time.Second), httpapi.WithRecommendations(open))
 	const body = `{"origin":{"latitude":59,"longitude":17.99},"destination":{"latitude":59,"longitude":18.01},
  "additional_time_seconds":120,"attribute_order":[6,3,8,9,13,14,15,16,21,22,23]}`
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/recommendations", strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "application/vnd.turfgps.route+json, application/json")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", w.Code, w.Body)
+	const mapped = "application/vnd.turfgps.route+json, application/json"
+	post := func(body, accept string) *httptest.ResponseRecorder {
+		t.Helper()
+		in.Walks.(*reportWalks).checked = 0
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/recommendations", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", accept)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+		return w
 	}
+	w := post(body, mapped)
 	var report struct {
 		Routes [][]struct {
 			Zone    int32
@@ -107,5 +121,43 @@ func TestMappedRankedRecommendation(t *testing.T) {
 	must(json.Unmarshal([]byte(expected), &want))
 	if !reflect.DeepEqual(report.RouteInfo[0].Map, want) {
 		t.Fatalf("want checked route map %s, got %s", expected, w.Body)
+	}
+
+	for _, tc := range []struct {
+		point string
+		zone  int32
+	}{
+		{`{"latitude":59,"longitude":18.002}`, 8},
+		{`{"latitude":59,"longitude":18.003}`, 9},
+	} {
+		const via = `{"latitude":59,"longitude":17.998}`
+		placed := strings.TrimSuffix(body, "}") + `,"intermediates":[` + via + `],"placed_stops":[{"after":1,"at":` + tc.point + `,"access_confirmed_at":` + tc.point + `}]}`
+		w := post(placed, mapped)
+		report.RouteInfo = nil
+		must(json.Unmarshal(w.Body.Bytes(), &report))
+		if len(report.RouteInfo) == 0 || in.Walks.(*reportWalks).checked != tc.zone {
+			t.Fatalf("want freshly checked zone %d: %s", tc.zone, w.Body)
+		}
+		var locations []any
+		must(json.Unmarshal([]byte(`[{"latitude":59,"longitude":17.99},`+via+`,`+tc.point+`,{"latitude":59,"longitude":18.01}]`), &locations))
+		var suggested []int32
+		for _, info := range report.RouteInfo {
+			m := info.Map
+			if len(m) != 4 || !reflect.DeepEqual(m["locations"], locations) || !reflect.DeepEqual(m["placed_stop_indices"], []any{float64(2)}) {
+				t.Errorf("wrong checked visits: %v, %v", m["locations"], m["placed_stop_indices"])
+			}
+			for _, zone := range m["zones"].([]any) {
+				suggested = append(suggested, int32(zone.(map[string]any)["id"].(float64)))
+			}
+		}
+		if !slices.Equal(suggested, []int32{tc.zone}) {
+			t.Fatalf("wrong suggested zones: %v", suggested)
+		}
+		plain := post(placed, "application/json").Body.String()
+		for _, key := range []string{`"map"`, `"locations"`, `"placed_stop_indices"`, `"latitude"`, `"longitude"`} {
+			if strings.Contains(plain, key) {
+				t.Fatalf("unexpected %s in notice report: %s", key, plain)
+			}
+		}
 	}
 }

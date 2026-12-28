@@ -18,7 +18,7 @@ Before you confirm a warned route, the map shows the crossings alongside this wa
 
 Choose **Place stop** on either map. Tap the map to preview a point, or tap a numbered zone to use its car stop. With a keyboard, pan the focused map and press Enter to preview its centre. Choose the visit order if there are other stops. **Confirm access and add stop** sends the point for a new driving route. **Cancel** keeps your previous route. Select **Your stop** and **Move stop** to change the point and confirm it again.
 
-The new drive includes your placed stops and original destinations. It does not include suggested zones. If you started from the zones map, the back arrow discards the placed stops and returns to the original suggestions. Private crossings still require a separate confirmation.
+On the zones map, confirming a new or moved stop recalculates the suggested zones and extra time with the same preferences and destinations. Check the refreshed alternatives and look for your pin. If the change cannot be applied, Cancel returns to the previous route. On the driving map, confirming a stop replans the drive. Private crossings still require a separate confirmation. Back to edit clears placed stops.
 
 The client retains the stopping notice at a matching car point. The current report does not include restricted parking outlines or an inventory of optional restricted locations. An unlabelled map point is no assurance that you can stop there.
 

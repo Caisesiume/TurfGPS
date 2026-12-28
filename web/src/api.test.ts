@@ -32,3 +32,19 @@ test('rejects invalid permutations and limits before sending', async () => {
   }
   expect(request).not.toHaveBeenCalled()
 })
+
+test('sends only confirmed points together with recommendation preferences', async () => {
+  const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => Response.json({}))
+  vi.stubGlobal('fetch', request)
+  const at = { latitude: 2, longitude: 3 }
+  const stop = { after: 1, at, accessConfirmedAt: at }
+  const options = { ...trip, intermediates: [at], attribute_order: order, max_walk_metres: 0, max_gradient: 0.1, max_gain_metres: 5 }
+  expect(await fetchRecommendations({ ...options, placements: [stop] }, '1.25', signal)).toEqual({ text: '{}' })
+  expect(JSON.parse(String(request.mock.calls[0]![1].body))).toEqual({
+    ...options, placed_stops: [{ after: 1, at, access_confirmed_at: at }], additional_time_seconds: 75,
+  })
+  for (const invalid of [{ ...stop, zone: 7 }, { ...stop, after: 2 }, { ...stop, at: trip.origin }]) {
+    await expect(fetchRecommendations({ ...options, placements: [invalid] }, '1', signal)).rejects.toThrow()
+  }
+  expect(request).toHaveBeenCalledTimes(1)
+})

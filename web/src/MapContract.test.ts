@@ -64,3 +64,37 @@ test('binds each map to its own route and rejects partial responses', () => {
   expect(() => read([empty, full])).toThrow()
   expect(() => read([full, info])).toThrow()
 })
+
+const via = { latitude: 57.5, longitude: 11.5 }
+const placement = { after: 0, at: via, accessConfirmedAt: via }
+const input = { origin, destination, intermediates: [via], placements: [placement, { ...placement, after: 1 }] }
+const locations = [origin, via, via, via, destination]
+const placedMap = { legs, zones, locations, placed_stop_indices: [1, 3] }
+
+test('requires exact merged locations and roles inside every placed recommendation map', () => {
+  const read = (map: unknown) => parse(JSON.stringify({
+    routes: [route, route], routeInfo: [{ ...info, map: placedMap }, { ...info, map }],
+    candidateLimitNotice: 'Check: "parking".',
+  }), 'service', input)
+  expect(read(placedMap).routeInfo?.[1]?.map).toEqual(placedMap)
+  for (const map of [
+    undefined, { legs, zones }, { ...placedMap, placedStopIndices: [1, 3] },
+    { ...placedMap, locations: [origin, via, via, origin, destination] },
+    { ...placedMap, locations: locations.slice(1) },
+    { ...placedMap, locations: [{ ...origin, lat: 57 }, ...locations.slice(1)] },
+    ...[undefined, null, [1], [1, 1], [2, 3], [3, 1], ['1', 3]].map(placed_stop_indices =>
+      ({ ...placedMap, placed_stop_indices })),
+  ]) expect(() => read(map)).toThrow()
+  expect(() => parse(report(placedMap), 'service')).toThrow()
+  expect(parse(report(), 'service', { ...input, placements: [] }).routeInfo).toEqual([info])
+})
+
+test('rejects missing maps, duplicate fields and non-integer wire tokens for placed reports', () => {
+  const body = report(placedMap)
+  for (const text of [
+    report(), JSON.stringify({ routes: [], routeInfo: [], candidateLimitNotice: '' }),
+    body.replace('"locations"', '"locat\\u0069ons":[],"locations"'),
+    body.replace('"placed_stop_indices"', '"placed_stop_indices":[],"placed_stop_indices"'),
+    ...['1.0', '1e0', '1.00000000000000001'].map(n => body.replace('[1,3]', '[' + n + ',3]')),
+  ]) expect(() => parse(text, 'service', input)).toThrow()
+})

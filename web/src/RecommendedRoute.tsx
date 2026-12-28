@@ -1,6 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { StopEditor } from './useStopEditor'
-import JourneyReview from './JourneyReview'
+import { stoppingNotice, type StopEditor } from './useStopEditor'
 import RouteMap from './RouteMap'
 import type { parse, RouteGeometry } from './StopReview'
 
@@ -32,6 +31,7 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
   }, [active])
   const stops = report.routes[route]!
   const { zones } = geometry
+  const placed = geometry.placed_stop_indices?.length ?? 0
   const selected = active === undefined ? undefined : zones[active]
   const visits = stops.flatMap((s, index) => [s.zone, ...s.additionalZones ?? []].map(() => index))
   const at = active === undefined ? undefined : visits[active]
@@ -39,13 +39,29 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
   // Use only the selected alternative's original checked legs, never the
   // general route or a line connecting the centres of the zones.
   const journey = useMemo(() => ({
-    locations: [geometry.legs[0]!.shape[0]!, geometry.legs.at(-1)!.shape.at(-1)!],
+    placed_stop_indices: geometry.placed_stop_indices,
+    locations: geometry.locations ?? [geometry.legs[0]!.shape[0]!, geometry.legs.at(-1)!.shape.at(-1)!],
     legs: geometry.legs.map(({ shape }) => ({ shape, warned: false })),
     zone_data_stale: !!info.zoneDataStale,
   }), [geometry, info])
   return (
     <>
       <RouteMap journey={journey} zones={zones} active={active} onZone={editor?.editing ? undefined : setActive} {...editor?.map} />
+      {editor?.notices}
+      {editor?.editing && <div className="mx-auto max-h-[15dvh] w-full max-w-xl overflow-y-auto px-4 text-sm">
+        {visits.map((index, i) => {
+          if (visits[i - 1] === index) return null
+          const at = zones[i]!.stop
+          // The sheet already carries the notice when this exact point is selected.
+          const preview = editor.map.preview
+          const previewed = preview && preview.latitude === at.latitude && preview.longitude === at.longitude
+          return stops[index]!.notices.filter(text => !previewed || text !== stoppingNotice).map((text, j) => (
+            <p key={i + '-' + j} className="py-1">
+              <strong>Stop {index + 1} · Zone {i + 1} · </strong><span>{text}</span>
+            </p>
+          ))
+        })}
+      </div>}
       {editor?.sheet ?? <section ref={details} aria-label="Route details" className="relative max-h-[39dvh] shrink-0 scroll-pb-16 space-y-2 overflow-y-auto bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]">
         <div className="flex items-center justify-between gap-3" aria-live="polite">
           {selected && active !== undefined ? (
@@ -55,8 +71,8 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
             </div>
           ) : (
             <div>
-              <h3 className="text-2xl font-semibold tracking-tight">{zones.length ? zones.length + (zones.length === 1 ? ' zone' : ' zones') : 'No stops'}</h3>
-              <p className="text-sm text-slate-600">{stops.length ? stops.length + (stops.length === 1 ? ' stop' : ' stops') + ' · ' : ''}{info.stretch ? 'Over time limit' : 'Within time limit'}</p>
+              <h3 className="text-2xl font-semibold tracking-tight">{zones.length ? zones.length + (zones.length === 1 ? ' zone' : ' zones') : editor?.result ? 'No suggested zones' : 'No stops'}</h3>
+              <p className="text-sm text-slate-600">{placed ? placed + (placed === 1 ? ' placed stop' : ' placed stops') + ' · ' : stops.length ? stops.length + (stops.length === 1 ? ' stop' : ' stops') + ' · ' : ''}{info.stretch ? 'Over time limit' : 'Within time limit'}</p>
             </div>
           )}
           {selected ? <button className={secondary + ' px-4 text-sm'} onClick={() => setActive(undefined)}>Overview</button> : (
@@ -119,10 +135,6 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
 export default function RecommendedRoute({ report, onEdit, editor }: { report: Report; onEdit: () => void; editor?: StopEditor }) {
   const [route, setRoute] = useState(0)
   const info = report.routeInfo![route]!
-  if (editor?.result) {
-    return <JourneyReview journey={editor.result.journey} editor={editor}
-      onEdit={editor.returnToZones} backLabel="Discard placed stops and return to zones" />
-  }
   return (
     <section aria-label="Route with zones" className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
       <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">

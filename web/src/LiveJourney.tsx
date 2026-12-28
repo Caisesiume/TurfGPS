@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AttributeOrderEditor from './AttributeOrderEditor'
-import { apiBaseUrl, fetchRecommendations, seconds } from './api'
+import { apiBaseUrl, fetchRecommendations, seconds, type RecommendationJourney } from './api'
 import { fetchJourney, type Journey } from './journey'
 import JourneyReview from './JourneyReview'
 import RecommendedRoute from './RecommendedRoute'
@@ -82,7 +82,8 @@ function MapReview({ state, onEdit }: { state: Extract<State, { kind: 'driving' 
   if (state.kind === 'driving') {
     return <JourneyReview journey={editor.result?.journey ?? state.journey} onEdit={onEdit} editor={editor} />
   }
-  return <RecommendedRoute report={state.report} onEdit={onEdit} editor={editor} />
+  const report = editor.result?.report ?? state.report
+  return <RecommendedRoute key={editor.revision} report={report} onEdit={onEdit} editor={editor} />
 }
 
 export default function LiveJourney() {
@@ -175,13 +176,14 @@ export default function LiveJourney() {
     }
 
     setState({ kind: 'pending' })
+    const preferences: RecommendationJourney = {
+      origin, intermediates, destination, attribute_order: order,
+      max_walk_metres: limit('max_walk_metres'),
+      max_gain_metres: limit('max_gain_metres'),
+      max_gradient: limit('max_gradient'),
+    }
     try {
-      const result = await fetchRecommendations({
-        origin, intermediates, destination, attribute_order: order,
-        max_walk_metres: limit('max_walk_metres'),
-        max_gain_metres: limit('max_gain_metres'),
-        max_gradient: limit('max_gradient'),
-      }, extraTime, controller.signal)
+      const result = await fetchRecommendations(preferences, extraTime, controller.signal)
       if (controller.signal.aborted) return
       if (result.privateAccess) {
         setState({ kind: 'privateAccess' })
@@ -192,7 +194,7 @@ export default function LiveJourney() {
         return
       }
       try {
-        setState({ kind: 'done', trip, report: parse(result.text, 'service') })
+        setState({ kind: 'done', trip: { ...trip, preferences }, report: parse(result.text, 'service') })
       } catch {
         setState({ kind: 'failed', message: 'The service returned an invalid report.' })
       }

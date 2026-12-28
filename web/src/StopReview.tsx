@@ -1,8 +1,13 @@
 import { useId, useRef, useState } from 'react'
-import type { Point } from './journey'
+import { journeyRequest, type Input, type Point } from './journey'
 
 export type MapZone = { id: number; name: string; latitude: number; longitude: number; stop: Point }
-export type RouteGeometry = { legs: { shape: Point[] }[]; zones: MapZone[] }
+export type RouteGeometry = {
+  legs: { shape: Point[] }[]
+  zones: MapZone[]
+  locations?: Point[]
+  placed_stop_indices?: number[]
+}
 
 type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
 type RouteInfo = { stretch: boolean; gain?: number[]; zoneDataStale?: boolean; additionalTimeSeconds?: string; map?: RouteGeometry }
@@ -79,8 +84,9 @@ function validPoint(value: unknown): value is Point {
   return exactFields(value, 'latitude', 'longitude') && coordinates(value)
 }
 
-function validMap(value: unknown, visits: StopNotice[]) {
-  if (!exactFields(value, 'legs', 'zones')) return false
+function validMap(value: unknown, visits: StopNotice[], request?: ReturnType<typeof journeyRequest>) {
+  if (!exactFields(value, 'legs', 'zones', ...(request ? ['locations', 'placed_stop_indices'] : []))) return false
+  request?.checkEcho(value.locations, value.placed_stop_indices)
   const { legs, zones } = value
   if (!Array.isArray(zones) || !Array.isArray(legs) || !legs.length) return false
   if (!legs.every((leg: unknown) => exactFields(leg, 'shape') && Array.isArray(leg.shape) &&
@@ -102,8 +108,30 @@ function validMap(value: unknown, visits: StopNotice[]) {
   return index === zones.length
 }
 
-export function parse(text: string, source: 'file' | 'service' = 'file') {
-  const report: Partial<Report> | null = JSON.parse(text)
+// Count members outside JSON strings so escaped duplicate keys cannot hide a
+// conflicting echo. Unlike journey data, notices and zone names may contain colons.
+function decodePlacedReport(text: string) {
+  let members = 0
+  const nonInteger = new WeakSet<unknown[]>()
+  const report = JSON.parse(text, function (this: unknown, key, value: unknown, context?: { source?: string }) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) members += Object.keys(value).length
+    if (Array.isArray(this) && typeof value === 'number' && !/^\d+$/.test(context?.source ?? '')) {
+      nonInteger.add(this)
+    }
+    if (key === 'placed_stop_indices' && Array.isArray(value) && nonInteger.has(value)) {
+      throw new Error('Invalid placement index')
+    }
+    return value
+  })
+  if (members !== text.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length - 1) throw new Error('Duplicate field')
+  return report
+}
+
+export function parse(text: string, source: 'file' | 'service' = 'file', input?: Input) {
+  const request = source === 'service' && input && input.placements !== undefined
+    ? journeyRequest(input) : undefined
+  const placed = request?.indices.length ? request : undefined
+  const report: Partial<Report> | null = placed ? decodePlacedReport(text) : JSON.parse(text)
   if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
     (report.candidateLimitNotice !== '' && (!report.candidateLimitNotice.trim() || /\p{Number}/u.test(report.candidateLimitNotice))) ||
     !report.routes.every(route => Array.isArray(route) && route.every(validVisit)) ||
@@ -116,8 +144,9 @@ export function parse(text: string, source: 'file' | 'service' = 'file') {
     throw new Error('Unsupported report')
   }
   const data = report as Report
-  if (source === 'service' && data.routeInfo?.some(info => info.map !== undefined)) {
-    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!))) {
+  if (placed && !data.routeInfo?.length) throw new Error('Missing route map')
+  if (source === 'service' && data.routeInfo && (placed || data.routeInfo.some(info => info.map !== undefined))) {
+    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed))) {
       throw new Error('Invalid route map')
     }
   }

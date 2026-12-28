@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { fetchJourney, type Input, type Journey, type Placement, type Point } from './journey'
-import type { Report } from './StopReview'
+import { fetchRecommendations, type RecommendationJourney } from './api'
+import { parse, type Report } from './StopReview'
 
-export type Trip = { input: Input; minutes: string }
+export type Trip = { input: Input; minutes: string; preferences?: RecommendationJourney }
 type Draft = { moving?: number; slot: number; point?: Point; selecting: boolean }
-type Result = { journey: Journey; placements: Placement[] }
-const notice = 'We’re unsure whether you can stop here.'
+type Result = {
+  journey?: Journey
+  report?: ReturnType<typeof parse>
+  placements: Placement[]
+  evidence: Point[]
+  revision: number
+}
+export const stoppingNotice = 'We’re unsure whether you can stop here.'
 const secondary = 'min-h-11 rounded-full bg-[#f1f4f8] px-4 text-sm font-semibold text-[#112337]'
 const primary = 'min-h-12 flex-1 rounded-full bg-[#2256dd] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50'
 
@@ -18,7 +25,7 @@ function uncertainPoints(report?: Report) {
     return visits.flatMap(visit => {
       const stop = zones?.[index]?.stop
       index += 1 + (visit.additionalZones?.length ?? 0)
-      return stop && visit.notices.includes(notice) ? [stop] : []
+      return stop && visit.notices.includes(stoppingNotice) ? [stop] : []
     })
   }) ?? []
 }
@@ -46,11 +53,11 @@ export type StopEditor = ReturnType<typeof useStopEditor>
 export default function useStopEditor(trip: Trip, report?: Report) {
   const [result, setResult] = useState<Result>()
   const [draft, setDraft] = useState<Draft>()
-  const [status, setStatus] = useState<'idle' | 'pending' | 'failed'>('idle')
+  const [status, setStatus] = useState<'idle' | 'pending' | 'private' | 'failed'>('idle')
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
   const stops = result?.placements ?? []
-  const uncertain = uncertainPoints(report)
+  const uncertain = result?.evidence ?? uncertainPoints(report)
   const unsure = (p: Point) => uncertain.some(q => q.latitude === p.latitude && q.longitude === p.longitude)
   const moving = draft?.moving
   const choices = slots(trip, stops, moving)
@@ -74,9 +81,25 @@ export default function useStopEditor(trip: Trip, report?: Report) {
     active.current = controller
     setStatus('pending')
     try {
-      const journey = await fetchJourney({ ...trip.input, placements }, controller.signal, trip.minutes)
-      if (controller.signal.aborted) return
-      setResult({ journey, placements })
+      const input = { ...trip.input, placements }
+      const revision = (result?.revision ?? 0) + 1
+      if (trip.preferences) {
+        const response = await fetchRecommendations({ ...trip.preferences, placements }, trip.minutes, controller.signal)
+        if (controller.signal.aborted) return
+        if (response.privateAccess) {
+          setStatus('private')
+          return
+        }
+        if (!response.text) throw new Error('Missing recommendations')
+        const fresh = parse(response.text, 'service', input)
+        if (!fresh.routeInfo?.length || fresh.routeInfo.some(info => !info.map)) throw new Error('Missing map')
+        const evidence = [...uncertain, ...uncertainPoints(fresh).filter(p => !unsure(p))]
+        setResult({ report: fresh, placements, evidence, revision })
+      } else {
+        const journey = await fetchJourney(input, controller.signal, trip.minutes)
+        if (controller.signal.aborted) return
+        setResult({ journey, placements, evidence: uncertain, revision })
+      }
       setDraft(undefined)
       setStatus('idle')
     } catch {
@@ -87,7 +110,7 @@ export default function useStopEditor(trip: Trip, report?: Report) {
   const uncertainStops = stops.flatMap((s, i) => unsure(s.at) ? ['Your stop ' + (i + 1)] : [])
   return {
     result,
-    returnToZones: () => { cancel(); setResult(undefined) },
+    revision: result?.revision ?? 0,
     cancel,
     editing: !!draft,
     start: !draft && (
@@ -107,7 +130,7 @@ export default function useStopEditor(trip: Trip, report?: Report) {
     },
     notices: uncertainStops.length > 0 && (
       <div className="mx-auto w-full max-w-xl px-4 py-2 text-sm" role="status">
-        <span className="font-semibold">{uncertainStops.join(', ')} · </span>{notice}
+        <span className="font-semibold">{uncertainStops.join(', ')} · </span>{stoppingNotice}
       </div>
     ),
     sheet: draft && (
@@ -117,9 +140,9 @@ export default function useStopEditor(trip: Trip, report?: Report) {
           <h3 className="font-semibold">{selecting && moving !== undefined ? 'Move your stop ' + (moving + 1) : name}</h3>
           <button type="button" onClick={cancel} className="min-h-11 px-2 text-sm font-semibold text-[#2256dd]">Cancel</button>
         </div>
-        {selecting && !point && <p className="text-sm">{report && !result ? 'Tap the map or a zone to pick its car stop.' : 'Tap the map to choose a point.'}<span className="sr-only"> Press Enter on the map to pick its centre.</span></p>}
+        {selecting && !point && <p className="text-sm">{report ? 'Tap the map or a zone to pick its car stop.' : 'Tap the map to choose a point.'}<span className="sr-only"> Press Enter on the map to pick its centre.</span></p>}
         {point && <p className="text-sm tabular-nums text-slate-600" aria-live="polite">{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</p>}
-        {point && selecting && unsure(point) && <p className="text-sm font-medium">{notice}</p>}
+        {point && selecting && unsure(point) && <p className="text-sm font-medium">{stoppingNotice}</p>}
         {selecting && choices.length > 1 && <label className="flex items-center gap-3 text-sm font-medium">
           Visit between
           <select aria-label="Visit between" value={draft.slot} disabled={pending}
@@ -128,11 +151,12 @@ export default function useStopEditor(trip: Trip, report?: Report) {
             {choices.map((choice, i) => <option key={i} value={i}>{choice.label}</option>)}
           </select>
         </label>}
-        {status === 'failed' && <p role="alert" className="text-sm">Couldn’t update the drive. Your previous route is unchanged.</p>}
+        {status === 'private' && <p role="alert" className="text-sm">This route crosses private property. Please reconsider the stop. Your previous route is unchanged.</p>}
+        {status === 'failed' && <p role="alert" className="text-sm">Couldn’t update the route. Your previous route is unchanged.</p>}
         {!selecting && <button type="button" className={secondary + ' w-full'}
           onClick={() => setDraft({ ...draft, selecting: true, point: undefined })}>Move stop</button>}
         {selecting && point && <>
-          {report && !result && <p className="text-sm text-slate-600">This creates a driving route without the suggested zones.</p>}
+          {report && <p className="text-sm text-slate-600">Zones and extra time will be recalculated.</p>}
           <button type="button" onClick={confirm} disabled={pending} className={primary + ' w-full'}>
             {pending ? 'Checking drive…' : 'Confirm access and add stop'}
           </button>
