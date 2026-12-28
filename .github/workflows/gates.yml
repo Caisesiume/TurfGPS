@@ -266,11 +266,28 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           db=turfgps_postgis_tests
-          pkgs=(./internal/zonestore ./internal/syncstore ./internal/accessload)
+          pkgs=(./internal/zonestore ./internal/syncstore ./internal/accessload ./internal/accessstore)
           psql -v ON_ERROR_STOP=1 -q -d postgres -c "CREATE DATABASE \"$db\" TEMPLATE template0"
           trap 'psql -q -d postgres -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)"' EXIT
           find migrations -maxdepth 1 -type f -name '[0-9]*.sql' ! -name '*.verify.sql' ! -name '*.down.sql' | sort |
-            while IFS= read -r f; do psql -v ON_ERROR_STOP=1 -q -d "$db" -f "$f"; done
+            while IFS= read -r f; do
+              if [[ "$f" == migrations/0012_area_run.sql ]]; then
+                # Inspect the actual source schema before 0012 and exercise a second apply.
+                psql -X -v ON_ERROR_STOP=1 -d "$db" -c "
+                  SELECT table_name, column_name, udt_name, is_nullable, generation_expression
+                    FROM information_schema.columns WHERE table_schema='public'
+                     AND table_name IN ('access_area','access_way','osm_extract_load')
+                   ORDER BY table_name, ordinal_position;
+                  SELECT conrelid::regclass, pg_get_constraintdef(oid) FROM pg_constraint
+                   WHERE conrelid IN ('public.access_area'::regclass,'public.access_way'::regclass,
+                                      'public.osm_extract_load'::regclass);
+                  SELECT tgrelid::regclass, pg_get_triggerdef(oid) FROM pg_trigger
+                   WHERE tgrelid IN ('public.access_area'::regclass,'public.access_way'::regclass,
+                                     'public.osm_extract_load'::regclass);"
+                psql -X -v ON_ERROR_STOP=1 -d "$db" -f "$f"
+              fi
+              psql -v ON_ERROR_STOP=1 -q -d "$db" -f "$f"
+            done
           cd service
           go vet -tags postgis "${pkgs[@]}"
           log="$RUNNER_TEMP/schema-tests.log"

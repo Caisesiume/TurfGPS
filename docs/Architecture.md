@@ -928,103 +928,88 @@ A relation of another type (a route, a site, a restriction) is not an area, and 
 
 **An area is every face its linework encloses, inner rings filled.** The loader reads no member role and stages each member way's linework, and PostGIS draws the row's `geom`: it nodes the lines (`ST_UnaryUnion`), takes every face they enclose (`ST_Polygonize`) and unions the faces. A hole in a multipolygon is therefore inside its area, which can only refuse more legs: a leg reaching a hole crosses the area round it anyway, and a mis-tagged role cannot cut a hole that is not there. The planner checks detours around crossings (#292). For entered locations see *§ Runs at a marked area boundary (#293)*.
 
-**As built, `access_way_exit` supplies junctions for marked-way runs.** `FR-126`'s run ends at the first way not marked, and a way not marked is mostly a way the tables do not hold. The loader sees every way, so it records, for each marked way, the nodes at which a `highway` way not marked joins it. The least run at a location the user entered is then a shortest path by length over `access_way` rows sharing nodes, from the location's way to any exit node, over a component that is small wherever a marked network is.
-
-**The least run is a lower bound, or it is undefined, and an undefined one refuses.** It is a bound on every drivable run only if it is measured as the leg's marked length is: both from the point where the leg's shape meets the location's way, both along the geometry PostGIS holds, both as `ST_Length` on `geography`, and over every marked way sharing a node whatever its direction of travel, so no drivable run is shorter. The engine's `edge.length` is never compared with a length the tables give. The least run is **undefined** where the location's way is not a marked `access_way` — the location lies in a marked area on a way not itself marked, `FR-128`'s case — and where no exit node is reachable from it over marked ways. An undefined least run is no bound: a leg whose run it would bound is refused (*§ The route check*, step 4), and never read as unbounded.
+**Marked ways alone.** For a run confined to independently marked ways,
+`access_way_exit` records real nodes where an unmarked highway joins a
+marked way. The ordinary `Run` check measures the traced run and the
+shortest path from the same placement over marked ways to an exit node.
+Both use PostGIS geography lengths. This junction evidence alone cannot
+establish where a road leaves a marked area.
 
 ### Runs at a marked area boundary (#293)
 
-**As built.** Migration 0003 reports area hits by edge and feature without
-offsets. `planner.checkRuns` in `service/internal/planner/run.go` starts
-only from way hits and rejects runs with area hits. Migration 0004 and
-`accessstore/run.go` place runs on marked ways with real node exits.
-An untagged road crossing a polygon between nodes cannot supply that
-proof. The route check below describes the current implementation.
+Under [RD-106](https://github.com/Caisesiume/TurfGPS/issues/293#issuecomment-8116566798),
+a run from a location the user entered can end at the first geographic
+boundary with proven unrestricted continuation, even between OSM nodes
+on the same road. Overlapping areas, independent way markings and gates
+still apply. Stock Valhalla supplies the traversal under ADR-0008. The
+planner checks every answer against PostGIS, including retries.
 
-**Target, pending implementation.** Under the [Owner decision](https://github.com/Caisesiume/TurfGPS/issues/293#issuecomment-8116566798),
-use the first geographic boundary with proven unrestricted continuation
-on the same road. No junction is required. ADR-0008 stands. Stock Valhalla
-supplies the traversal. Check every answer against PostGIS, retries included.
+**Publication.** Only `LoadFile` stages highway geometry from the verified
+PBF, including ways without access keys. It copies node coordinates into
+`pg_temp.run_node` and ordered highway node IDs into `pg_temp.run_road` in
+bounded batches. The replacement transaction clears the previous graph,
+inserts the load record and calls `public.publish_area_runs` with its ID.
+Migration 0012 combines the staged roads with independently marked ways
+and the marked areas drawn under the existing ADR-0009 skip rules.
+A validation failure rolls back the replacement. Existing loads and
+manual `Load` calls supply no area run proof.
 
-**Publication.** Extend `accessload/read.go` to stream ordered node IDs and
-coordinates for every highway from the same verified PBF passes, including
-ways without access keys. Neither temporary junction pairs nor tags in
-`stopping_way` and `pedestrian_way` supply this geometry. Include every
-independently marked `access_way`, even a closed way also drawn as an
-area. Deduplicate by way ID and require agreeing geometry. Preserve ADR-0009
-skips. Record incomplete highway incidences at known nodes so missing
-branches cannot silently raise a bound.
+`area_run_part` retains every segment of each way that touches a marked
+area or is independently marked, plus the complete highway ways
+incident at those ways' real nodes as exit evidence. Each row identifies
+the load, way, one-based source segment and one-based part within it.
+It retains the original OSM endpoint IDs and coordinates. Fractions
+`lo` and `hi` locate the portion along that segment. `metres` measures
+the portion by geography. `touch_lo` and `touch_hi` preserve area contacts
+at either end, including isolated touches.
 
-Stage the road data in bounded batches on the build host. Add derived
-tables in a new migration keyed by `osm_extract_load.id` and the identities
-below. Index both ends for adjacency and source lines with GiST. Measure
-peak memory, storage and load time on a country extract before rollout.
+A portion is restricted if the way is independently `marked` or its
+`areas` array contains any covering marked feature (for example, `w123`
+or `r123`). Overlap counts once. A change of contributors inside the union
+does not end the run. Only original endpoints connect by OSM node ID.
+An interior cut joins adjacent portions of its own segment, even where
+another road coincides with it. An exit needs positive unrestricted
+highway length beyond the cut or node. A tangent or dead end cannot
+establish one.
 
-- Store each source segment by way ID and ordinal with ordered OSM
-  endpoints, 4326 line, highway flag and independent way marking.
-- Once areas are drawn, intersect each segment with every intersecting
-  marked `access_area`. Order cuts along that segment from zero to one.
-  Store consecutive portions by segment and cut ordinal with both offsets,
-  clipped line, geography metres and all covering `(osm_type, osm_id)`
-  pairs. Include outside portions and retain point contacts at cuts.
-  Classify open intervals against the union, counting overlap once.
-  A change of covering features inside the union never ends a run.
-  Keep boundary-following stretches covered. A tangent alone proves no exit.
-- Reuse real node IDs at source endpoints. Identify interior cuts by
-  segment and cut ordinal in a separate namespace. Only adjacent portions
-  of that segment meet there. Coincident roads never connect by position.
-  Derive exits as pairs of an incident restricted portion and an outward
-  unrestricted highway portion at a vertex. Require positive clear length
-  immediately beyond it, outside all marked areas and free of independent
-  way restrictions. Check barriers separately at and beyond the cut.
-  Neither a dead end nor `access_way_exit` alone proves continuation.
+`area_run_unknown` flags known nodes incident to incomplete roads.
+The loader also withholds a road if planar and geographic intersection
+checks disagree on a marked area, either endpoint or any boundary segment.
+The same check applies separately to the rounded route. A feature hit
+alone cannot distinguish a single exit from a later entry into another
+lobe of that same feature.
+`area_run_publication` records the load ID, revision `RD-106` and counts
+of parts and unknown nodes after validation. Any change to either graph
+table invalidates the publication in the same transaction. `Store.AreaRun`
+locks source and graph tables for reading in a repeatable-read transaction
+and checks the current load, both revisions and publication. The planner
+checks load and tile identity around the plan as described below.
 
-The published graph needs only the restricted portions, their complete
-source segments and contacts, and all incident continuations and evidence
-needed to prove exits. Discard unrelated staging rows only after verifying
-coverage. Never infer a clear road or an exit from an omitted row.
+**Run proof.** The store follows the outward trace from a unique placement
+through one contiguous restricted prefix to the first clear stretch.
+The actual traversal must witness the exit. It can do so within a single
+engine edge. The store checks the rest of that edge for renewed contact
+and reconciles the prefix with the original crossing observations.
+A gate or area boundary seen on both sides of a real exit node can be the
+same crossing if the outgoing road is proven clear beyond that node.
+Proximity to an interior cut cannot establish that identity.
 
-In the existing `accessload/write.go` replacement transaction validate
-source counts against the reader, complete ordered partitions without gaps
-or overlaps, finite positive lengths, coverage against the original areas
-and both incidences of every exit. Recompute expected exits and compare
-in both directions. Record a format revision and row counts with the load.
-Roll back on discrepancy. Pin the current load across checks and measurement
-under a shared lock that blocks replacement. Check revision, counts,
-classification and tile digest before use. Legacy, stale or incomplete
-evidence cannot admit an area run.
+From the same placement, Dijkstra's algorithm searches restricted portions
+in both directions, including branches off the trace. It starts with the
+distances to both ends of the starting portion. The nearest proven exit
+gives a lower bound regardless of driving direction. Both lengths use
+PostGIS `ST_Length` on geography, including partial lengths. Ambiguous
+placement, missing continuation, invalid lengths, no reachable exit or
+an unknown branch that could shorten the bound leaves the run unproven.
 
-**Run proof.** Extend `AccessMarkings` to return ordered portions and
-contacts with original edge and feature identities. Match the entire trace
-to source segments in order using the existing rounding and unique placement
-guards, including trimmed ends. Split at the placed location and cuts,
-even within one engine edge. Reconcile with the original geography crossing
-checks. Refuse unexplained hits, uncertain sides or ambiguous ordering.
-Never clear an entire edge because one portion qualified.
+`AreaRunMeasure` carries the `RunMeasure`, outward way IDs in travel order
+(`Ways`) and indexes of fully justified observations (`Admitted`), including
+barriers. An interior cut has no real exit node. `ErrNoLeastRun` admits
+no area hit. If the only nearby area hit is on the first unmarked edge,
+the ordinary check can still assess the preceding marked ways separately.
+The area hit then remains subject to the transit check.
 
-Read outward from each entered end, reversing edge and point order for
-arrival. Support either direction along the source way. Follow one
-contiguous restricted prefix (area union or independently marked way).
-Require the actual next portion to witness the exit in that direction.
-Keep the existing gate checks, including duplicate observations of the
-same real exit node. A synthetic cut cannot match a gate by proximity.
-Charge only proven run contacts to that end. Check the remainder for
-transit and re-entry, including on the same edge. Preserve FR-127 gap
-checks. This exception grants neither through traffic nor system-selected
-stops, and supplies no grounds for a warned leg.
-
-From the identical placed start search all connected restricted portions
-in both directions by Dijkstra, including branches off the trace. Split
-the starting portion at an interior start and seed both directions.
-Use the nearest reachable proven exit as the lower bound regardless of
-driving direction. Sum the actual portions outward using the same PostGIS
-`ST_Length` geography values and addition order as the search, including
-partial lengths, without a tolerance. Admit only if the actual length is
-no greater. An unresolved branch that could shorten the least run, missing
-continuation, invalid measure or absent reachable exit leaves no proof.
-Withhold that answer.
-
-**Verification for implementation.** On disposable PostGIS compare
+**Verification.** On disposable PostGIS compare
 published partitions and exits with independently enumerated fixture
 intervals. Check index use with `EXPLAIN`, rollback on lost rows and
 refusal on mixed loads. With tiles from that extract, place an entered
@@ -1055,9 +1040,9 @@ Every car leg, before the planner accepts it:
 1. **The route.** The `RoutingProvider` returns the leg's shape, as it does today. Its first vertex must lie within the end tolerance (*§ What is not decided*) of the location the leg leaves and its last within it of the location it reaches, at every location and not only a stopping position, or the leg is refused before anything else is read of it (#250). Every answer is held so: the first, each answer to avoidance, and each connection the warned leg's search asks for.
 2. **Its ways.** The Valhalla adapter sends that shape to `trace_attributes` with `shape_match=edge_walk`, which the map-matching reference says is for "the shape from a prior Valhalla route", and asks for `edge.way_id`, `edge.begin_shape_index` and `edge.end_shape_index` (`docs/docs/api/map-matching.md` at 3.9.1, § Shape-matching parameters and § Edge items). A shape that does not match, an edge without a `way_id`, or a leg the trace does not cover end to end refuses the leg. The port returns the leg as edges, each a way id and its stretch of shape, so the check reads no Valhalla type.
 3. **The markings it crosses, in one statement.** The planner passes the edges to the `AccessMarkings` port, whose PostGIS implementation takes them as rows of `(seq, way_id, shape)`. An edge is marked where its `way_id` is a marked `access_way`; where a marked `access_barrier` on that way, by `access_barrier_way`, lies within the barrier tolerance of its stretch of shape; or where its stretch of shape intersects a marked `access_area`, with no length or offsets returned for the area hit. A leg whose shape reaches a marked barrier counts as passing it, including a leg ending at one, which is `FR-127`'s case.
-4. **The run.** At an end that is a location the user entered, the leading or trailing marked edges are the run if they are one contiguous stretch that ends where the leg meets an unmarked way, passes no stopping position the system chose, and carries no more marked length than the least run from that location (*§ What the tables hold*). Where the least run is undefined, the run fails its bound and the leg is refused. Every other marked edge is in transit.
+4. **The run.** `planner.checkRuns` reads outward from each location the user entered. For an area hit on the first edge, on the initial marked ways or on the first edge after them, it asks `AreaRun` to check the whole leg oriented from that end (*§ Runs at a marked area boundary (#293)*). At arrival it reverses the traversal and renumbers the hits. The planner checks placement, way order, crossing indexes and the length bound before mapping admitted hits back to the original leg. The restricted length must be positive and no greater than the least run, without tolerance. Two ends cannot split an edge or claim the same hit. A run of marked ways alone requires a following unmarked edge. A stop the system chose gets no run. Every crossing left outside the admitted runs counts as transit.
 5. **The gap, at both ends.** A leg meets a stopping position at either end of its shape: its last point at the stop it arrives at, its first at the stop it leaves. It is short of that stop where that end of its shape lies farther from the position than the end tolerance (*§ What is not decided*), and `FR-127` makes the gap part of what is checked: the drivable connection joining the position to the leg's shape, since the driver closes the gap by driving it. That check is not yet designed, so until one is built and passes `FR-127`'s criteria, **a leg ending short of the stop it arrives at, or starting short of the stop it leaves, serves no stop**: that stop is not served, whoever chose it, and step 1 refuses the leg outright. A leg within the end tolerance at a stop has the segment between that end of its shape and the position checked by position, at each end where it serves one, since the segment has no way id: a marked barrier within the barrier tolerance of it, a marked `access_way` within the barrier tolerance of it, or a marked `access_area` it intersects refuses the leg.
-6. **The ruling.** A leg with a marked edge in transit is refused, and so is one whose run fails a bound or whose gap fails step 5. Refused means not produced, with one exception, **the warned leg** (`FR-129` to `FR-131`, `RD-067`, `RD-068`; #271): where both ends of the leg are locations the user entered and avoidance ends in the engine's answer that no route keeps off the places (*§ Avoiding, not only refusing*), the leg is produced, identified as warned, carrying no marking that a connection crossing nothing else avoids (`FR-130`), and naming every marked way and barrier on it, the run's included, as a stretch of its own shape (`FR-131`). Nothing else produces one: a leg one end of which is a stopping position the system chose is refused as before (`RD-068`'s first edge), and so is a leg whose run at an end the user entered is not admitted, or that crosses a marked area. For an area crossing, the planner asks for a detour away from a point on each crossing edge and checks the full answer again (#292). That point can lie outside the polygon, so a failed search using it never justifies a warned leg. `FR-129`'s bound on the legs to a stop the system chose along a warned leg (`RD-079` to `RD-083`) is not designed, so until it is such a leg is refused, the stricter state. Otherwise there is no least-bad crossing (`FR-125`'s third criterion, as `RD-067` amends it): a leg is checked clean, or warned and named, or not produced.
+6. **The ruling.** A leg with a crossing in transit is refused, and so is one whose run fails a bound or whose gap fails step 5. Refused means not produced, with one exception, **the warned leg** (`FR-129` to `FR-131`, `RD-067`, `RD-068`; #271): where both ends of the leg are locations the user entered and avoidance ends in the engine's answer that no route keeps off the places (*§ Avoiding, not only refusing*), the leg is produced, identified as warned, carrying no marking that a connection crossing nothing else avoids (`FR-130`), and naming every marked way and barrier on it, the run's included, as a stretch of its own shape (`FR-131`). Nothing else produces one: a leg one end of which is a stopping position the system chose is refused as before (`RD-068`'s first edge), and so is a leg whose run at an end the user entered is not admitted. Any area hit on a refused answer, even within an admitted run, rules out a warning from that search. For an area crossing in transit, the planner asks for a detour away from a point on each crossing edge and checks the full answer again (#292). That point can lie outside the polygon, so a failed search using it never justifies a warned leg. `FR-129`'s bound on the legs to a stop the system chose along a warned leg (`RD-079` to `RD-083`) is not designed, so until it is such a leg is refused, the stricter state. Otherwise there is no least-bad crossing (`FR-125`'s third criterion, as `RD-067` amends it): a leg is checked clean, or warned and named, or not produced.
 
 **Only a built, checked leg's figures count.** A stop's cost, its ranking, the journey's stated time and the check against `CalculationSpecification.md § The absolute additional-time ceiling` read the time and distance of the leg that passed this check, and nothing else: never a `sources_to_targets` figure, which carries no path to check and may be for a connection through a marking, and never the figure of a leg before it was avoided. A matrix figure may propose which legs to build; it decides nothing a user is shown or held to.
 

@@ -20,6 +20,17 @@ func TestStoppingPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	const path = "../valhalla/testdata/goteborg-inom-vallgraven.osm.pbf"
+	checkRuns := func(id int64) {
+		t.Helper()
+		var valid bool
+		err := pool.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(load_id=$1 AND revision='RD-106'
+   AND part_rows=(SELECT count(*) FROM public.area_run_part WHERE load_id=$1)
+   AND unknown_rows=(SELECT count(*) FROM public.area_run_unknown WHERE load_id=$1))
+   FROM public.area_run_publication`, id).Scan(&valid)
+		if err != nil || !valid {
+			t.Fatalf("area run publication for %d: %v, %v", id, valid, err)
+		}
+	}
 	publish := func() planner.AccessLoad {
 		t.Helper()
 		rec, err := LoadFile(ctx, pool, path, &SkipMargin{Origin: "fixture"}, nil)
@@ -30,6 +41,7 @@ func TestStoppingPublication(t *testing.T) {
 		if err != nil || load.ID != rec.ID || load.SHA256 != rec.SHA256 || rec.StoppingWays == 0 || rec.PedestrianWays <= rec.StoppingWays {
 			t.Fatalf("publication %+v, %+v, %v", load, rec, err)
 		}
+		checkRuns(rec.ID)
 		return load
 	}
 	first := publish()
@@ -121,14 +133,15 @@ func TestStoppingPublication(t *testing.T) {
 	if _, err := store.StoppingWay(ctx, planner.AccessLoad{ID: first.ID, SHA256: strings.Repeat("0", 64)}, ordinary); !errors.Is(err, accessstore.ErrNoCurrentLoad) {
 		t.Fatalf("wrong digest: %v", err)
 	}
-	// Fail each insert after retirement. Both old evidence sets must survive.
-	for _, table := range []string{"public.stopping_way", "public.pedestrian_way"} {
+	// Fail each insert after retirement. All old evidence must survive.
+	for _, table := range []string{"public.area_run_publication", "public.stopping_way", "public.pedestrian_way"} {
 		if _, err := pool.Exec(ctx, `ALTER TABLE `+table+` ADD CONSTRAINT fail_reload CHECK (load_id=`+fmt.Sprint(first.ID)+`)`); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := LoadFile(ctx, pool, path, &SkipMargin{Origin: "fixture"}, nil); err == nil || !strings.Contains(err.Error(), "fail_reload") {
 			t.Fatalf("expected %s insert refusal: %v", table, err)
 		}
+		checkRuns(first.ID)
 		check(first)
 		checkWalk(first)
 		if _, err := pool.Exec(ctx, `ALTER TABLE `+table+` DROP CONSTRAINT fail_reload`); err != nil {
@@ -184,7 +197,10 @@ func TestStoppingPublication(t *testing.T) {
 		t.Fatalf("expected no pedestrian evidence %+v %v", batch, err)
 	}
 	var count int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM public.pedestrian_way`).Scan(&count); err != nil || count != 0 {
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM public.pedestrian_way)
+  + (SELECT count(*) FROM public.area_run_publication)
+  + (SELECT count(*) FROM public.area_run_part)
+  + (SELECT count(*) FROM public.area_run_unknown)`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("stale rows %d %v", count, err)
 	}
 }
