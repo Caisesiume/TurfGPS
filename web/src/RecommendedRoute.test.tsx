@@ -16,11 +16,12 @@ const end = { ...start, longitude: 11.03 }
 const shared = 'Stopping legality at the quay is unverified.'
 const second = 'Check signs at the park.'
 const alternative = 'Check parking at the hill.'
+const limit = 'Only some candidates were checked.'
 
-function review(sharedNotices = [shared]) {
+function review(sharedNotices = [shared], summit = 'Summit') {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
   const report = parse(JSON.stringify({
-    candidateLimitNotice: '',
+    candidateLimitNotice: limit,
     routes: [
       [{ zone: 810, additionalZones: [102], notices: sharedNotices }, { zone: 526, notices: [second] }],
       [{ zone: 439, notices: [alternative] }],
@@ -45,7 +46,7 @@ function review(sharedNotices = [shared]) {
             { shape: [start, { ...hill, longitude: 11.014 }] },
             { shape: [{ ...hill, longitude: 11.016 }, end] },
           ],
-          zones: [{ id: 439, name: 'Summit', ...hill, latitude: 57.014, stop: hill }],
+          zones: [{ id: 439, name: summit, ...hill, latitude: 57.014, stop: hill }],
         },
       },
     ],
@@ -59,8 +60,31 @@ function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }))
 }
 
-function choose(value: string) {
-  fireEvent.change(screen.getByRole('combobox', { name: 'Choose a route' }), { target: { value } })
+function chooser() {
+  return screen.getByRole('button', { name: 'Choose a route' })
+}
+
+function compare() {
+  // Model native opening focus in jsdom, leaving focus return to the chooser.
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog', { hidden: true })
+  dialog.showModal ??= () => {
+    dialog.open = true
+    dialog.querySelector('button')?.focus()
+  }
+  dialog.close ??= () => { dialog.open = false }
+  fireEvent.click(chooser())
+  return screen.getByRole<HTMLDialogElement>('dialog', { name: 'Compare routes' })
+}
+
+function choose(route: number) {
+  const previous = chooser().textContent!.trim()
+  const dialog = compare()
+  const current = within(dialog).getByRole('button', { current: true })
+  expect(current.textContent).toContain(previous)
+  fireEvent.click(within(dialog).getByRole('button', { name: new RegExp(`^Route ${route}`) }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(chooser())
+  expect(chooser().textContent).toContain('Route ' + route)
 }
 
 function expectMap(names: string[], legs: number) {
@@ -124,21 +148,66 @@ test('groups notices by visit and resets the details scroll on zone changes', ()
   expect(details.scrollTop).toBe(0)
 })
 
+test('compares checked values, gain and warnings before switching', () => {
+  const summit = 'SummitOfTheNorthernMountainBeyondTheHarbour'
+  review([shared], summit)
+  expect(chooser().textContent).toContain('Route 1')
+  const dialog = compare()
+  expect(dialog).toBeInstanceOf(HTMLDialogElement)
+  expect(dialog.open).toBe(true)
+  const choices = within(dialog)
+  choices.getByRole('heading', { name: 'Compare routes' })
+  const first = choices.getByRole('button', { name: /^Route 1/, current: true })
+  const stretch = choices.getByRole('button', { name: /^Route 2/, current: false })
+  for (const value of ['3 zones', 'Extra time +2 min', 'Within time limit', 'Zone data is stale', shared, second]) {
+    expect(choices.getByRole('button', { name: name => name.includes(value) })).toBe(first)
+  }
+  for (const value of ['1 zone', 'Extra time +5 min', 'Over time limit', 'The extra time adds zone ' + summit + '.', alternative]) {
+    expect(choices.getByRole('button', { name: name => name.includes(value) })).toBe(stretch)
+  }
+  expect(first.textContent).toContain(limit)
+  expect(stretch.textContent).toContain(limit)
+  expect(dialog.textContent).not.toContain('439')
+})
+
+test.each(['Close', 'Escape', 'current route'])('%s keeps the reviewed zone and returns focus', action => {
+  const edit = review()
+  click('Zone 2, Beacon')
+  const dialog = compare()
+  expect(dialog.contains(document.activeElement)).toBe(true)
+  if (action === 'Escape') {
+    // jsdom does not dispatch the native cancel event for Escape.
+    if (fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) &&
+        fireEvent(dialog, new Event('cancel', { cancelable: true })) && dialog.open) {
+      dialog.close()
+    }
+  } else {
+    const name = action === 'Close' ? 'Close route comparison' : /^Route 1/
+    fireEvent.click(within(dialog).getByRole('button', { name }))
+  }
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(chooser())
+  expectSelection('Beacon', shared)
+  expectMap(['Pier', 'Beacon', 'Oak'], 3)
+  expect(edit).not.toHaveBeenCalled()
+})
+
 test('switching replaces the route, pins and stale data warning and resets the selected stop', () => {
   const edit = review()
   expectMap(['Pier', 'Beacon', 'Oak'], 3)
   click('Zone 2, Beacon')
   expectSelection('Beacon', shared)
   expect(screen.getByText(/Zone data is stale/i)).toBeTruthy()
-  choose('1')
+  choose(2)
   expectMap(['Summit'], 2)
+  expect(screen.queryByRole('button', { pressed: true })).toBeNull()
   expect(screen.queryByText(/Zone data is stale/i)).toBeNull()
   expect(screen.queryByText(shared)).toBeNull()
   expect(screen.getByText(alternative)).toBeTruthy()
   expect(screen.getByText('1 zone')).toBeTruthy()
   click('Zone 1, Summit')
   expectSelection('Summit', alternative)
-  choose('0')
+  choose(1)
   expectMap(['Pier', 'Beacon', 'Oak'], 3)
   expect(screen.getByText(/Zone data is stale/i)).toBeTruthy()
   expect(screen.queryByText(alternative)).toBeNull()
@@ -150,7 +219,7 @@ test('switching replaces the route, pins and stale data warning and resets the s
 
 test('an uncrowded overview shows the zone name on the map before selection', () => {
   review()
-  choose('1')
+  choose(2)
   const map = screen.getByRole('img', { name: /Driving route/ }).parentElement!
   const label = within(map).getByText('Summit')
   expect(label.closest('title, desc, [hidden], .sr-only')).toBeNull()
@@ -167,7 +236,7 @@ test('an uncrowded overview shows the zone name on the map before selection', ()
 
 test('keeps the gap between checked legs and the stop south of its zone', () => {
   review()
-  choose('1')
+  choose(2)
   const map = screen.getByRole('img', { name: /Driving route/ })
   const legs = within(map).getAllByLabelText(/^Leg \d+$/).map(leg => leg.getAttribute('points')!)
   expect(legs.map(leg => leg.split(' ').length)).toEqual([2, 2])
@@ -193,7 +262,7 @@ test('keeps the gap between checked legs and the stop south of its zone', () => 
 
 test('the stretch explanation does not present a database ID as a zone number', () => {
   review()
-  choose('1')
+  choose(2)
   const details = screen.getByRole('region', { name: 'Route details' })
   expect(details.textContent).toMatch(/over time limit|exceeds your additional-time limit/i)
   expect(details.textContent).not.toContain('439')

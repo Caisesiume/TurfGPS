@@ -4,7 +4,7 @@ Enter coordinates for the start, any intermediate destinations and the finish, t
 
 On mobile, an edge-to-edge map fills most of the screen. It shows one complete route at a time. Arrows along the blue drive line show travel direction. Teal numbers identify every included zone in visit order. Tap a marker or choose **Review zones** to see a zone’s full name and car stop. Several zones can share a stop. A zone away from the road is shown at its own location. The map does not show walking directions.
 
-Switch routes with the selector when alternatives are available. Legacy reports without map geometry show a stop list. The app never guesses a route from the stop coordinates.
+When alternatives are available, tap the route number to compare zone counts, extra time, time limits and warnings. Choose a route to show it on the map, or close the comparison to keep the current route and zone. Legacy reports without map geometry show a stop list. The app never guesses a route from the stop coordinates.
 
 **Review driving route** shows the drive alone. The map key labels private crossings **Private property**. The drive line changes to a muted blue-violet with fine diagonal stripes at the same width, even on tiny stretches or during selection. There are no rings or crossing icons. Where only a barrier point is supplied, a short stroke follows the road through bends for up to six screen pixels each way from that point. The rest of the segment keeps its usual colour unless independently marked.
 
