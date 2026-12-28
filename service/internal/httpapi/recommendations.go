@@ -7,6 +7,7 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
@@ -86,10 +87,10 @@ var ErrOrderRequired = errors.New("attribute_order is required")
 
 var errWarning = errors.New("stop reports cannot convey private route warnings")
 
-func (s RecommendationSession) report(ctx context.Context, req planner.Request) ([]byte, error) {
+func (s RecommendationSession) report(ctx context.Context, req planner.Request, header http.Header) ([]byte, error) {
 	var out bytes.Buffer
 	view := s.Notices
-	view.Show = safeReport(&out)
+	view.Show = recommendationReport(&out, header)
 	if err := s.Planner.PresentRankedRecommendations(ctx, req, s.Choose, s.Evaluate, s.Ranking, view); err != nil {
 		return nil, err
 	}
@@ -107,6 +108,109 @@ func safeReport(out *bytes.Buffer) func(context.Context, []planner.PresentedAlte
 			}
 		}
 		return write(ctx, offers, notice)
+	}
+}
+
+// Require an explicit media range. Wildcards and ordinary JSON clients
+// must continue to receive the location-free report.
+func recommendationReport(out *bytes.Buffer, header http.Header) func(context.Context, []planner.PresentedAlternative, string) error {
+	for _, line := range header.Values("Accept") {
+		// A quoted parameter can contain commas, so do not split it.
+		if strings.ContainsRune(line, '"') {
+			continue
+		}
+		for item := range strings.SplitSeq(line, ",") {
+			if strings.EqualFold(strings.TrimSpace(item), "application/vnd.turfgps.route+json") {
+				return mappedReport(out)
+			}
+		}
+	}
+	return safeReport(out)
+}
+
+type recommendationLeg struct {
+	Shape []wirePoint `json:"shape"`
+}
+
+type recommendationZone struct {
+	ID   int32  `json:"id"`
+	Name string `json:"name"`
+	wirePoint
+	Stop wirePoint `json:"stop"`
+}
+
+type recommendationMap struct {
+	Legs  []recommendationLeg  `json:"legs"`
+	Zones []recommendationZone `json:"zones"`
+}
+
+var errRouteMap = errors.New("incomplete recommendation map")
+
+func validMapPoint(p planner.Point) bool {
+	return p.Latitude >= -90 && p.Latitude <= 90 && p.Longitude >= -180 && p.Longitude <= 180
+}
+
+func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone) (*recommendationMap, error) {
+	if len(j.Legs) == 0 || len(j.Legs)+1 != len(j.Locations) {
+		return nil, errRouteMap
+	}
+	m := recommendationMap{Legs: make([]recommendationLeg, len(j.Legs)), Zones: make([]recommendationZone, len(zones))}
+	for i, leg := range j.Legs {
+		if len(leg.Shape) < 2 {
+			return nil, errRouteMap
+		}
+		for _, p := range leg.Shape {
+			if !validMapPoint(p) {
+				return nil, errRouteMap
+			}
+		}
+		m.Legs[i].Shape = encodePoints(leg.Shape)
+	}
+	for i, z := range zones {
+		if z.ID <= 0 || strings.TrimSpace(z.Name) == "" || !validMapPoint(z.Point) || !validMapPoint(z.Stop) {
+			return nil, errRouteMap
+		}
+		m.Zones[i] = recommendationZone{ID: z.ID, Name: z.Name, wirePoint: wirePoint(z.Point), Stop: wirePoint(z.Stop)}
+	}
+	return &m, nil
+}
+
+// Run the same whole-report private-access check and notice writer before
+// attaching geometry. Keep every notice field, including exact time strings.
+func mappedReport(out *bytes.Buffer) func(context.Context, []planner.PresentedAlternative, string) error {
+	return func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
+		var plain bytes.Buffer
+		if err := safeReport(&plain)(ctx, offers, notice); err != nil {
+			return err
+		}
+		var report map[string]any
+		dec := json.NewDecoder(&plain)
+		dec.UseNumber()
+		if err := dec.Decode(&report); err != nil {
+			return err
+		}
+		info, ok := report["routeInfo"].([]any)
+		if !ok || len(info) != len(offers) {
+			return errRouteMap
+		}
+		for i, offer := range offers {
+			zones, err := offer.MapZones()
+			if err != nil {
+				return err
+			}
+			route, ok := info[i].(map[string]any)
+			if !ok {
+				return errRouteMap
+			}
+			route["map"], err = encodeRecommendationMap(offer.Journey, zones)
+			if err != nil {
+				return err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(report)
 	}
 }
 
@@ -149,7 +253,7 @@ func recommendations(open OpenRecommendations, timeout time.Duration) http.Handl
 		var body []byte
 		ready := err == nil && session.Planner != nil && session.Evaluate != nil && session.Ranking.Valid()
 		if ready && ctx.Err() == nil {
-			body, err = session.report(ctx, req)
+			body, err = session.report(ctx, req, r.Header)
 		}
 		switch {
 		case ctx.Err() != nil:

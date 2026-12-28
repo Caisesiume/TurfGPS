@@ -6,7 +6,7 @@ This document owns *the interaction*: what the user is shown, what they are aske
 
 Where a section of another document is referenced, the document is named. An unqualified italic name refers to a section of this one.
 
-**Status: the interaction flow was moved out of `Concept.md` on 31 July 2026 and is complete. The visual layer is not written.** Graphic profile, typography, colour, page layouts, and the qualities the design should express are listed under *Still owed by this document*.
+**Status: the interaction flow was moved out of `Concept.md` on 31 July 2026 and is complete. Visual guidance is partial.** Graphic profile, typography, colour, page layouts, and the qualities the design should express are listed under *Still owed by this document*.
 
 ---
 
@@ -127,13 +127,23 @@ stateDiagram-v2
     Confirmed --> [*]
 ```
 
+### Mobile route overview (#273)
+
+The Owner’s direction is a modern, spacious interface designed for phones first. Review fills the viewport, with an edge-to-edge map taking up most of the screen. Use spacing and typography to group controls. Use no accent bars or left accent borders.
+
+Fit the entire checked route and all included zones in the visible map area. Show one route at a time. When alternatives are available, use the route selector to switch between them. Number every included zone in visit order and distinguish each stopping position from the zone itself. Never show corridors or routing engine internals. Keep actual private crossings visible and preserve the warning and explicit confirmation below.
+
+The blue line follows the checked drive between stops. Arrows show travel direction. Use high-contrast numbered markers for zones, show their names where space permits and give the full name on selection. A car stop and its zone can be in different places. Show the stop on the drive and the zone at its own coordinates. Never draw a straight shortcut to a zone or fill a gap between checked legs.
+
 ### Reviewing a route across private property
 
-The [Owner accepted the map treatment, warning text and controls in #272](https://github.com/Caisesiume/TurfGPS/issues/272#issuecomment-8116567804). The Owner still needs to assess the built mobile screen under FR-135 (#273 AC8).
+In [#273](https://github.com/Caisesiume/TurfGPS/issues/273#issuecomment-8159786089) the Owner revised only the map treatment [accepted in #272](https://github.com/Caisesiume/TurfGPS/issues/272#issuecomment-8116567804). The warning text and controls remain unchanged. The Owner assesses the built mobile screen under FR-135 (#273 AC8).
 
 The user can view a warned alternative without confirming it. Show the private parts and the warning when presenting the alternative, before asking for confirmation. An alternative with no warned leg has none of these markings, no private property warning and no warning confirmation step (FR-132 to FR-134).
 
-**Map treatment (FR-131, FR-132).** Wherever the map shows the alternative, draw every marked stretch the service identifies along a way as a band of contrasting diagonal stripes from its exact start to its end. Include the run into or out of a location the user entered as well as stretches in transit. At each identified barrier point draw a gate in a striped circle centred on the crossing, visible even over a striped band. Reserve both symbols exclusively for these markings. Show both samples beside **Private property** in the map key so the distinction survives without colour.
+**Map treatment (FR-131, FR-132).** Wherever the route appears, change the blue drive line to a muted blue-violet with fine diagonal stripes from the exact start to the exact end of each supplied private stretch. Keep the same line width. Include stretches entering or leaving a user-entered location and those in transit. Keep the colour visible even on tiny stretches and during selection. Keep the stripes within the line and use no rings or crossing icons. Show a matching line sample beside **Private property** in the map key.
+
+For a point-only crossing, follow the drive line for up to six screen pixels each way from the exact supplied barrier position. Follow bends, stop at leg ends and keep the same private colour and width. A point alone does not establish that the entire road segment is private. Keep labels clear of private crossings.
 
 **Warning (FR-133).** Keep this text in view with the map and key, above the review actions on a phone.
 
@@ -273,7 +283,7 @@ Stale ownership markers must be cleared rather than shown, per *Zones the user a
 
 ## Still owed by this document
 
-The interaction is specified; the visual layer is not. Outstanding, per the description of this document in `docs/README.md`:
+The interaction is specified. Visual guidance covers private crossings and the mobile route overview. Outstanding, per the description of this document in `docs/README.md`:
 
 * **Graphic profile** — typography, colour, spacing, iconography.
 * **The qualities the design should express**, and the simplicity bar it is held to.

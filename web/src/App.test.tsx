@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import App from './App'
 import { apiBaseUrl } from './api'
 import { LOCAL_SERVICE } from './apiBaseUrl'
@@ -42,6 +42,25 @@ test('says the service could not be reached when the call fails, and keeps the e
 
   render(<App />)
 
+  fireEvent.click(screen.getByText('Menu'))
+  fireEvent.click(screen.getByText('Service details'))
   expect((await screen.findByRole('status')).textContent).toBe('The service could not be reached.')
   expect(screen.getByText('Failed to fetch')).toBeDefined()
+})
+
+test('keeps secondary tools collapsed and returns focus to Menu on Escape', async () => {
+  stubFetch(async () => new Response('Ready'))
+  render(<App />)
+  await screen.findByText('Ready')
+  const toggle = screen.getByText('Menu')
+  const menu = toggle.closest('details')
+  expect(menu?.open).toBe(false)
+  fireEvent.click(toggle)
+  expect(menu?.open).toBe(true)
+  const imports = screen.getByText('Import report')
+  fireEvent.click(imports)
+  expect(screen.getByLabelText('Open stop notices')).toBeDefined()
+  fireEvent.keyDown(imports, { key: 'Escape' })
+  expect(menu?.open).toBe(false)
+  expect(document.activeElement).toBe(toggle)
 })
