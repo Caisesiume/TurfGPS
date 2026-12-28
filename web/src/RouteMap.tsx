@@ -193,20 +193,26 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
   // Keep the stop at its real position and offset nearby zone numbers.
   // A leader ties each displaced number back to its exact position.
   if (focus) occupied.push(screen(focus.stop))
+  const bottomEdge = height - (tiled ? 38 : 22)
   const markers = pins.map(({ point }) => {
     const anchor = screen(point)
-    const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= height - 22 &&
+    const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= bottomEdge &&
       clearOfControls(p, 22, 22)
     const free = (p: XY) => visible(p) && occupied.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 44)
     let pos = anchor
     if (anchor.x >= 0 && anchor.x <= width && anchor.y >= 0 && anchor.y <= height) {
-      for (let k = 0; k < 24 && !free(pos); k++) {
-        const angle = k * Math.PI / 4
-        const radius = 46 * (1 + Math.floor(k / 8))
-        pos = { x: anchor.x + radius * Math.cos(angle), y: anchor.y + radius * Math.sin(angle) }
+      // Try the closest ring first. The wider rings need more angles
+      // to find gaps between numbers sharing the same stop.
+      for (let ring = 1; ring <= 4 && !free(pos); ring++) {
+        const samples = 8 * ring
+        for (let i = 0; i < samples; i++) {
+          const angle = i * 2 * Math.PI / samples
+          pos = { x: anchor.x + 46 * ring * Math.cos(angle), y: anchor.y + 46 * ring * Math.sin(angle) }
+          if (free(pos)) break
+        }
       }
       if (!free(pos)) {
-        pos = { x: Math.max(22, Math.min(width - 22, anchor.x)), y: Math.max(22, Math.min(height - 22, anchor.y)) }
+        pos = { x: Math.max(22, Math.min(width - 22, anchor.x)), y: Math.max(22, Math.min(bottomEdge, anchor.y)) }
         if (!visible(pos)) pos.x = width - 74
       }
     }
@@ -288,6 +294,10 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
               </g>
             )
           })}
+          {markers.map(({ anchor, pos }, i) => <g key={i}>
+            <line x1={anchor.x} x2={pos.x} y1={anchor.y} y2={pos.y} stroke="#112337" strokeWidth="1.5" />
+            <circle cx={anchor.x} cy={anchor.y} r="3" fill="#112337" />
+          </g>)}
           {labels.map(({ label, name }) => label && (
             <g key={name} transform={'translate(' + label.x + ',' + label.y + ')'}>
               <rect x="-25" y="-11" width="50" height="22" rx="6" fill="#0f172a" />
@@ -300,10 +310,6 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
               <Gate paint={paint} />
             </g>
           ))}
-          {markers.map(({ anchor, pos }, i) => <g key={i}>
-            <line x1={anchor.x} x2={pos.x} y1={anchor.y} y2={pos.y} stroke="#112337" strokeWidth="1.5" />
-            <circle cx={anchor.x} cy={anchor.y} r="3" fill="#112337" />
-          </g>)}
           {focus && (
             <g transform={'translate(' + screen(focus.stop).x + ' ' + screen(focus.stop).y + ')'}>
               <rect x="-22" y="-13" width="44" height="26" rx="7" stroke="white" strokeWidth="2" fill="#112337" />

@@ -5,7 +5,7 @@ import RouteMap from './RouteMap'
 
 afterEach(cleanup)
 
-test('reserves the fit and zoom controls when moving a zone clear of the end label', () => {
+test.each([1, 12])('keeps %i zones near the end label clear of each other and the map controls', count => {
   const point = (longitude: number) => ({ longitude, latitude: 0 })
   const shape = [point(0), point(0.013), point(0.014)]
   const zone = { id: 8, name: 'Quay', ...point(0.013), stop: point(0.013) }
@@ -19,9 +19,19 @@ test('reserves the fit and zoom controls when moving a zone clear of the end lab
   })
   try {
     render(<RouteMap journey={{ locations: [point(0), point(0.014)], zone_data_stale: false,
-      legs: [{ shape, warned: false }] }} zones={[zone]} />)
-    const pin = screen.getByRole('button', { name: 'Zone 1, Quay' })
-    expect(Number.parseFloat(pin.style.left) + 22 <= 268 || Number.parseFloat(pin.style.top) - 22 >= 153).toBe(true)
+      legs: [{ shape, warned: false }] }} zones={Array.from({ length: count }, (_, i) => ({
+        ...zone, id: i + 8, longitude: zone.longitude + i * 0.000001,
+      }))} />)
+    const pins = screen.getAllByRole('button', { name: /^Zone / })
+    expect(pins).toHaveLength(count)
+    const placed: { x: number; y: number }[] = []
+    for (const pin of pins) {
+      const x = Number.parseFloat(pin.style.left)
+      const y = Number.parseFloat(pin.style.top)
+      expect(x + 22 <= 268 || y - 22 >= 153).toBe(true)
+      for (const other of placed) expect(Math.hypot(x - other.x, y - other.y)).toBeGreaterThanOrEqual(44)
+      placed.push({ x, y })
+    }
   } finally {
     vi.unstubAllGlobals()
   }
