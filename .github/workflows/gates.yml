@@ -271,19 +271,44 @@ jobs:
           trap 'psql -q -d postgres -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)"' EXIT
           find migrations -maxdepth 1 -type f -name '[0-9]*.sql' ! -name '*.verify.sql' ! -name '*.down.sql' | sort |
             while IFS= read -r f; do
-              if [[ "$f" == migrations/0012_area_run.sql ]]; then
-                # Inspect the actual source schema before 0012 and exercise a second apply.
+              if [[ "$f" == migrations/0012_area_run.sql || "$f" == migrations/0013_site_access.sql ]]; then
+                # Inspect the disposable source schema and exercise a second apply.
                 psql -X -v ON_ERROR_STOP=1 -d "$db" -c "
                   SELECT table_name, column_name, udt_name, is_nullable, generation_expression
                     FROM information_schema.columns WHERE table_schema='public'
-                     AND table_name IN ('access_area','access_way','osm_extract_load')
+                     AND table_name IN ('access_area','access_way','osm_extract_load','access_site_member')
                    ORDER BY table_name, ordinal_position;
                   SELECT conrelid::regclass, pg_get_constraintdef(oid) FROM pg_constraint
                    WHERE conrelid IN ('public.access_area'::regclass,'public.access_way'::regclass,
-                                      'public.osm_extract_load'::regclass);
+                                      'public.osm_extract_load'::regclass,to_regclass('public.access_site_member'));
                   SELECT tgrelid::regclass, pg_get_triggerdef(oid) FROM pg_trigger
                    WHERE tgrelid IN ('public.access_area'::regclass,'public.access_way'::regclass,
-                                     'public.osm_extract_load'::regclass);"
+                                     'public.osm_extract_load'::regclass,to_regclass('public.access_site_member'));"
+                if [[ "$f" == migrations/0013_site_access.sql ]]; then
+                  # Keep the pre-0013 snapshot in one psql session across both
+                  # commits. Exercise an obsolete revision and a current RD-088
+                  # load with a real way and a nonzero skip guard baseline.
+                  verify=migrations/0013_site_access.verify.sql
+                  psql -X -v ON_ERROR_STOP=1 -v site_upgrade=1 -d "$db" -c "
+                    INSERT INTO public.access_way(way_id,nodes,access,geom)
+                    VALUES (303,'{1,2}','private','SRID=4326;LINESTRING(10 60,10.01 60)');
+                    INSERT INTO public.osm_extract_load
+                      (extract_sha256,way_features,way_rows,barrier_features,barrier_rows,
+                       barrier_way_rows,way_exit_rows,area_features,area_rows,areas_skipped,
+                       ways_skipped,current,classification_revision,service_tags_revision)
+                    VALUES (repeat('b',64),1,1,0,0,0,0,0,0,1,0,false,NULL,NULL),
+                           (repeat('c',64),1,1,0,0,0,0,0,0,2,3,true,'RD-088',2);
+                    CREATE TEMP TABLE site_legacy AS SELECT * FROM public.osm_extract_load;
+                    SELECT to_regclass('public.access_site_member') AS prior_table,
+                           count(*) AS prior_loads,
+                           count(*) FILTER (WHERE (to_jsonb(l)->>'site_member_rows')::bigint < 0
+                             OR coalesce((to_jsonb(l)->>'site_members_skipped')::bigint,0) < 0) AS violations
+                      FROM public.osm_extract_load l;" \
+                    -f "$f" -f "$verify" -f "$f" -f "$verify" -c "
+                      DELETE FROM public.osm_extract_load WHERE id IN (SELECT id FROM pg_temp.site_legacy);
+                      DELETE FROM public.access_way WHERE way_id=303;"
+                  continue
+                fi
                 psql -X -v ON_ERROR_STOP=1 -d "$db" -f "$f"
               fi
               psql -v ON_ERROR_STOP=1 -q -d "$db" -f "$f"

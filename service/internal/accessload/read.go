@@ -2,10 +2,8 @@
 // access-marking tables` from the `.osm.pbf` file the routing tiles are built
 // from (#255, `§ Loading from the extract the tiles are built from`).
 //
-// IT COMPUTES NOTHING ABOUT ACCESS. It reads the twelve access keys verbatim
-// and stores them; whether a feature is marked is the tables' generated
-// column, so the rule has one home, the migration, and a reviewer reads it
-// there.
+// The tables generate the marking. For marked sites the reader selects an
+// effective vector and preserves both original vectors for SQL verification.
 //
 // A FEATURE LOST ON LOAD FAILS THE LOAD. The reader counts every feature it
 // takes as it reads it, and the writer records that count beside the rows each
@@ -44,7 +42,8 @@
 // closed way tagged `area=yes`, every closed way carrying an area-only
 // highway value or another area-only tag (RD-088), and
 // every relation of a type OpenStreetMap draws as an area (areaRelationTypes),
-// carrying any of the twelve keys. The reader takes each one's linework — the
+// carrying access keys directly or through a site, plus closed perimeter
+// ways of marked sites. The reader takes each one's linework — the
 // closed way, or every way the relation names as a member, whatever its role —
 // and PostGIS draws the area from it as the rows enter the table (write.go).
 //
@@ -158,6 +157,7 @@ type Area struct {
 
 	// partial means the reader already warned and counted this relation.
 	partial bool
+	siteIDs []int64
 }
 
 // Line is one way of an area's linework, its coordinates in node order.
@@ -185,11 +185,11 @@ type Extract struct {
 	// marked one without computing the marking here.
 	Junctions []Pair
 
-	// Areas are the area features carrying any of the keys.
+	// Areas include features marked through a site.
 	Areas []Area
 
 	// WayFeatures, BarrierFeatures and AreaFeatures are the counts of
-	// features in the file carrying any of the keys, counted as they were
+	// features carrying keys directly or through a site, counted as they were
 	// read; WayFeatures counts only the ways whose geometry was built, and
 	// AreaFeatures the areas sent for drawing, including retained rings.
 	WayFeatures, BarrierFeatures, AreaFeatures int64
@@ -202,6 +202,10 @@ type Extract struct {
 	// could not be built, each skipped and logged once as a warning
 	// (ADR-0009).
 	SkippedWays map[SkipReason]int64
+
+	SiteMembers []SiteMember
+	// Only missing members. Geometry skips are already in Skipped or SkippedWays.
+	SkippedSiteMembers map[SkipReason]int64
 }
 
 // SkipReason is why an area was skipped: the operator's count and the
@@ -221,6 +225,8 @@ const (
 
 	// SkipMissingWay: an area relation names a way the file does not hold.
 	SkipMissingWay SkipReason = "missing_way"
+
+	SkipMissingRelation SkipReason = "missing_relation"
 
 	// SkipMissingNode: a member way of an area relation names a node the
 	// file does not hold.
@@ -250,7 +256,7 @@ const (
 // The warnings a skip logs, one for each table a feature is skipped from.
 const (
 	areaSkipped = "an area the loader cannot read whole is skipped and not stored; the ways carrying a key keep their own markings (ADR-0009)"
-	waySkipped  = "a way carrying an access key whose geometry cannot be built is skipped and not stored; the routing engine builds no edge from it, and its barriers keep their own markings (ADR-0009)"
+	waySkipped  = "a way whose geometry cannot be built is skipped and not stored; the routing engine builds no edge from it, and its barriers keep their own markings (ADR-0009)"
 )
 
 // skippable reports whether reason is one a feature may be skipped for: the
@@ -260,7 +266,7 @@ const (
 // until it is added here, which is a change to a safety rule.
 func skippable(reason SkipReason) bool {
 	switch reason {
-	case SkipOldStyleMarkedMember, SkipRelationMember, SkipMissingWay, SkipMissingNode, SkipNoWay,
+	case SkipOldStyleMarkedMember, SkipRelationMember, SkipMissingWay, SkipMissingNode, SkipMissingRelation, SkipNoWay,
 		SkipRingNotClosed, SkipDegenerateRing, SkipNotDrawn, SkipTooFewNodes:
 		return true
 	default:
@@ -271,10 +277,11 @@ func skippable(reason SkipReason) bool {
 // skipper logs and counts the features skipped from one table, each once,
 // whatever number of reasons it has: the first found is the one named.
 type skipper struct {
-	log    *slog.Logger
-	msg    string
-	seen   map[skipped]bool
-	counts map[SkipReason]int64
+	log     *slog.Logger
+	msg     string
+	seen    map[skipped]bool
+	counts  map[SkipReason]int64
+	siteIDs map[skipped][]int64
 }
 
 // skipped is an area by its access_area key.
@@ -288,7 +295,7 @@ func newSkipper(log *slog.Logger, msg string) *skipper {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 
-	return &skipper{log: log, msg: msg, seen: map[skipped]bool{}, counts: map[SkipReason]int64{}}
+	return &skipper{log: log, msg: msg, seen: map[skipped]bool{}, counts: map[SkipReason]int64{}, siteIDs: map[skipped][]int64{}}
 }
 
 // skip records that the feature typ/id cannot be taken whole, for reason, naming the
@@ -309,12 +316,19 @@ func (s *skipper) skip(typ byte, id int64, kind string, reason SkipReason, membe
 	s.counts[reason]++
 
 	osmType := "relation"
-	if typ == 'w' {
+	switch typ {
+	case 'w':
 		osmType = "way"
+	case 'n':
+		osmType = "node"
 	}
 
-	s.log.Warn(s.msg,
-		"osm_type", osmType, "osm_id", id, "type", kind, "reason", string(reason), "member", member, "detail", detail)
+	attrs := []any{"osm_type", osmType, "osm_id", id, "type", kind, "reason", string(reason), "member", member}
+	if ids := s.siteIDs[k]; len(ids) != 0 {
+		attrs = append(attrs, "site_id", ids[0], "site_ids", ids)
+		detail = fmt.Sprintf("site %v member %s %d: %s", ids, osmType, id, detail)
+	}
+	s.log.Warn(s.msg, append(attrs, "detail", detail)...)
 
 	return nil
 }
@@ -333,13 +347,10 @@ func cannotDraw(reason SkipReason, member int64, format string, args ...any) err
 	return &unreadable{reason: reason, member: member, msg: fmt.Sprintf(format, args...)}
 }
 
-// ReadFile reads the extract at path, logging to log each area and way it
-// skips; a nil log discards them, and Extract.Skipped and Extract.SkippedWays
-// count them either way. The file is
-// read three times — the area relations decide which member ways' nodes are
-// kept, and the ways the tables take decide which node coordinates are — and
-// every read must hash to the same SHA-256, so a file replaced between them
-// fails the read.
+// ReadFile logs each skipped form and counts it even with a nil logger.
+// Sites identify member relations, area relations identify member ways,
+// and ways determine which node coordinates to keep. All four passes
+// must hash to the same SHA-256.
 func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 	return readFile(path, log, nil, nil)
 }
@@ -347,14 +358,25 @@ func ReadFile(path string, log *slog.Logger) (*Extract, error) {
 func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, stageRoad func(osmpbf.Way) error) (*Extract, error) {
 	skips := newSkipper(log, areaSkipped)
 	waySkips := newSkipper(log, waySkipped)
-	rels := &relationsPass{members: map[int64]bool{}, oldStyle: map[int64][]oldStyleRelation{}, skips: skips}
-
-	sha, err := readHashed(path, rels)
+	missing := newSkipper(log, "a marked site's missing member is skipped (FR-144)")
+	sites := &sitesPass{features: map[skipped]*siteFeature{}}
+	sha, err := readHashed(path, sites)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s for its relations: %w", path, err)
+		return nil, fmt.Errorf("reading %s for its sites: %w", path, err)
 	}
 
-	first := &waysPass{nodesOf: map[int64]bool{}, members: rels.members, memberNodes: map[int64][]int64{}, oldStyle: rels.oldStyle, oldStyleSeen: map[int64]bool{}, skips: skips}
+	for k, f := range sites.features {
+		for _, m := range f.members {
+			skips.siteIDs[k] = append(skips.siteIDs[k], m.SiteID)
+		}
+	}
+	waySkips.siteIDs, missing.siteIDs = skips.siteIDs, skips.siteIDs
+	rels := &relationsPass{sites: sites.features, members: map[int64]bool{}, oldStyle: map[int64][]oldStyleRelation{}, skips: skips}
+	if err := readAgain(path, sha, "relations", rels); err != nil {
+		return nil, err
+	}
+
+	first := &waysPass{sites: sites.features, nodesOf: map[int64]bool{}, members: rels.members, memberNodes: map[int64][]int64{}, oldStyle: rels.oldStyle, oldStyleSeen: map[int64]bool{}, skips: skips}
 
 	if err := readAgain(path, sha, "ways", first); err != nil {
 		return nil, err
@@ -365,6 +387,7 @@ func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, 
 	}
 
 	second := &nodesPass{
+		sites:      sites.features,
 		stageNode:  stageNode,
 		stageRoad:  stageRoad,
 		ways:       first.ways,
@@ -405,6 +428,9 @@ func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, 
 		}
 
 		w.Lons, w.Lats = lons, lats
+		if f := sites.features[skipped{'w', w.ID}]; f != nil {
+			f.way = true
+		}
 		ex.Ways = append(ex.Ways, w)
 	}
 
@@ -422,7 +448,7 @@ func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, 
 			continue
 		}
 
-		ex.Areas = append(ex.Areas, area)
+		sites.addArea(ex, area, skips)
 	}
 
 	for _, r := range rels.areas {
@@ -433,9 +459,13 @@ func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, 
 			}
 		}
 
-		// A relation member was reported in pass one, even if all direct
-		// ways close. Only marked relations reach this loop.
+		// A relation member can trigger a skip even if all direct ways
+		// close. FR-146 requires a key on the relation itself.
 		if skips.seen[skipped{'r', r.id}] {
+			if r.siteOnly {
+				ex.AreaFeatures--
+				continue
+			}
 			area = second.retainedArea(r, first.memberNodes)
 			if len(area.Lines) == 0 {
 				ex.AreaFeatures--
@@ -443,9 +473,12 @@ func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, 
 			}
 		}
 
-		ex.Areas = append(ex.Areas, area)
+		sites.addArea(ex, area, skips)
 	}
 
+	if err := sites.finish(ex, missing); err != nil {
+		return nil, err
+	}
 	return ex, nil
 }
 
@@ -528,6 +561,7 @@ var areaRelationTypes = map[string]bool{"multipolygon": true, "boundary": true}
 // ways they name, and the old-style area relations, by the ways they name.
 type relationsPass struct {
 	order
+	sites   map[skipped]*siteFeature
 	areas   []areaRelation
 	members map[int64]bool
 
@@ -616,13 +650,13 @@ func oldStyleTags(tags map[string]string) bool {
 	return true
 }
 
-// areaRelation is an area relation carrying any of the keys: its type, its
-// values and the ways it names, in member order.
+// areaRelation holds effective values and direct ways in member order.
 type areaRelation struct {
-	id     int64
-	kind   string
-	values Values
-	ways   []int64
+	id       int64
+	kind     string
+	values   Values
+	ways     []int64
+	siteOnly bool // included through site membership alone
 }
 
 func (p *relationsPass) Header(osmpbf.Header) error { return nil }
@@ -637,12 +671,24 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 	}
 
 	kind := r.Tags["type"]
+	f := p.sites[skipped{'r', r.ID}]
+	if f != nil {
+		f.found = true
+	}
 	if !areaRelationTypes[kind] {
 		return nil
 	}
 
-	v, carrying := valuesOf(r.Tags)
-	if !carrying && !oldStyleTags(r.Tags) {
+	v, ownKeys := valuesOf(r.Tags)
+	// Site evidence can supply an area independently of the old-style
+	// guard. Keep checking raw tags for warnings about its ring ways.
+	oldStyle := !ownKeys && oldStyleTags(r.Tags)
+	carrying := ownKeys || f != nil
+	if f != nil {
+		f.own, f.parking = v, r.Tags["amenity"] == "parking"
+		v = f.effective()
+	}
+	if !carrying && !oldStyle {
 		return nil
 	}
 
@@ -668,7 +714,7 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 		}
 	}
 
-	if !carrying {
+	if oldStyle {
 		o := oldStyleRelation{id: r.ID, kind: kind, ways: ways}
 
 		for _, w := range ways {
@@ -676,8 +722,9 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 		}
 
 		p.oldStyleRels = append(p.oldStyleRels, o)
-
-		return nil
+		if !carrying {
+			return nil
+		}
 	}
 
 	if len(ways) == 0 {
@@ -688,7 +735,7 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 		p.members[w] = true
 	}
 
-	p.areas = append(p.areas, areaRelation{id: r.ID, kind: kind, values: v, ways: ways})
+	p.areas = append(p.areas, areaRelation{id: r.ID, kind: kind, values: v, ways: ways, siteOnly: !ownKeys})
 
 	return nil
 }
@@ -698,6 +745,7 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 // the nodes of all three.
 type waysPass struct {
 	order
+	sites   map[skipped]*siteFeature
 	ways    []Way
 	nodesOf map[int64]bool
 
@@ -1024,15 +1072,22 @@ func (p *waysPass) Way(w osmpbf.Way) error {
 	}
 
 	v, carrying := valuesOf(w.Tags)
-	if !carrying {
+	f := p.sites[skipped{'w', w.ID}]
+	if !carrying && f == nil {
 		return nil
+	}
+	area := isArea(w)
+	if f != nil {
+		area = area || (f.perimeterWay && len(w.Nodes) >= 2 && w.Nodes[0] == w.Nodes[len(w.Nodes)-1])
+		f.found, f.own, f.parking = true, v, area && w.Tags["amenity"] == "parking"
+		v = f.effective()
 	}
 
 	p.keep(w.Nodes)
 
 	p.ways = append(p.ways, Way{ID: w.ID, Values: v, Nodes: slices.Clone(w.Nodes)})
 
-	if isArea(w) {
+	if area {
 		p.areaWays = append(p.areaWays, areaWay{id: w.ID, values: v, nodes: slices.Clone(w.Nodes)})
 
 		return nil
@@ -1042,7 +1097,7 @@ func (p *waysPass) Way(w osmpbf.Way) error {
 	// route reads it, and it does not make the relation old-style (the
 	// Owner's decision on PR #306). Only a marked member that is neither an
 	// area nor a road can hold the marking of the area the relation draws.
-	if _, road := w.Tags["highway"]; road {
+	if _, road := w.Tags["highway"]; road || !carrying {
 		return nil
 	}
 
@@ -1067,6 +1122,7 @@ func (p *waysPass) Relation(osmpbf.Relation) error { return p.at(2, "relation") 
 // nodesPass collects the barriers, the coordinates of the first pass's ways'
 // nodes, the barriers' referencing ways and the junctions.
 type nodesPass struct {
+	sites     map[skipped]*siteFeature
 	stageNode func(osmpbf.Node) error
 	stageRoad func(osmpbf.Way) error
 	order
@@ -1103,6 +1159,14 @@ func (p *nodesPass) Node(n osmpbf.Node) error {
 	}
 
 	v, carrying := valuesOf(n.Tags)
+	if f := p.sites[skipped{'n', n.ID}]; f != nil {
+		f.found, f.own, f.parking = true, v, n.Tags["amenity"] == "parking"
+		// FR-143: offer evidence alone never creates a barrier. Preserve
+		// independent restrictions and explicitly tagged physical barriers.
+		if _, barrier := n.Tags["barrier"]; f.parking && !barrier && !siteMarked(v) {
+			return nil
+		}
+	}
 	if !carrying {
 		return nil
 	}

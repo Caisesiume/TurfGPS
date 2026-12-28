@@ -17,6 +17,7 @@ type Record struct {
 	ID                                         int64
 	SHA256                                     string
 	WayRows, BarrierRows, AreaRows             int64
+	SiteMemberRows                             int64
 	BarrierWayRows, WayExitRows                int64
 	WayFeatures, BarrierFeatures, AreaFeatures int64
 
@@ -26,6 +27,8 @@ type Record struct {
 	// built. Each was logged once as a warning (ADR-0009). The load record
 	// holds the total of each, so the next load's guard can compare.
 	AreasSkipped, WaysSkipped map[SkipReason]int64
+	// SiteMembersSkipped excludes features already counted as ways or areas.
+	SiteMembersSkipped map[SkipReason]int64
 }
 
 // SkipMargin is the mass-skip guard's margin (the Owner's decision on PR #306,
@@ -43,7 +46,7 @@ type SkipMargin struct {
 // to compare by. Nothing is written: a current load stays current, and where
 // none was, none is.
 type SkipJumpError struct {
-	// Skipped is the features this load skipped, areas and ways together.
+	// Skipped counts all skipped features, including site members.
 	Skipped int64
 
 	// Predecessor is the id of the load compared with, and PredecessorSkipped
@@ -136,7 +139,7 @@ func column(key string) string {
 // load as current. The axis order is named: ST_MakePoint takes longitude, then
 // latitude.
 const (
-	truncateFeatures = `TRUNCATE public.access_way_exit, public.access_barrier_way, public.access_area, public.access_barrier, public.access_way, public.stopping_way, public.pedestrian_way,
+	truncateFeatures = `TRUNCATE public.access_site_member, public.access_way_exit, public.access_barrier_way, public.access_area, public.access_barrier, public.access_way, public.stopping_way, public.pedestrian_way,
  public.area_run_part, public.area_run_unknown, public.area_run_publication`
 
 	insertWays = `
@@ -219,7 +222,7 @@ SELECT a.osm_type, a.osm_id, ST_IsEmpty(` + areaFaces + `)
 	// publications. loaded_at dates transaction start, before staging.
 	// Refused loads leave no row, so only the first ever has no predecessor.
 	predecessorSkips = `
-SELECT id, areas_skipped + ways_skipped, current
+SELECT id, areas_skipped + ways_skipped + site_members_skipped, current
   FROM public.osm_extract_load
  ORDER BY current DESC, id DESC
  LIMIT 1
@@ -231,8 +234,9 @@ SELECT id, areas_skipped + ways_skipped, current
 	insertRecord = `
 INSERT INTO public.osm_extract_load
        (extract_sha256, extract_timestamp, way_features, way_rows, barrier_features, barrier_rows,
-        barrier_way_rows, way_exit_rows, area_features, area_rows, areas_skipped, ways_skipped, current, classification_revision, service_tags_revision)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, 'RD-088', CASE WHEN $13 THEN 2 END)
+        barrier_way_rows, way_exit_rows, area_features, area_rows, areas_skipped, ways_skipped, current, classification_revision, service_tags_revision,
+        site_member_rows, site_members_skipped)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, 'RD-088', CASE WHEN $13 THEN 2 END, $14, $15)
 RETURNING id`
 )
 
@@ -245,7 +249,7 @@ RETURNING id`
 // THE MASS-SKIP GUARD (the Owner's decision on PR #306, ADR-0009, FR-145). The
 // load's predecessor is the current load, or, where none is, the load most
 // recently made current. Where there is one, this load goes current only if it
-// skipped no more features, areas and ways together, than the predecessor did
+// skipped no more features across all three counts than the predecessor did
 // plus margin; with margin nil it goes current only where there is none.
 // Otherwise it returns a *SkipJumpError and writes nothing: a current load
 // stays current, and where none was, none is. Only the first load ever, into
@@ -293,6 +297,7 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 	rec := Record{
 		SHA256: ex.SHA256, WayFeatures: ex.WayFeatures, BarrierFeatures: ex.BarrierFeatures, AreaFeatures: ex.AreaFeatures,
 		AreasSkipped: maps.Clone(ex.Skipped), WaysSkipped: maps.Clone(ex.SkippedWays),
+		SiteMembersSkipped: maps.Clone(ex.SkippedSiteMembers),
 	}
 
 	if rec.AreasSkipped == nil {
@@ -326,8 +331,9 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 	// warning, as an area the reader could not take whole is (ADR-0009), and
 	// leaves the count of areas taken; the record's own CHECK then refuses
 	// counts that differ for any other reason, and this says which.
+	var undrawn []skipped
 	if rec.AreaRows != ex.AreaFeatures {
-		undrawn, err := undrawnIn(ctx, tx)
+		undrawn, err = undrawnIn(ctx, tx, ex.Areas)
 		if err != nil {
 			return Record{}, err
 		}
@@ -337,6 +343,11 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 		}
 
 		rec.AreaFeatures -= int64(len(undrawn))
+	}
+
+	rec.SiteMemberRows, err = publishSiteMembers(ctx, tx, ex.SiteMembers, undrawn)
+	if err != nil {
+		return Record{}, err
 	}
 
 	if rec.AreaRows != rec.AreaFeatures {
@@ -350,7 +361,8 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 
 	areasSkipped, waysSkipped := total(rec.AreasSkipped), total(rec.WaysSkipped)
 
-	if err := guardSkips(ctx, tx, areasSkipped+waysSkipped, margin); err != nil {
+	siteSkipped := total(rec.SiteMembersSkipped)
+	if err := guardSkips(ctx, tx, areasSkipped+waysSkipped+siteSkipped, margin); err != nil {
 		return Record{}, err
 	}
 
@@ -364,7 +376,8 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 	}
 
 	if err := tx.QueryRow(ctx, insertRecord, ex.SHA256, timestamp, ex.WayFeatures, rec.WayRows, ex.BarrierFeatures,
-		rec.BarrierRows, rec.BarrierWayRows, rec.WayExitRows, rec.AreaFeatures, rec.AreaRows, areasSkipped, waysSkipped, roads > 0).Scan(&rec.ID); err != nil {
+		rec.BarrierRows, rec.BarrierWayRows, rec.WayExitRows, rec.AreaFeatures, rec.AreaRows, areasSkipped, waysSkipped, roads > 0,
+		rec.SiteMemberRows, siteSkipped).Scan(&rec.ID); err != nil {
 		return Record{}, fmt.Errorf("recording the load: %w", err)
 	}
 
@@ -444,7 +457,7 @@ func total(counts map[SkipReason]int64) int64 {
 }
 
 // undrawnIn returns only proven empty drawings and fails on a lost area.
-func undrawnIn(ctx context.Context, tx pgx.Tx) ([]skipped, error) {
+func undrawnIn(ctx context.Context, tx pgx.Tx, areas []Area) ([]skipped, error) {
 	rows, err := tx.Query(ctx, undrawnAreas)
 	if err != nil {
 		return nil, fmt.Errorf("finding the areas not drawn: %w", err)
@@ -466,6 +479,11 @@ func undrawnIn(ctx context.Context, tx pgx.Tx) ([]skipped, error) {
 		}
 
 		if !empty {
+			for _, a := range areas {
+				if a.Type == typ[0] && a.ID == id && len(a.siteIDs) > 0 {
+					return skipped{}, fmt.Errorf("site %v lost drawable area %s/%d on load", a.siteIDs, typ, id)
+				}
+			}
 			return skipped{}, fmt.Errorf("a feature was lost on load: drawable area %s/%d has no access_area row", typ, id)
 		}
 
@@ -491,6 +509,7 @@ func skipUndrawn(log *slog.Logger, areas []Area, undrawn []skipped, counts map[S
 		key := skipped{a.Type, a.ID}
 		if _, missing := kinds[key]; missing {
 			kinds[key] = a.Kind
+			s.siteIDs[key] = a.siteIDs
 			// undrawnIn has already rejected any lost drawable area.
 			// An empty retained ring was counted under its original reason.
 			if a.partial {

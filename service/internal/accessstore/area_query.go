@@ -58,7 +58,8 @@ func (s *Store) AreaRun(ctx context.Context, edges []planner.Edge, hits []planne
 const areaPublication = `
  SELECT l.id FROM public.osm_extract_load l
  JOIN public.area_run_publication p ON p.load_id=l.id
- WHERE l.current AND l.classification_revision='RD-088' AND p.revision='RD-106'
+ WHERE l.current AND l.site_member_rows IS NOT NULL
+   AND l.classification_revision='RD-088' AND p.revision='RD-106'
  AND p.part_rows > 0`
 
 // Fetch a superset at source-way granularity. Only touching restricted

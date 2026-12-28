@@ -1171,6 +1171,8 @@ func TestPlanRequiresRecordedCounts(t *testing.T) {
 		{"access_area", `DELETE FROM public.access_area
 			WHERE (osm_type, osm_id) = (SELECT osm_type, osm_id FROM public.access_area LIMIT 1)`},
 		{"access_area", `UPDATE public.osm_extract_load SET area_features = NULL, area_rows = NULL WHERE current`},
+		{"access_site_member", `UPDATE public.osm_extract_load SET site_member_rows = NULL WHERE current`},
+		{"access_site_member", `UPDATE public.osm_extract_load SET site_member_rows = site_member_rows + 1 WHERE current`},
 	} {
 		t.Run(tc.table, func(t *testing.T) {
 			t.Cleanup(func() { fx.load(t) })

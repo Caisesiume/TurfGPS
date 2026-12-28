@@ -115,8 +115,8 @@ func New(pool *pgxpool.Pool, barrierToleranceMetres *float64) (*Store, error) {
 }
 
 // Read the publication ID, classification and PBF digest in the same snapshot.
-// Older writers omit the revision. Only a matching revision can vouch for
-// these tables at either of the planner's identity checks (#302).
+// Older writers omit the revision or site count. Require a guarded reload
+// even for an extract with zero site members (#302, #303).
 // Count once per table in the statement that reads the publication (#266).
 // Exact counts scan a table or index at both ends of a successful plan.
 // Estimates and results cached by load ID can miss an out-of-band DELETE.
@@ -127,16 +127,18 @@ WITH held AS MATERIALIZED (
            (SELECT count(*) FROM public.access_barrier) AS barriers,
            (SELECT count(*) FROM public.access_barrier_way) AS pairs,
            (SELECT count(*) FROM public.access_way_exit) AS exits,
-           (SELECT count(*) FROM public.access_area) AS areas
+           (SELECT count(*) FROM public.access_area) AS areas,
+           (SELECT count(*) FROM public.access_site_member) AS members
 )
-SELECT l.id, l.extract_sha256, COALESCE(l.classification_revision = 'RD-088', false),
+SELECT l.id, l.extract_sha256, COALESCE(l.classification_revision = 'RD-088', false) AND l.site_member_rows IS NOT NULL,
        ways > 0 OR barriers > 0,
        concat_ws(', ',
            CASE WHEN ways <> l.way_rows THEN 'access_way' END,
            CASE WHEN barriers <> l.barrier_rows THEN 'access_barrier' END,
            CASE WHEN pairs <> l.barrier_way_rows THEN 'access_barrier_way' END,
            CASE WHEN exits <> l.way_exit_rows THEN 'access_way_exit' END,
-           CASE WHEN areas IS DISTINCT FROM l.area_rows THEN 'access_area' END)
+           CASE WHEN areas IS DISTINCT FROM l.area_rows THEN 'access_area' END,
+           CASE WHEN members IS DISTINCT FROM l.site_member_rows THEN 'access_site_member' END)
   FROM public.osm_extract_load l CROSS JOIN held
  WHERE l.current`
 

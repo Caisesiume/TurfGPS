@@ -335,6 +335,45 @@ evidence still rules out any run that depends on it. For schema rollback,
 stop the updated readers and loader first. Reapply 0012 and repeat the
 guarded file reload to restore the graph.
 
+**Site access upgrade (#303).** Apply 0013 after 0012 and before the
+updated loader and readers. If upgrading both together, use one guarded
+file reload after both migrations and run both publication checks.
+A legacy load has `site_member_rows IS NULL`. The migration’s default of
+zero for `site_members_skipped` says nothing about whether sites were read.
+
+1. Rehearse migration, verification, reload and rollback on a disposable
+   local or CI copy. Drain planning and stop old writers. After PR approval
+   and explicit Owner authorisation, apply and verify
+   `migrations/0013_site_access.sql` following the
+   [migration procedure](guides/migrations.md) and
+   [operator instructions](../migrations/README.md#applying-one).
+2. Follow the act below with the verified new file loader even for the same
+   PBF and classification revision. Step 3 replaces all site memberships
+   atomically with the access features. Never backfill the count by hand.
+   The guard compares the new load and its predecessor by summing `areas_skipped`,
+   `ways_skipped` and `site_members_skipped`. The last counts only losses
+   absent from the first two. Reconcile warnings by site, member and reason.
+   Keep the predecessor, configured margin and origin as required below.
+3. Before step 4, require exactly one row below. Match the new load ID,
+   digest and counts to the loader’s report. Zero memberships is valid.
+   Keep the classification, area run and tile checks.
+
+   ```sql
+   SELECT l.id, l.extract_sha256, l.site_member_rows,
+          l.areas_skipped, l.ways_skipped, l.site_members_skipped
+   FROM public.osm_extract_load AS l
+   WHERE l.current AND l.site_member_rows IS NOT NULL
+     AND l.site_member_rows = (SELECT count(*) FROM public.access_site_member);
+   ```
+
+A failed publication leaves the previous load in place. If verification
+fails, keep planning drained and repeat the guarded build before swapping.
+For rollback stop updated readers and writers first. **`0013_site_access.down.sql`
+irreversibly discards membership evidence and historical counts.** Recover
+history from backup. Reapply and repeat the guarded reload to restore
+current evidence. The parking flag supplies evidence for
+#276, which owns filtering stop offers.
+
 **The act, in order.** Each step starts only once the one before it has succeeded.
 
 1. **Fix the file.** The `.osm.pbf` file is copied once, into a directory of the act's own. The SHA-256 is computed from the copy, not from its source, the copy is renamed to that SHA-256 as 64 lower-case hexadecimal digits followed by `.osm.pbf`, and its write permission is removed. That path is the **act's file**, and it is the only file the act reads from here on: the act derives it here and passes it to steps 2 and 3, and no later step is given a path by hand. From the SHA-256 comes the **tile stamp**: the SHA-256's first 16 hexadecimal digits, read as an unsigned 64-bit integer. A file whose stamp is zero cannot be served, because the engine omits a zero stamp from what it reports ([`serializers.cc:120`](https://github.com/valhalla/valhalla/blob/3.9.1/src/tyr/serializers.cc#L120)).
