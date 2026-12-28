@@ -74,8 +74,8 @@ export default function JourneyReview({ journey, onEdit, editor }: {
   // A different itinerary or driven path starts a new review, even with identical markings.
   const route = JSON.stringify([journey.placed_stop_indices, journey.locations.map(coordinates), journey.legs.map(leg => leg.shape.map(coordinates))])
   return (
-    <section aria-label="Driving route review" className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
-      <header className="flex shrink-0 items-center gap-3 px-3 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
+    <section aria-label="Driving route review" className="route-review fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
+      <header className="drive-header flex shrink-0 items-center gap-3 px-3 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
         <h3 ref={focusReview} tabIndex={-1} aria-describedby={descriptionId} className="sr-only">Driving route without recommended stops</h3>
         <p id={descriptionId} className="sr-only">Confirming this driving route cannot approve a withheld stop report.</p>
         {onEdit && (
@@ -89,9 +89,11 @@ export default function JourneyReview({ journey, onEdit, editor }: {
         {editor?.start}
       </header>
       <RouteMap journey={journey} {...editor?.map} />
-      {editor?.notices}
-      {warned && <PrivateReview key={route} journey={journey} editing={editor?.editing} />}
-      {editor?.sheet}
+      <div className="review-panel contents">
+        {editor?.notices}
+        {warned && <PrivateReview key={route} journey={journey} editing={editor?.editing} />}
+        {editor?.sheet}
+      </div>
     </section>
   )
 }
