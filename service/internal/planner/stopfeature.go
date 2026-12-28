@@ -29,6 +29,9 @@ type StopFeature struct {
 	OSMType     string // n, w or r
 	OSMID       int64
 	Restriction StopRestriction
+	// FR-143 checks named membership separately from the member's own keys.
+	SiteChecked       bool
+	NamedByMarkedSite bool
 }
 
 func (f StopFeature) identified() bool {

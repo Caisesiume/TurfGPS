@@ -73,7 +73,8 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	var notice string
 	bases := make([]Journey, len(batch))
 	for i, road := range batch {
-		bases[i] = road.Route
+		// A view must not be able to mutate a retained DetourBase through its displayed route.
+		bases[i] = selectionCopy(road.Route)
 		if road.CapBound {
 			notice = view.CandidateLimitNotice
 			if strings.TrimSpace(notice) == "" || strings.IndexFunc(notice, unicode.IsNumber) >= 0 {
@@ -83,7 +84,7 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	}
 	originals := make([][]DetourCandidate, len(batch))
 	alternatives, err := p.buildAlternatives(ctx, load, bases, func(ctx context.Context, i int, _ Journey) ([]Stop, error) {
-		base := DetourBase{planner: p, load: load, road: &batch[i]}
+		base := DetourBase{planner: p, load: load, road: &batch[i], selecting: true}
 		candidates, err := evaluate(ctx, base)
 		if err != nil {
 			return nil, err
