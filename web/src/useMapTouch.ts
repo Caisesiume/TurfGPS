@@ -1,11 +1,12 @@
-import { useLayoutEffect, useRef, type PointerEvent } from 'react'
+import { useLayoutEffect, useRef, type MouseEvent, type PointerEvent } from 'react'
 
 type Point = { x: number; y: number }
 type View = Point & { scale: number }
 type Size = { width: number; height: number }
-type MapPointer = PointerEvent<SVGSVGElement>
+type MapPointer = PointerEvent<SVGSVGElement | HTMLButtonElement>
+type Contact = Point & { target: Element }
 
-function measure(points: Map<number, Point>) {
+function measure(points: Map<number, Contact>) {
   const [a, b = a] = points.values()
   if (!a || !b) throw new Error('Cannot measure an empty gesture')
   return {
@@ -15,14 +16,34 @@ function measure(points: Map<number, Point>) {
   }
 }
 
-export default function useMapTouch(view: View, size: Size, minScale: number, onMove: (view: View) => void) {
-  const contacts = useRef(new Map<number, Point>())
+export default function useMapTouch(view: View, size: Size, minScale: number, onMove: (view: View) => void,
+  onTap?: (point: Point) => void) {
+  const contacts = useRef(new Map<number, Contact>())
+  const picking = Boolean(onTap)
+  const tap = useRef<Point | null>(null)
+  const blockClick = useRef(false)
   const camera = useRef(view)
   useLayoutEffect(() => { camera.current = view }, [view])
-  useLayoutEffect(() => { contacts.current.clear() }, [size.width, size.height])
+  useLayoutEffect(() => {
+    if (contacts.current.size) blockClick.current = true
+    contacts.current.clear()
+    tap.current = null
+  }, [size.width, size.height, picking])
+
+  // Panning can unmount a marker before React receives lostpointercapture.
+  useLayoutEffect(() => {
+    for (const [id, contact] of contacts.current) {
+      if (contact.target.isConnected) continue
+      contacts.current.delete(id)
+      tap.current = null
+      blockClick.current = true
+    }
+  })
 
   function position(event: MapPointer) {
-    const rect = event.currentTarget.getBoundingClientRect()
+    const target = event.currentTarget
+    const surface = target instanceof HTMLButtonElement ? target.parentElement! : target
+    const rect = surface.getBoundingClientRect()
     const width = rect.width || size.width
     const height = rect.height || width * size.height / size.width
     // SVG's default viewBox alignment centers the drawing with uniform scaling.
@@ -35,15 +56,29 @@ export default function useMapTouch(view: View, size: Size, minScale: number, on
 
   function onPointerDown(event: MapPointer) {
     if (event.button !== 0 || contacts.current.size >= 2) return
+    blockClick.current = contacts.current.size > 0
+    const canTap = onTap || event.currentTarget instanceof HTMLButtonElement
+    tap.current = !blockClick.current && canTap ? { x: event.clientX, y: event.clientY } : null
     event.currentTarget.setPointerCapture?.(event.pointerId)
-    contacts.current.set(event.pointerId, position(event))
+    contacts.current.set(event.pointerId, { ...position(event), target: event.currentTarget })
+  }
+
+  function stillTap(event: MapPointer) {
+    const start = tap.current
+    if (!start) return false
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 5) return true
+    tap.current = null
+    blockClick.current = true
+    return false
   }
 
   function onPointerMove(event: MapPointer) {
     const points = contacts.current
-    if (!points.has(event.pointerId)) return
+    const contact = points.get(event.pointerId)
+    if (!contact) return
+    if (stillTap(event)) return
     const before = measure(points)
-    points.set(event.pointerId, position(event))
+    Object.assign(contact, position(event))
     const after = measure(points)
     const from = camera.current
     const factor = before.distance ? after.distance / before.distance : 1
@@ -63,8 +98,20 @@ export default function useMapTouch(view: View, size: Size, minScale: number, on
   }
 
   function finish(event: MapPointer) {
-    contacts.current.delete(event.pointerId)
+    if (!contacts.current.delete(event.pointerId)) return
+    if (event.type !== 'pointerup') blockClick.current = true
+    if (!blockClick.current && stillTap(event) && event.currentTarget instanceof SVGSVGElement) {
+      const offset = position(event)
+      const from = camera.current
+      onTap?.({ x: from.x + offset.x / from.scale, y: from.y + offset.y / from.scale })
+    }
+    tap.current = null
   }
 
-  return { onPointerDown, onPointerMove, onPointerUp: finish, onPointerCancel: finish, onLostPointerCapture: finish }
+  // Pointer capture can dispatch a click on the original marker even after a pan.
+  function onClickCapture(event: MouseEvent) {
+    if (event.detail && blockClick.current) event.stopPropagation()
+  }
+
+  return { onPointerDown, onPointerMove, onPointerUp: finish, onPointerCancel: finish, onLostPointerCapture: finish, onClickCapture }
 }

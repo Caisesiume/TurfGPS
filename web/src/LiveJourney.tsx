@@ -5,13 +5,14 @@ import { fetchJourney, type Journey } from './journey'
 import JourneyReview from './JourneyReview'
 import RecommendedRoute from './RecommendedRoute'
 import PrivateAccessAlert from './PrivateAccessAlert'
+import useStopEditor, { type Trip } from './useStopEditor'
 import { parse, Visits } from './StopReview'
 
 type State =
   | { kind: 'ready' | 'pending' | 'reviewing' | 'privateAccess' }
-  | { kind: 'driving'; journey: Journey }
+  | { kind: 'driving'; journey: Journey; trip: Trip }
   | { kind: 'failed'; message: string }
-  | { kind: 'done'; report: ReturnType<typeof parse> }
+  | { kind: 'done'; report: ReturnType<typeof parse>; trip: Trip }
 
 const inputStyle = 'min-h-12 min-w-0 rounded-xl bg-white px-3 text-base tabular-nums placeholder:text-slate-500 focus:outline-2 focus:outline-[#2256dd]'
 const rowButton = 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full text-sm font-semibold text-[#2256dd] hover:bg-blue-50 disabled:opacity-40'
@@ -74,6 +75,14 @@ function decimal(raw: string) {
 function focusResult(element: HTMLElement | null) {
   element?.focus({ preventScroll: true })
   element?.scrollIntoView?.({ block: 'start' })
+}
+
+function MapReview({ state, onEdit }: { state: Extract<State, { kind: 'driving' | 'done' }>; onEdit: () => void }) {
+  const editor = useStopEditor(state.trip, state.kind === 'done' ? state.report : undefined)
+  if (state.kind === 'driving') {
+    return <JourneyReview journey={editor.result?.journey ?? state.journey} onEdit={onEdit} editor={editor} />
+  }
+  return <RecommendedRoute report={state.report} onEdit={onEdit} editor={editor} />
 }
 
 export default function LiveJourney() {
@@ -139,6 +148,7 @@ export default function LiveJourney() {
       return
     }
     const extraTime = field('minutes')
+    const trip = { input: { origin, destination, intermediates }, minutes: extraTime }
     if (action === 'driving' && !seconds(extraTime)) {
       setState({ kind: 'failed', message: 'Enter a positive number of minutes.' })
       return
@@ -150,7 +160,7 @@ export default function LiveJourney() {
       setState({ kind: 'reviewing' })
       try {
         const journey = await fetchJourney({ origin, intermediates, destination }, controller.signal, extraTime)
-        if (!controller.signal.aborted) setState({ kind: 'driving', journey })
+        if (!controller.signal.aborted) setState({ kind: 'driving', journey, trip })
       } catch {
         if (!controller.signal.aborted) {
           setState({ kind: 'failed', message: 'Could not show a driving route. Check the locations and try again.' })
@@ -182,7 +192,7 @@ export default function LiveJourney() {
         return
       }
       try {
-        setState({ kind: 'done', report: parse(result.text, 'service') })
+        setState({ kind: 'done', trip, report: parse(result.text, 'service') })
       } catch {
         setState({ kind: 'failed', message: 'The service returned an invalid report.' })
       }
@@ -299,8 +309,7 @@ export default function LiveJourney() {
         {state.kind === 'pending' && 'Planning journey…'}
         {state.kind === 'done' && 'Journey report ready.'}
       </p>
-      {state.kind === 'driving' && <JourneyReview journey={state.journey} onEdit={invalidate} />}
-      {state.kind === 'done' && mapped && <RecommendedRoute report={state.report} onEdit={invalidate} />}
+      {(state.kind === 'driving' || (state.kind === 'done' && mapped)) && <MapReview state={state} onEdit={invalidate} />}
       {state.kind === 'privateAccess' && <PrivateAccessAlert />}
       {state.kind === 'failed' && <p ref={focusResult} tabIndex={-1} role="alert" className="mt-3 scroll-mt-4 text-sm text-red-800">{state.message}</p>}
       {state.kind === 'done' && !mapped && <>

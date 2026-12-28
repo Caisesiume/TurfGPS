@@ -5,6 +5,170 @@ import RouteMap from './RouteMap'
 
 afterEach(cleanup)
 
+test.each([false, true])('picks the displayed point across the dateline and the keyboard center (tiles %s)', tiled => {
+  vi.stubEnv('VITE_LOCAL_MAP_TILES', String(tiled))
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+  try {
+    const pick = vi.fn()
+    const { rerender } = render(<RouteMap journey={journey} onPick={pick} />)
+    const map = screen.getByRole('img', { name: /Enter/ })
+    Object.assign(map, { getBoundingClientRect: () => ({ left: 10, top: 20, width: 640, height: 560 }) })
+    const [x, y] = points('Leg 2')[1]!
+    const tap = { pointerId: 1, clientX: 10 + x! * 2, clientY: 20 + y! * 2 }
+    fireEvent.pointerDown(map, tap)
+    fireEvent.pointerUp(map, tap)
+    expect(pick).toHaveBeenCalledWith({ latitude: expect.closeTo(end.latitude, 8), longitude: expect.closeTo(end.longitude, 8) })
+    fireEvent.click(screen.getByLabelText('Zoom in'))
+    fireEvent.keyDown(map, { key: 'ArrowRight' })
+    const before = points('Leg 2')
+    fireEvent.keyDown(map, { key: 'Enter' })
+    expect(pick).toHaveBeenCalledTimes(2)
+    const preview = pick.mock.calls[1]![0]
+    expect(preview.longitude).toBeLessThan(-179)
+    rerender(<RouteMap journey={journey} onPick={pick} preview={preview} />)
+    expect(points('Leg 2')).toEqual(before)
+    expect(screen.getByRole('img', { name: 'Stop preview' })).toBeTruthy()
+    const pointer = map.querySelector('line[stroke-dasharray]')!
+    expect(Number(pointer.getAttribute('x1'))).toBeCloseTo(160)
+    expect(Number(pointer.getAttribute('y1'))).toBeCloseTo(140)
+    expect(screen.getByText('Private property')).toBeTruthy()
+  } finally {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  }
+})
+
+test('picks the nearest exact car stop on overlapping dots and across the active badge', () => {
+  const point = (longitude: number) => ({ longitude, latitude: 0 })
+  const shape = [point(11), point(11.04)]
+  const drive = { ...journey, locations: shape, legs: [{ shape, warned: false }] }
+  const zones = [11.0113456, 11.0123456].map((longitude, id) => ({
+    id, name: 'Quay', ...point(11.02), stop: point(longitude),
+  }))
+  const pick = vi.fn()
+  const { rerender } = render(<RouteMap journey={drive} zones={zones} onPick={pick} />)
+  const map = screen.getByRole('img', { name: /Driving route/ })
+  function tap(x: number, y: number) {
+    const pointer = { pointerId: 1, clientX: Math.round(x), clientY: Math.round(y) }
+    fireEvent.pointerDown(map, pointer)
+    fireEvent.pointerUp(map, pointer)
+  }
+  const dot = map.querySelectorAll('circle[r="5"]')[1]!
+  const x = Number(dot.getAttribute('cx')), y = Number(dot.getAttribute('cy'))
+  tap(x, y)
+  expect(pick).toHaveBeenLastCalledWith(zones[1]!.stop)
+  tap(x + 8, y)
+  expect(pick.mock.calls[1]![0].longitude).toBeGreaterThan(zones[1]!.stop.longitude)
+  rerender(<RouteMap journey={drive} zones={zones} active={1} onPick={pick} />)
+  const badge = screen.getByText('Stop').parentElement!.getAttribute('transform')!
+  const [left, top] = badge.slice(10, -1).split(',').map(Number)
+  tap(left! + 19, top! + 8)
+  expect(pick).toHaveBeenLastCalledWith(zones[1]!.stop)
+})
+
+test('crowded private switchbacks leave diamonds and selectable stops outside the map', () => {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe() {
+      this.callback([{ contentRect: { width: 320, height: 174 } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    disconnect() {}
+  })
+  try {
+    const shape = Array.from({ length: 17 }, (_, i) =>
+      (i % 2 ? [0.03, -0.03] : [-0.03, 0.03]).map(longitude => ({ longitude, latitude: (i - 8) / 1000 }))).flat()
+    const centre = { longitude: 0, latitude: 0 }
+    const locations = [shape[0]!, centre, shape.at(-1)!, shape[0]!]
+    const drive: Journey = { ...journey, locations, placed_stop_indices: [1, 2], legs: [
+      { shape: [locations[0]!, centre], warned: false },
+      { shape: [centre, ...shape], warned: true, marked: [{ kind: 'way', osm_type: 'w', osm_id: '1', from: 0, to: shape.length }] },
+      { shape: locations.slice(2), warned: false },
+    ] }
+    const select = vi.fn()
+    render(<RouteMap journey={drive} preview={centre} onPlaced={select} />)
+    press('Zoom in')
+    press('Zoom in')
+    const viewport = screen.getByRole('img', { name: /Driving route/ }).parentElement!
+    expect(screen.queryByText('Preview')).toBeNull()
+    expect(viewport.querySelectorAll('path[fill="#ffedd5"]')).toHaveLength(2)
+    for (const i of [1, 2]) {
+      const button = screen.getByRole('button', { name: 'Your stop ' + i })
+      expect(viewport.contains(button)).toBe(false)
+      fireEvent.click(button)
+      expect(select).toHaveBeenLastCalledWith(i - 1)
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('placed stop buttons never share a target with each other or a zone when space runs out', () => {
+  const locations = [start, ...Array.from({ length: 20 }, () => via), end]
+  const drive = { ...journey, locations, placed_stop_indices: Array.from({ length: 20 }, (_, i) => i + 1),
+    legs: locations.slice(1).map((p, i) => ({ shape: [locations[i]!, p], warned: false })) }
+  const select = vi.fn()
+  render(<RouteMap journey={drive} zones={[{ id: 8, name: 'Quay', ...end, stop: via }]} onPlaced={select} />)
+  const zone = screen.getByRole('button', { name: 'Zone 1, Quay' })
+  const targets = [{ x: parseFloat(zone.style.left), y: parseFloat(zone.style.top), half: 22 }]
+  for (let i = 0; i < 20; i++) {
+    const button = screen.getByRole('button', { name: 'Your stop ' + (i + 1) })
+    fireEvent.click(button)
+    expect(select).toHaveBeenLastCalledWith(i)
+    if (!button.style.left) continue
+    const x = parseFloat(button.style.left), y = parseFloat(button.style.top)
+    for (const other of targets) {
+      expect(Math.abs(x - other.x) >= 48 + other.half || Math.abs(y - other.y) >= 44).toBe(true)
+    }
+    targets.push({ x, y, half: 48 })
+  }
+  expect(targets.length).toBeGreaterThan(1)
+  expect(targets.length).toBeLessThan(21)
+})
+
+test('separates placed stops, vias and a zone with a shared car stop', () => {
+  const locations = [start, via, end, via, start]
+  const drive = { ...journey, locations, placed_stop_indices: [1, 3],
+    legs: locations.slice(1).map((p, i) => ({ shape: [locations[i]!, p], warned: false })) }
+  const pick = vi.fn(), review = vi.fn(), select = vi.fn()
+  const props = { journey: drive, zones: [{ id: 8, name: 'Quay', ...end, stop: via }], onZone: review, onPlaced: select }
+  const { rerender } = render(<RouteMap {...props} />)
+  expect(screen.getByText('Via 1')).toBeTruthy()
+  expect(screen.queryByText('Via 2')).toBeNull()
+  const first = screen.getByRole('button', { name: 'Your stop 1' })
+  const second = screen.getByRole('button', { name: 'Your stop 2' })
+  expect(first.style.cssText).not.toEqual(second.style.cssText)
+  fireEvent.click(second)
+  expect(select).toHaveBeenCalledWith(1)
+  const zone = screen.getByRole('button', { name: 'Zone 1, Quay' })
+  fireEvent.click(zone)
+  expect(review).toHaveBeenCalledWith(0)
+  expect(pick).not.toHaveBeenCalled()
+  rerender(<RouteMap {...props} onPick={pick} />)
+  fireEvent.click(zone)
+  expect(pick).toHaveBeenCalledWith(via)
+  expect(review).toHaveBeenCalledTimes(1)
+  const down = { pointerId: 3, clientX: 90, clientY: 80 }
+  fireEvent.pointerDown(zone, down)
+  fireEvent.pointerMove(zone, { ...down, clientX: 120 })
+  fireEvent.pointerUp(zone, down)
+  fireEvent.click(zone, { detail: 1 })
+  expect(pick).toHaveBeenCalledTimes(1)
+  const map = screen.getByRole('img', { name: /^Driving route/ })
+  const other = { ...down, pointerId: 4, clientX: 180 }
+  fireEvent.pointerDown(map, down)
+  fireEvent.pointerDown(zone, other)
+  fireEvent.pointerMove(zone, { ...other, clientX: 210 })
+  fireEvent.pointerUp(map, down)
+  fireEvent.pointerUp(zone, other)
+  fireEvent.click(zone, { detail: 1 })
+  expect(pick).toHaveBeenCalledTimes(1)
+  fireEvent.pointerDown(zone, other)
+  fireEvent.pointerUp(zone, other)
+  fireEvent.click(zone, { detail: 1 })
+  expect(pick).toHaveBeenCalledTimes(2)
+  expect(pick).toHaveBeenLastCalledWith(via)
+})
+
 test('a loop returning past the start keeps its car stop clear of endpoint labels', () => {
   const point = (latitude: number, longitude: number) => ({ latitude, longitude })
   const a = point(0, 0), b = point(0, 0.01), stop = point(0.001837, 0)

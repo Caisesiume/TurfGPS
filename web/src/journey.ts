@@ -10,8 +10,9 @@ export type Mark = {
   at?: Point
 }
 export type Leg = { shape: Point[]; warned: boolean; marked?: Mark[] }
-export type Journey = { locations: Point[]; legs: Leg[]; zone_data_stale: boolean }
-type Input = { origin: Point; destination: Point; intermediates?: Point[] }
+export type Journey = { locations: Point[]; legs: Leg[]; zone_data_stale: boolean; placed_stop_indices?: number[] }
+export type Placement = { after: number; at: Point; accessConfirmedAt: Point }
+export type Input = { origin: Point; destination: Point; intermediates?: Point[]; placements?: Placement[] }
 
 function check(valid: unknown): asserts valid {
   if (!valid) throw new Error('Invalid journey')
@@ -23,7 +24,8 @@ function decode(text: string): unknown {
   let members = 0
   const result: unknown = JSON.parse(text, (key, value: unknown, context?: { source?: string }) => {
     if (value && typeof value === 'object' && !Array.isArray(value)) members += Object.keys(value).length
-    if (key === 'osm_id' || key === 'from' || key === 'to') {
+    // The only numeric array elements in a journey are placed_stop_indices.
+    if (key === 'osm_id' || key === 'from' || key === 'to' || (typeof value === 'number' && /^\d+$/.test(key))) {
       // The Go encoder writes integer tokens. Never recover an ID from
       // the rounded Number supplied to the reviver.
       const token = context?.source
@@ -109,9 +111,28 @@ export async function fetchJourney(input: Input, signal: AbortSignal, minutes: s
   const destination = point(input.destination)
   check(input.intermediates === undefined || Array.isArray(input.intermediates))
   const intermediates = input.intermediates === undefined ? [] : [...input.intermediates].map(point)
-  const locations = [origin, ...intermediates, destination]
+  const { placements = [] } = input
+  check(Array.isArray(placements))
+  const locations = [origin]
+  const indices: number[] = []
+  let preceding = 0
+  const placed_stops = [...placements].map(stop => {
+    fields(stop, 'after', 'at', 'accessConfirmedAt')
+    const { after } = stop
+    check(index(after) && after >= preceding && after <= intermediates.length)
+    const at = point(stop.at)
+    const access_confirmed_at = point(stop.accessConfirmedAt)
+    check(same(at, access_confirmed_at))
+    // After counts intermediate destinations only. Ties keep request order.
+    while (preceding < after) locations.push(intermediates[preceding++]!)
+    indices.push(locations.length)
+    locations.push(at)
+    return { after, at, access_confirmed_at }
+  })
+  locations.push(...intermediates.slice(preceding), destination)
   const body = JSON.stringify({
     origin, destination, intermediates: intermediates.length ? intermediates : undefined,
+    placed_stops: placed_stops.length ? placed_stops : undefined,
   })
   const response = await fetch(`${apiBaseUrl}/journeys`, {
     method: 'POST',
@@ -121,12 +142,18 @@ export async function fetchJourney(input: Input, signal: AbortSignal, minutes: s
   })
   check(response.status === 200 && response.headers.get('Content-Type')?.split(';')[0] === 'application/json')
   const data = decode(await response.text())
-  fields(data, 'locations', 'legs', 'zone_data_stale')
-  const { locations: echoed, legs, zone_data_stale } = data
+  fields(data, 'locations', 'legs', 'zone_data_stale', ...(indices.length ? ['placed_stop_indices'] : []))
+  const { locations: echoed, legs, zone_data_stale, placed_stop_indices } = data
   check(typeof zone_data_stale === 'boolean')
   // Only locations echo the request exactly. Routed endpoints may snap.
   check(Array.isArray(echoed) && echoed.length === locations.length)
   check(locations.every((p, i) => same(p, point(echoed[i]))))
   check(Array.isArray(legs) && legs.length === locations.length - 1)
-  return { locations, legs: legs.map(leg), zone_data_stale }
+  const journey: Journey = { locations, legs: legs.map(leg), zone_data_stale }
+  if (indices.length) {
+    check(Array.isArray(placed_stop_indices) && placed_stop_indices.length === indices.length)
+    check(indices.every((expected, i) => placed_stop_indices[i] === expected))
+    journey.placed_stop_indices = placed_stop_indices
+  }
+  return journey
 }

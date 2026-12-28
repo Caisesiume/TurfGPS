@@ -128,3 +128,86 @@ it.each([undefined, '', '  ', '0', '0.00', '-1', '1e3', '1.2.3'])('rejects missi
   await expect(fetchJourney(input, signal, minutes as string)).rejects.toThrow()
   expect(post).not.toHaveBeenCalled()
 })
+
+const stop = { after: 0, at: via, accessConfirmedAt: { ...via } }
+const placed = { ...input, intermediates: [via], placements: [stop] }
+const echoed = {
+  ...route, locations: [origin, via, via, destination], legs: [plain, plain, plain], placed_stop_indices: [1],
+}
+
+it('sends only the newly confirmed point after a move', async () => {
+  const trip = { ...input, placements: [stop] }
+  const data = { ...echoed, locations: [origin, via, destination], legs: [plain, plain] }
+  respond(JSON.stringify(data))
+  await expect(fetchJourney(trip, signal, '2')).resolves.toStrictEqual(data)
+
+  const at = { latitude: 58.6, longitude: 15.8 }
+  trip.placements[0] = { after: 0, at, accessConfirmedAt: { ...at } }
+  const moved = { ...data, locations: [origin, at, destination] }
+  const post = respond(JSON.stringify(moved))
+  await expect(fetchJourney(trip, signal, '2')).resolves.toStrictEqual(moved)
+  expect(JSON.parse(post.mock.calls[0]![1].body)).toStrictEqual({
+    ...input, additional_time_seconds: 120, placed_stops: [{ after: 0, at, access_confirmed_at: at }],
+  })
+})
+
+it('rejects reordered roles even when all placement coordinates agree', async () => {
+  respond(JSON.stringify({ ...echoed, placed_stop_indices: [2, 1] }))
+  await expect(fetchJourney({ ...input, placements: [stop, stop] }, signal, '2')).rejects.toThrow()
+})
+
+it('posts confirmed points in tie order and verifies visit roles independently of coordinates', async () => {
+  const next = { latitude: 58.6, longitude: 15.8 }
+  const moved = { after: 0, at: { ...next }, accessConfirmedAt: next }
+  const placements = [stop, moved, { ...stop, after: 1 }]
+  const data = {
+    ...route, locations: [origin, via, next, via, via, destination],
+    legs: [plain, plain, plain, plain, plain], placed_stop_indices: [1, 2, 4],
+  }
+  const post = respond(JSON.stringify(data))
+  const pending = fetchJourney({ ...placed, placements }, signal, '2')
+  placements.reverse()
+  moved.at.latitude++
+  expect(await pending).toStrictEqual(data)
+  expect(JSON.parse(post.mock.calls[0]![1].body)).toStrictEqual({
+    ...input, intermediates: [via], additional_time_seconds: 120,
+    placed_stops: [
+      { after: 0, at: via, access_confirmed_at: via },
+      { after: 0, at: next, access_confirmed_at: next },
+      { after: 1, at: via, access_confirmed_at: via },
+    ],
+  })
+})
+
+it.each([
+  null, {}, [null], Array(1), [{ ...stop, candidate_id: 1 }], [{ ...stop, accessConfirmedAt: undefined }],
+  [{ ...stop, at: { ...via, longitude: 15.400000000000002 } }],
+  [{ ...stop, accessConfirmedAt: { ...via, latitude: 58.20000000000001 } }],
+  [{ ...stop, after: 1 }, stop], ...[-1, 0.1, 2, NaN, '0'].map(after => [{ ...stop, after }]),
+].map(placements => ({ placements })))('rejects invalid placement %# before routing', async ({ placements }) => {
+  const post = respond(raw)
+  await expect(fetchJourney({ ...placed, placements: placements as typeof placed.placements }, signal, '2')).rejects.toThrow()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it.each([
+  ...[undefined, null, 1, [], [0], [2], [3], [1, 1], ['1']].map(placed_stop_indices =>
+    JSON.stringify({ ...echoed, placed_stop_indices })),
+  ...['1e0', '1.0', '1.00000000000000001'].map(token => JSON.stringify(echoed).replace('[1]', '[' + token + ']')),
+  JSON.stringify({ ...echoed, locations: [origin, origin, via, destination] }),
+  JSON.stringify(echoed).replace('"placed_stop_indices"', '"placed_stop_indices":[],"placed_stop_indices"'),
+])('rejects missing, malformed or reassigned placement echoes %#', async body => {
+  respond(body)
+  await expect(fetchJourney(placed, signal, '2')).rejects.toThrow()
+})
+
+it('omits empty placements and rejects unsolicited roles even for an empty list', async () => {
+  const post = respond(JSON.stringify({ ...route, legs: [plain] }))
+  const result = await fetchJourney({ ...input, placements: [] }, signal, '2')
+  expect(result).not.toHaveProperty('placed_stop_indices')
+  expect(JSON.parse(post.mock.calls[0]![1].body)).toStrictEqual({ ...input, additional_time_seconds: 120 })
+  for (const placed_stop_indices of [[], [1]]) {
+    respond(JSON.stringify({ ...route, placed_stop_indices }))
+    await expect(fetchJourney(input, signal, '2')).rejects.toThrow()
+  }
+})

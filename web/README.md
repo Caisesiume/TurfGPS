@@ -14,6 +14,14 @@ Before you confirm a warned route, the map shows the crossings alongside this wa
 
 **Use this route** opens a separate confirmation step where you can go back or explicitly confirm the crossing. Confirmation never releases withheld stop recommendations.
 
+## Place or move your own stop
+
+Choose **Place stop** on either map. Tap the map to preview a point, or tap a numbered zone to use its car stop. With a keyboard, pan the focused map and press Enter to preview its centre. Choose the visit order if there are other stops. **Confirm access and add stop** sends the point for a new driving route. **Cancel** keeps your previous route. Select **Your stop** and **Move stop** to change the point and confirm it again.
+
+The new drive includes your placed stops and original destinations. It does not include suggested zones. If you started from the zones map, the back arrow discards the placed stops and returns to the original suggestions. Private crossings still require a separate confirmation.
+
+The client retains the stopping notice at a matching car point. The current report does not include restricted parking outlines or an inventory of optional restricted locations. An unlabelled map point is no assurance that you can stop there.
+
 ## Optional street map
 
 To enable street tiles, set `VITE_LOCAL_MAP_TILES=true` at build time and self-host XYZ tiles as `image/png` at `/tiles/{z}/{x}/{y}.png` on the app’s origin. Keep the [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) attribution visible and include any additional credits your tiles require.
