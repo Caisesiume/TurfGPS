@@ -84,6 +84,13 @@ func TestGeographicAreaRuns(t *testing.T) {
 			}
 
 			p, _ := fx.avoiding(t)
+			// A placed stop is not a mandatory intermediate for the
+			// return-to-origin rule. Finish elsewhere on the same approach.
+			junction := lon[2]
+			if near.Longitude > tc.cut {
+				junction = lon[6]
+			}
+			finish := point((junction + near.Longitude) / 2)
 			for _, visit := range []struct {
 				name string
 				req  planner.Request
@@ -91,7 +98,7 @@ func TestGeographicAreaRuns(t *testing.T) {
 				{"origin", planner.Request{Origin: at, Destination: near}},
 				{"destination", planner.Request{Origin: near, Destination: at}},
 				{"intermediate", planner.Request{Origin: near, Intermediates: []planner.Point{at}, Destination: near}},
-				{"placed stop", planner.Request{Origin: near, PlacedStops: []planner.PlacedStop{{At: at, AccessConfirmedAt: &at}}, Destination: near}},
+				{"placed stop", planner.Request{Origin: near, PlacedStops: []planner.PlacedStop{{At: at, AccessConfirmedAt: &at}}, Destination: finish}},
 			} {
 				t.Run(visit.name, func(t *testing.T) {
 					j, err := p.Plan(t.Context(), visit.req)
@@ -135,7 +142,9 @@ func TestGeographicAreaRuns(t *testing.T) {
 				refusedStop(t, p, outside, stop)
 				refusedStop(t, p, stop, outside)
 				// Even stopping short on the clear side leaves a gap through the area.
-				clear := point((tc.cut + near.Longitude) / 2)
+				// Cross the junction so the engine has a nondegenerate
+				// trace, yet stay on the unrestricted side of the cut.
+				clear := point((tc.cut + junction) / 2)
 				if leg, err := p.PlanLeg(t.Context(), outside, planner.LegEnd{At: clear}); err != nil || leg.Warned || len(leg.Shape) == 0 || leg.Shape[len(leg.Shape)-1] != clear {
 					t.Fatalf("expected a clear route to the near side at %v, got %v (%v)", clear, leg.Shape, err)
 				}
