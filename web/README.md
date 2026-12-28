@@ -16,6 +16,8 @@ Before you confirm a warned route, the map shows the crossings alongside this wa
 
 ## Optional street map
 
+For the [local Göteborg preview](../tools/map-preview/README.md), build the background with water geometry included. The routing test extract alone has no waterways. The preview draws rivers, canals, ponds and lakes below bridges, route markings and zones.
+
 To enable street tiles, set `VITE_LOCAL_MAP_TILES=true` at build time and self-host XYZ tiles as `image/png` at `/tiles/{z}/{x}/{y}.png` on the app’s origin. Keep the [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) attribution visible and include any additional credits your tiles require.
 
 [MapTiles.tsx](src/MapTiles.tsx) rejects redirects and uses no live third-party tile service. With tiles disabled (the default) or missing, the supplied route and markers remain visible on a plain background.

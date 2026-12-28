@@ -1,0 +1,13 @@
+{
+  "name": "turfgps-map-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "tiles": "node render.mjs"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "pngjs": "7.0.0"
+  }
+}

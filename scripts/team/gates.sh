@@ -11,6 +11,7 @@
 #   docs     any .md, or the Makefile      d8-claims: its recall corpus first, then the checker
 #   startup  always                        size-ratchet: per-file baselines and the total cap
 #   lookup   tools/knowledge or MCP config test document lookup, stdio and SpannerCG
+#   preview  tools/map-preview tests the offline renderer without a network map request
 #   scripts  always                        bash -n over every .sh; scripts/team/tests/*.sh;
 #                                          any other suite whose script or test changed
 # --all runs everything. --ci runs the same gates except the mutation demo
@@ -172,6 +173,23 @@ if [ -f tools/knowledge/lookup.test.cjs ] && {
 fi
 agents_line="{size_ratchet: $r_size, lookup: $lookup}"
 
+preview=skip
+if [ -f tools/map-preview/package.json ] && {
+  if [ "$CI_MODE" -eq 1 ]; then
+    ! git diff --quiet "$BASE" "$tested" -- tools/map-preview 2>/dev/null
+  else
+    touched '^tools/map-preview/'
+  fi
+}; then
+  preview_tests() {
+    if [ "$CI_MODE" -eq 1 ] || [ ! -d tools/map-preview/node_modules ]; then
+      npm ci --prefix tools/map-preview --ignore-scripts --no-audit --no-fund || return 1
+    fi
+    node --test tools/map-preview/*.test.mjs
+  }
+  preview="$(gate preview preview_tests)"; note "$preview"
+fi
+
 # ── scripts ──
 syntax_check() {
   local f bad=0
@@ -221,6 +239,7 @@ printf '  go: %s\n' "$go_line"
 printf '  web: %s\n' "$web_line"
 printf '  docs: %s\n' "$docs_line"
 printf '  agents: %s\n' "$agents_line"
+printf '  preview: %s\n' "$preview"
 printf '  scripts: %s\n' "$scripts_line"
 printf '  result: %s\n' "$result"
 printf '  logs: %s\n' "$LOG"
