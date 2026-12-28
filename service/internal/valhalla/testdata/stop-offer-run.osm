@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="TurfGPS">
+  <node id="9000000000000276101" lat="57.2240000" lon="11.7300000"/>
+  <node id="9000000000000276102" lat="57.2240000" lon="11.7330000"/>
+  <node id="9000000000000276103" lat="57.2240000" lon="11.7360000"/>
+  <node id="9000000000000276104" lat="57.2240000" lon="11.7390000"/>
+  <node id="9000000000000276105" lat="57.2250000" lon="11.7330000"/>
+  <node id="9000000000000276106" lat="57.2260000" lon="11.7330000"/>
+  <node id="9000000000000276107" lat="57.2250000" lon="11.7360000"/>
+  <node id="9000000000000276108" lat="57.2250000" lon="11.7370000"/>
+  <way id="9000000000000276001">
+    <nd ref="9000000000000276101"/>
+    <nd ref="9000000000000276102"/>
+    <tag k="highway" v="residential"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #276 test case"/>
+  </way>
+  <way id="9000000000000276002">
+    <nd ref="9000000000000276102"/>
+    <nd ref="9000000000000276103"/>
+    <tag k="highway" v="residential"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #276 test case"/>
+  </way>
+  <way id="9000000000000276003">
+    <nd ref="9000000000000276103"/>
+    <nd ref="9000000000000276104"/>
+    <tag k="highway" v="residential"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #276 test case"/>
+  </way>
+  <way id="9000000000000276004">
+    <nd ref="9000000000000276102"/>
+    <nd ref="9000000000000276105"/>
+    <nd ref="9000000000000276106"/>
+    <tag k="highway" v="residential"/>
+    <tag k="access" v="private"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #276 test case"/>
+  </way>
+  <way id="9000000000000276005">
+    <nd ref="9000000000000276103"/>
+    <nd ref="9000000000000276107"/>
+    <tag k="highway" v="service"/>
+    <tag k="access" v="customers"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #276 test case"/>
+  </way>
+  <way id="9000000000000276006">
+    <nd ref="9000000000000276107"/>
+    <nd ref="9000000000000276108"/>
+    <tag k="highway" v="service"/>
+    <tag k="access" v="customers"/>
+    <tag k="maxspeed" v="5"/>
+    <tag k="note" v="synthetic, not from OpenStreetMap: TurfGPS #276 test case"/>
+  </way>
+</osm>

@@ -23,8 +23,7 @@ func (spurZones) ZonesInCorridor(_ context.Context, shape []corridor.Point, _ fl
 	return []corridor.Zone{{ID: 1, Latitude: end.Latitude, Longitude: end.Longitude}}, nil
 }
 
-// #248 case 29 has no speed tag. Supply only a test speed so unknown
-// speed cannot mask a lost restriction. Keep the published access evidence.
+// Observe the actual lookup during discovery without changing the evidence.
 type spurEvidence struct {
 	*accessstore.Store
 	way  int64
@@ -36,10 +35,11 @@ func (s *spurEvidence) StoppingWay(ctx context.Context, load planner.AccessLoad,
 	if err != nil || id != s.way {
 		return w, err
 	}
-	if w.Tags["highway"] != "service" || w.ServiceRestriction != planner.RestrictionRecorded || w.Tags["maxspeed"] != "" {
-		return w, errors.New("expected published restricted service road without a speed tag")
+	road := planner.StoppingRoadFromWay(w.Way, 0)
+	if w.Tags["highway"] != "service" || w.Tags["access"] != "customers" || w.ServiceRestriction != planner.RestrictionRecorded ||
+		!road.ClassAdmitted || road.EstablishedLimitKPH != "5" {
+		return w, errors.New("expected a published customers-only service road meeting the test speed limit")
 	}
-	w.Tags["maxspeed"] = "5"
 	s.read = true
 	return w, nil
 }
@@ -97,21 +97,26 @@ func expectDriveOnly(t *testing.T, p *planner.Planner, req planner.Request, eval
 // does not make the same service road available for a system capture.
 func TestMarkedServiceRunNotRecommended(t *testing.T) {
 	fx := setUp(t)
-	first, last := synWay(runCase, 5), synWay(runCase, 6)
+	const layout = syntheticBase + 276000
+	first, last := layout+5, layout+6
 	for _, id := range []int64{first, last} {
-		synthetic248(t, fx.opl.ways, "way", id, map[string]string{"highway": "service", "access": "customers"})
+		ft := premise(t, fx.opl.ways, "way", id, map[string]string{
+			"highway": "service", "access": "customers", "note": "synthetic, not from OpenStreetMap: TurfGPS #276 test case",
+		})
+		onlyKeys(t, "way", id, ft, "access")
 	}
-	fx.on(t, first, synNode(runCase, 3), synNode(runCase, 7))
-	fx.on(t, last, synNode(runCase, 7), synNode(runCase, 8))
-	fx.isolated(t, synWay(runCase, 1), synWay(runCase, 2), synWay(runCase, 3), synWay(runCase, 4), first, last)
+	premise(t, fx.opl.ways, "way", last, map[string]string{"maxspeed": "5"})
+	fx.on(t, first, layout+103, layout+107)
+	fx.on(t, last, layout+107, layout+108)
+	fx.isolated(t, layout+1, layout+2, layout+3, layout+4, first, last)
 	store := &spurEvidence{Store: fx.store, way: last}
 	p, limit := fx.offerPlanner(t, store)
 	req := planner.Request{
-		Origin:              planner.Point{Latitude: synLat(runCase), Longitude: 11.7005},
-		Destination:         planner.Point{Latitude: synLat(runCase) + 0.001, Longitude: 11.7066},
+		Origin:              planner.Point{Latitude: 57.224, Longitude: 11.7305},
+		Destination:         planner.Point{Latitude: 57.225, Longitude: 11.7366},
 		AdditionalTimeLimit: limit,
 	}
-	service := planner.StoppingPosition{At: planner.Point{Latitude: 57.225, Longitude: 11.7066}, DrivingWayID: last,
+	service := planner.StoppingPosition{At: req.Destination, DrivingWayID: last,
 		Feature: planner.StopFeature{Kind: planner.MappedServiceRoad, OSMType: "w", OSMID: last, Restriction: planner.RestrictionRecorded}}
 	checkStopOffer(t, p, req.Origin, service, planner.OfferWithheld)
 	checks := planner.AccessChecks{
@@ -128,7 +133,7 @@ func TestMarkedServiceRunNotRecommended(t *testing.T) {
 			t.Fatal("expected one promoted zone on the run")
 		}
 		leg := road.Route.Legs[0]
-		if leg.Warned || !slices.Equal(slices.Compact(wayIDs(leg.Edges)), []int64{synWay(runCase, 1), synWay(runCase, 2), first, last}) {
+		if leg.Warned || !slices.Equal(slices.Compact(wayIDs(leg.Edges)), []int64{layout + 1, layout + 2, first, last}) {
 			t.Fatalf("expected the unwarned run to the entered destination, got %v", wayIDs(leg.Edges))
 		}
 		candidates, err := b.ClassifyAccess(ctx, checks)
