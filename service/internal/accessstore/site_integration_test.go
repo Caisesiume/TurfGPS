@@ -28,8 +28,14 @@ func TestSiteAccessOnCarParkShortcut(t *testing.T) {
 	if _, exists := fx.opl.relations[site]; exists {
 		t.Fatalf("relation %d already exists", site)
 	}
-	if _, exists := fx.opl.ways[ring+1]; exists {
-		t.Fatalf("way %d already exists", ring+1)
+	// The next ID is already the private spur in access-area-runs.osm.
+	// Choose a free way in the actual combined extract for the split ring.
+	second := ring + 1
+	for {
+		if _, exists := fx.opl.ways[second]; !exists {
+			break
+		}
+		second++
 	}
 	if !slices.Contains(fx.opl.ways[aisle].nodes, node) {
 		t.Fatalf("node %d is not on aisle %d", node, aisle)
@@ -51,12 +57,12 @@ func TestSiteAccessOnCarParkShortcut(t *testing.T) {
 		{"AC2 member aisle", "customers", fmt.Sprintf("w%d@", aisle), false, "way", aisle},
 		{"AC3 permissive site", "yes", fmt.Sprintf("w%d@perimeter,w%d@", ring, aisle), false, "", 0},
 		{"AC3 node only", "customers", fmt.Sprintf("n%d@", node), false, "", 0},
-		{"AC9 no hull", "customers", fmt.Sprintf("w%d@,w%d@", ring, ring+1), true, "", 0},
+		{"AC9 no hull", "customers", fmt.Sprintf("w%d@,w%d@", ring, second), true, "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			rel := fmt.Sprintf("r%d Ttype=site,site=parking,access=%s M%s", site, tc.access, tc.members)
-			path := sitePBF(t, ring, fx.opl.ways[ring].nodes, tc.split, rel)
+			path := sitePBF(t, ring, second, fx.opl.ways[ring].nodes, tc.split, rel)
 			rec, err := accessload.LoadFile(ctx, fx.pool, path, &sameFile, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -84,7 +90,7 @@ SELECT (SELECT count(*) FROM public.access_way WHERE way_id = ANY($1)),
        (SELECT count(*) FROM public.access_area WHERE (osm_type='w' AND osm_id = ANY($1)) OR (osm_type='r' AND osm_id=$2)),
        (SELECT count(*) FROM public.access_barrier WHERE node_id=$3),
        (SELECT count(*) FROM public.access_site_member WHERE site_id=$2)`,
-					[]int64{ring, ring + 1, aisle}, site, node, aisle).Scan(&ways, &markedHalves, &areas, &barriers, &members)
+					[]int64{ring, second, aisle}, site, node, aisle).Scan(&ways, &markedHalves, &areas, &barriers, &members)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -120,7 +126,7 @@ SELECT (SELECT count(*) FROM public.access_way WHERE way_id = ANY($1)),
 	}
 }
 
-func sitePBF(t *testing.T, ring int64, nodes []int64, split bool, relation string) string {
+func sitePBF(t *testing.T, ring, second int64, nodes []int64, split bool, relation string) string {
 	t.Helper()
 	data, err := os.ReadFile(input(t, envOPL))
 	if err != nil {
@@ -139,7 +145,7 @@ func sitePBF(t *testing.T, ring int64, nodes []int64, split bool, relation strin
 	lines[i] = prefix + "N" + strings.Join(refs, ",")
 	if split {
 		lines[i] = prefix + "N" + strings.Join(refs[:3], ",") +
-			fmt.Sprintf("\nw%d N%s", ring+1, strings.Join(refs[2:], ","))
+			fmt.Sprintf("\nw%d N%s", second, strings.Join(refs[2:], ","))
 	}
 	lines = append(lines, relation+"\n")
 	path := filepath.Join(t.TempDir(), "site.osm.pbf")
