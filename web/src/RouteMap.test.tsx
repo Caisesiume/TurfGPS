@@ -86,6 +86,41 @@ function points(label: string) {
   return screen.getByLabelText(label).getAttribute('points')!.split(' ').map(pair => pair.split(',').map(Number))
 }
 
+function privateRoad(segment: Element) {
+  const leg = screen.getByLabelText('Leg 1')
+  const stroke = segment.closest('[stroke]')?.getAttribute('stroke')
+  expect(stroke).toBeTruthy()
+  const pattern = screen.getByRole('img', { name: /Driving route/ }).querySelector('pattern')!
+  expect(stroke).toBe('url(#' + pattern.id + ')')
+  const [base, stripe] = pattern.querySelectorAll('rect')
+  expect(base!.getAttribute('fill')).not.toBe(stripe!.getAttribute('fill'))
+  expect(Number(stripe!.getAttribute('width'))).toBeLessThan(Number(base!.getAttribute('width')) / 2)
+  expect(stroke).not.toBe(leg.closest('[stroke]')?.getAttribute('stroke'))
+  expect(segment.closest('[stroke-dasharray]')).toBeNull()
+  expect(segment.closest('[stroke-width]')?.getAttribute('stroke-width')).toBe('6')
+  expect(leg.closest('[stroke-width]')?.getAttribute('stroke-width')).toBe('6')
+  return stroke
+}
+
+function gateLine(number: number, segment = 0) {
+  const gate = screen.getByLabelText('Private gate ' + number)
+  expect(gate.localName).toBe('g')
+  expect(gate.children).toHaveLength(1)
+  const line = gate.children[0]!
+  expect(line.localName).toBe('line')
+  const x = Number(line.getAttribute('x2')), y = Number(line.getAttribute('y2'))
+  expect(Number(line.getAttribute('x1'))).toBeCloseTo(-x)
+  expect(Number(line.getAttribute('y1'))).toBeCloseTo(-y)
+  const length = 2 * Math.hypot(x, y)
+  expect(length).toBeGreaterThan(0)
+  expect(length).toBeLessThan(24)
+  const road = points('Leg 1')
+  const a = road[segment]!, b = road[segment + 1]!
+  const angle = Math.atan2(b[1]! - a[1]!, b[0]! - a[0]!)
+  expect(x * Math.sin(angle) - y * Math.cos(angle)).toBeCloseTo(0)
+  return privateRoad(line)
+}
+
 function press(name: string) {
   if (name.includes(' · ')) {
     const option = screen.getByRole<HTMLOptionElement>('option', { name })
@@ -112,11 +147,17 @@ test('fits across the dateline at local scale, preserving separate legs and incl
 test('inspects a tiny stretch and coincident gate, pans, zooms and restores the overview', () => {
   render(<RouteMap journey={journey} />)
   const initial = points('Leg 1')
+  const stretch = screen.getByLabelText('Private stretch 1')
+  expect(privateRoad(stretch)).toBe(gateLine(2))
+  expect(stretch.closest('svg')!.querySelector('circle[fill="none"]')).toBeNull()
   press('1 · Stretch · Leg 1 · From Start')
+  privateRoad(screen.getByLabelText('Private stretch 1'))
   const detail = points('Private stretch 1')
   expect(detail[1]![0]! - detail[0]![0]!).toBeGreaterThan(100)
   press('2 · Gate · Leg 1 · At Start')
   expect(points('Leg 1')[0]).toEqual([160, 140])
+  expect(screen.getByLabelText('Private gate 2').getAttribute('transform')).toBe('translate(160,140)')
+  gateLine(2)
   press('Fit route')
   expect(points('Leg 1')).toEqual(initial)
   press('Zoom in')
@@ -157,8 +198,27 @@ test('keeps a vertical private approach clear of the end label and uses the supp
     ] },
   ] }} />)
   expect(points('Private stretch 1')).toEqual(points('Leg 1'))
+  expect(gateLine(2)).toBe(privateRoad(screen.getByLabelText('Private stretch 1')))
   expect(screen.getByLabelText('Private gate 2').getAttribute('transform')).toBe('translate(' + points('Leg 1')[1]!.join(',') + ')')
   expect(screen.getByText('End').parentElement!.getAttribute('transform')).not.toBe('translate(160,94)')
+})
+
+test('a point-only gate follows its diagonal road segment without colouring the whole leg', () => {
+  const a = { latitude: 0, longitude: 0 }
+  const bend = { ...a, longitude: 0.01 }
+  const at = { latitude: 0.005, longitude: 0.02 }
+  const b = { latitude: 0.01, longitude: 0.03 }
+  render(<RouteMap journey={{ locations: [a, b], zone_data_stale: false, legs: [
+    { shape: [a, bend, at, b], warned: true, marked: [
+      { kind: 'barrier', osm_type: 'n', osm_id: '1', from: 1, to: 2, at },
+    ] },
+  ] }} />)
+  expect(screen.queryByLabelText(/Private stretch/)).toBeNull()
+  expect(screen.getByLabelText('Private gate 1').getAttribute('transform')).toBe('translate(' + points('Leg 1')[2]!.join(',') + ')')
+  gateLine(1, 1)
+  press('1 · Gate · Leg 1 · In transit')
+  expect(screen.getByLabelText('Private gate 1').getAttribute('transform')).toBe('translate(160,140)')
+  gateLine(1, 1)
 })
 
 test('names each crossing by leg and visible location, using the actual gate point', () => {
@@ -187,7 +247,7 @@ test('reveals the map on selection without moving keyboard focus', () => {
   expect(document.activeElement).toBe(button)
 })
 
-test.each([{ offsets: [12] }, { offsets: [6, 18] }])('keeps a 24px private band visible under gates at $offsets', ({ offsets }) => {
+test.each([{ offsets: [12] }, { offsets: [6, 18] }, { offsets: [12, 12] }])('keeps a 24px private road free of gate icons at $offsets', ({ offsets }) => {
   const point = (x: number) => ({ latitude: 0, longitude: x / 1000 })
   const shape = [0, 86, 110, 196].map(point)
   render(<RouteMap journey={{ locations: [point(0), point(196)], zone_data_stale: false, legs: [
@@ -205,14 +265,11 @@ test.each([{ offsets: [12] }, { offsets: [6, 18] }])('keeps a 24px private band 
     const [x, y] = gate.getAttribute('transform')!.slice(10, -1).split(',').map(Number)
     expect(x).toBeCloseTo(a![0]! + offset)
     expect(y).toBeCloseTo(140)
-    expect(gate.querySelector('line, [transform]')).toBeNull()
-    expect(gate.querySelector('path')).toBeTruthy()
-    expect(gate.querySelector('circle[stroke^="url"]')).toBeTruthy()
-    for (const ring of gate.querySelectorAll('circle')) expect(ring.getAttribute('fill')).toBe('none')
+    expect(gateLine(i + 2, 1)).toBe(privateRoad(screen.getByLabelText('Private stretch 1')))
   }
 })
 
-test('keeps the gate in its striped circle even when surrounded by other marked ways', () => {
+test('matches the legend and surrounding private roads at the gate through zoom', () => {
   const point = (x: number, y = 0) => ({ longitude: x / 1000, latitude: y / 1000 })
   const corner = point(-54, 54)
   const shape = [point(-98), point(-12), point(12), corner, point(54, 54), point(54, -54), point(-54, -54), corner, point(98)]
@@ -226,16 +283,15 @@ test('keeps the gate in its striped circle even when surrounded by other marked 
   expect(points('Private stretch 1')).toEqual([[148, 140], [172, 140]])
   const gate = screen.getByLabelText('Private gate 2')
   expect(gate.getAttribute('transform')).toBe('translate(160,140)')
-  expect(gate.querySelector('path')).toBeTruthy()
-  expect(gate.querySelector('line, [transform]')).toBeNull()
-  const ring = gate.querySelector('circle[stroke^="url"]')!
-  expect(ring.getAttribute('fill')).toBe('none')
-  expect(Number(ring.getAttribute('r')) - Number(ring.getAttribute('stroke-width')) / 2).toBeGreaterThan(Math.hypot(12, 7.5))
+  const colour = gateLine(2)
+  expect(privateRoad(screen.getByLabelText('Private stretch 1'))).toBe(colour)
+  expect(privateRoad(screen.getByLabelText('Private stretch 3'))).toBe(colour)
   const key = screen.getByText('Private property').querySelector('svg')!
-  expect(key.querySelector('circle[stroke^="url"]')).toBeTruthy()
-  expect(key.querySelector('path')).toBeTruthy()
+  expect(key.querySelector('circle, path')).toBeNull()
+  expect(key.children).toHaveLength(1)
+  expect(privateRoad(key.querySelector('line')!)).toBe(colour)
   press('Zoom in')
-  expect(screen.getByLabelText('Private gate 2').querySelector('path')).toBeTruthy()
+  expect(gateLine(2)).toBe(colour)
 })
 
 test('does not call gates at rounded leg endpoints in transit', () => {

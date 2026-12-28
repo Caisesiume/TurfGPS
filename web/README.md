@@ -2,11 +2,17 @@
 
 Enter coordinates for the start, any intermediate destinations and the finish, then set the extra time in minutes. Choose **Use my attribute order**, review the ranks and select **Plan journey**. Walking limits are optional.
 
-On mobile, an edge-to-edge map fills most of the screen. The blue line follows the drive, with arrows showing travel direction. Teal numbers identify zones in visit order. Tap a marker or choose **Review zones** to see a zone’s full name and car stop. Several zones can share a stop. A zone away from the road is shown at its own location. The map does not show walking directions.
+On mobile, an edge-to-edge map fills most of the screen. It shows one complete route at a time. Arrows along the blue drive line show travel direction. Teal numbers identify every included zone in visit order. Tap a marker or choose **Review zones** to see a zone’s full name and car stop. Several zones can share a stop. A zone away from the road is shown at its own location. The map does not show walking directions.
 
 Switch routes with the selector when alternatives are available. Legacy reports without map geometry show a stop list. The app never guesses a route from the stop coordinates.
 
-**Review driving route** shows the drive alone. If the route crosses private property, inspect the marked crossings and warning. **Use this route** opens a separate confirmation step where you can go back or explicitly confirm the crossing. Confirmation never releases withheld stop recommendations.
+**Review driving route** shows the drive alone. The map key labels private crossings **Private property**. The drive line changes to a muted blue-violet with fine diagonal stripes at the same width, even on tiny stretches or during selection. There are no rings or crossing icons. Where only a barrier point is supplied, a short stroke of fixed pixel length follows the line in the same private colour, centred exactly on the barrier. The rest of the segment keeps its usual colour unless independently marked.
+
+Before you confirm a warned route, the map shows the crossings alongside this warning.
+
+> This route includes private property. Please reconsider this route.
+
+**Use this route** opens a separate confirmation step where you can go back or explicitly confirm the crossing. Confirmation never releases withheld stop recommendations.
 
 ## Optional street map
 

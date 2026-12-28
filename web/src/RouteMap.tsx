@@ -80,7 +80,8 @@ function geometry(journey: Journey, zones: MapZone[], size: Size) {
     const gate = mark.kind === 'barrier'
     const path = gate ? [project(mark.at!, shape[mark.from]!.x)] : shape.slice(mark.from, mark.to + 1)
     const location = crossingLocation(mark, leg.shape, stops[i]!.label, stops[i + 1]!.label)
-    return { gate, path, leg: i + 1, location }
+    const direction = gate ? crossingDirection(shape, mark.from, mark.to, path[0]!) : undefined
+    return { gate, path, leg: i + 1, location, direction }
   }))
   previous = 0
   const pins = zones.map(zone => {
@@ -98,27 +99,32 @@ function geometry(journey: Journey, zones: MapZone[], size: Size) {
   return { legs, stops, crossings, pins, overview, tiled, base, world }
 }
 
-function Stripes({ id }: { id: string }) {
+function PrivateRoadPaint({ id }: { id: string }) {
   return (
-    <pattern id={id} width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(-30)">
-      <rect width="9" height="9" fill="#615b90" />
-      <rect width="2.5" height="9" fill="#d9d9f3" />
+    <pattern id={id} width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(-30)">
+      <rect width="10" height="10" fill="#725e89" />
+      <rect width="2" height="10" fill="#b9accb" />
     </pattern>
   )
 }
 
-// The gate stays centred even on top of a very short private stretch.
-// A transparent centre leaves the route visible between the gate rails.
-function Gate({ paint }: { paint: string }) {
-  const rails = 'M-7 6V-6M7 6V-6M-7 -4H7L-7 4H7'
-  return (
-    <>
-      <circle r="15.5" fill="none" stroke="white" strokeWidth="4" />
-      <circle r="15.5" fill="none" stroke={paint} strokeWidth="2.5" />
-      <path d={rails} fill="none" stroke="white" strokeWidth="4" strokeLinecap="round" />
-      <path d={rails} fill="none" stroke="#454164" strokeWidth="2" strokeLinecap="round" />
-    </>
-  )
+// A barrier is a single point. Use the local road direction for a short
+// stroke at that point, never the length of the indexed segment.
+function crossingDirection(shape: XY[], from: number, to: number, at: XY) {
+  let nearest = Infinity
+  let direction = 0
+  for (let i = from; i < to; i++) {
+    const a = shape[i]!, b = shape[i + 1]!
+    const dx = b.x - a.x, dy = b.y - a.y
+    if (!dx && !dy) continue
+    const t = Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / (dx * dx + dy * dy)))
+    const distance = Math.hypot(a.x + t * dx - at.x, a.y + t * dy - at.y)
+    if (distance < nearest) {
+      nearest = distance
+      direction = Math.atan2(dy, dx)
+    }
+  }
+  return { x: 6 * Math.cos(direction), y: 6 * Math.sin(direction) }
 }
 
 const controls = 'grid min-h-11 min-w-11 place-items-center rounded-full bg-white text-[#112337] shadow-[0_2px_10px_#16304720] active:bg-slate-100'
@@ -131,8 +137,8 @@ type Props = {
 }
 
 export default function RouteMap({ journey, zones = empty, active, onZone }: Props) {
-  const id = useId()
-  const paint = 'url(#' + id + ')'
+  const paintId = useId()
+  const privateColour = 'url(#' + paintId + ')'
   const map = useRef<SVGSVGElement>(null)
   const [size, setSize] = useState({ width: 320, height: 280 })
   const { width, height } = size
@@ -324,7 +330,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
             }
           }}
         >
-          <defs><Stripes id={id} /></defs>
+          {crossings.length > 0 && <defs><PrivateRoadPaint id={paintId} /></defs>}
           {tiled && <MapTiles centerX={base.x + view.x / world} centerY={base.y + view.y / world}
             scale={world * view.scale} width={width} height={height} />}
           <g fill="#475569" transform="translate(18,19)">
@@ -348,18 +354,10 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
               <circle cx={x} cy={y} r="3" fill="#2256dd" />
             </g>
           ))}
-          {crossings.map(({ path, gate }, i) => {
-            if (gate) return null
-            const first = screen(path[0]!)
-            const tiny = path.every(p => Math.hypot(screen(p).x - first.x, screen(p).y - first.y) < 20)
-            return (
-              <g key={i} fill="none" strokeLinejoin="round">
-                <polyline points={points(path)} stroke={current?.selected === i ? '#454164' : '#615b90'} strokeWidth={current?.selected === i ? 9 : 6} />
-                <polyline aria-label={'Private stretch ' + (i + 1)} points={points(path)} stroke={paint} strokeWidth="5" />
-                {tiny && <circle cx={first.x} cy={first.y} r="20" stroke={paint} strokeWidth="2" />}
-              </g>
-            )
-          })}
+          {crossings.map(({ path, gate }, i) => !gate && (
+            <polyline key={i} aria-label={'Private stretch ' + (i + 1)} points={points(path)}
+              fill="none" stroke={privateColour} strokeWidth="6" strokeLinejoin="round" strokeLinecap="round" />
+          ))}
           {markers.map(({ anchor, pos }, i) => <g key={i}>
             <line x1={anchor.x} x2={pos.x} y1={anchor.y} y2={pos.y} stroke="#112337" strokeOpacity={crowded ? 0.4 : 1} strokeWidth="1.5" />
             <circle cx={anchor.x} cy={anchor.y} r="3" fill="#112337" />
@@ -373,12 +371,15 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
               <text y="4.5" fontSize="13" fill="white" textAnchor="middle" fontWeight="600">{name}</text>
             </g>
           ))}
-          {gates.map((gate, i) => gate && (
-            <g key={i} aria-label={'Private gate ' + (i + 1)} transform={'translate(' + gate.x + ',' + gate.y + ')'}>
-              {current?.selected === i && <circle r="19" fill="none" stroke="#615b90" strokeWidth="2" />}
-              <Gate paint={paint} />
-            </g>
-          ))}
+          {gates.map((gate, i) => {
+            const d = crossings[i]!.direction
+            if (!gate || !d) return null
+            return (
+              <g key={i} aria-label={'Private gate ' + (i + 1)} transform={'translate(' + gate.x + ',' + gate.y + ')'}>
+                <line x1={-d.x} y1={-d.y} x2={d.x} y2={d.y} stroke={privateColour} strokeWidth="6" />
+              </g>
+            )
+          })}
           {stopLabel && (
             <g transform={'translate(' + stopLabel.x + ',' + stopLabel.y + ')'}>
               <rect x="-22" y="-13" width="44" height="26" rx="7" stroke="white" strokeWidth="2" fill="#112337" />
@@ -420,10 +421,8 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
       </div>
       {crossings.length > 0 && <div className="mx-auto flex w-full max-w-xl flex-wrap items-center justify-between gap-x-1 bg-white px-4 pt-1.5 text-[13px] font-medium">
         <span className="flex items-center gap-1">
-          <svg width="54" height="32" aria-hidden="true">
-            <defs><Stripes id={id + 'key'} /></defs>
-            <rect x="1" y="13.5" width="21" height="5" rx="2.5" fill={'url(#' + id + 'key)'} stroke="#615b90" />
-            <g transform="translate(39,16) scale(.8)"><Gate paint={'url(#' + id + 'key)'} /></g>
+          <svg width="28" height="12" aria-hidden="true">
+            <line x1="4" y1="6" x2="24" y2="6" stroke={privateColour} strokeWidth="6" strokeLinecap="round" />
           </svg>
           Private property
         </span>
