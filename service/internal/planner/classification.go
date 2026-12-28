@@ -85,6 +85,7 @@ type AccessChecks struct {
 	walkTerrain   CheckWalkTerrain
 	approaches    MappedWalkProvider
 	routeServices bool
+	selectOffer   func(context.Context, StoppingPosition, *DrivingStop) (StopOffer, error)
 	ground        CheckGround
 	load          AccessLoad
 	resolve       resolveStop
@@ -178,6 +179,10 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 		return err
 	}
 	if excluded {
+		c.class = AccessExcluded
+		return nil
+	}
+	if feature.Kind == MappedParking && feature.NamedByMarkedSite {
 		c.class = AccessExcluded
 		return nil
 	}

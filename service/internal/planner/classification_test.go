@@ -100,7 +100,7 @@ func fixtureChecks(t *testing.T, classes map[int32]AccessClass) AccessChecks {
 			if classes[z.ID] == AccessParkAndWalk {
 				at = shops
 			}
-			return StopFeature{Kind: MappedParking, OSMType: "w", OSMID: 42, Restriction: NoRestrictionRecorded}, &at, nil
+			return StopFeature{Kind: MappedParking, OSMType: "w", OSMID: 42, Restriction: NoRestrictionRecorded, SiteChecked: true}, &at, nil
 		},
 		Excluded: func(context.Context, corridor.Zone, StoppingPosition) (bool, error) { return false, nil },
 		Direct:   validate, Walk: singleWalk(validate),

@@ -13,9 +13,10 @@ import (
 // Only DetourBases creates a usable base. A caller-supplied Journey cannot
 // establish which route passed the checks or which access load it used.
 type DetourBase struct {
-	planner *Planner
-	load    AccessLoad
-	road    *Promotion
+	selecting bool // PresentRecommendations selects stops on this road before pricing.
+	planner   *Planner
+	load      AccessLoad
+	road      *Promotion
 }
 
 // DetourBases prepares each road once, before access classification (FR-086).
@@ -84,6 +85,9 @@ func (b DetourBase) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]
 	if checks.routeWalks {
 		checks.Walk = b.routedWalk(checks.walkTerrain, checks.approaches)
 		checks.routeWalks = false
+	}
+	if b.selecting || checks.routeServices {
+		checks.selectOffer = b.roadOffers().selectOffer
 	}
 	candidates, err := b.Promotion().ClassifyAccess(ctx, checks)
 	if err != nil {

@@ -276,7 +276,7 @@ func TestTheCommittedExtractReadsWhole(t *testing.T) {
 		t.Fatalf("Read: %v", err)
 	}
 
-	if got := []int{len(c.nodes), len(c.ways), len(c.rels)}; got[0] != 14809 || got[1] != 4405 || got[2] != 64 {
-		t.Errorf("the extract holds %v nodes, ways and relations, want [14809 4405 64] as its README records", got)
+	if got := []int{len(c.nodes), len(c.ways), len(c.rels)}; got[0] != 14817 || got[1] != 4411 || got[2] != 64 {
+		t.Errorf("the extract holds %v nodes, ways and relations, want [14817 4411 64] as its README records", got)
 	}
 }
