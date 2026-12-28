@@ -80,8 +80,8 @@ function geometry(journey: Journey, zones: MapZone[], size: Size) {
     const gate = mark.kind === 'barrier'
     const path = gate ? [project(mark.at!, shape[mark.from]!.x)] : shape.slice(mark.from, mark.to + 1)
     const location = crossingLocation(mark, leg.shape, stops[i]!.label, stops[i + 1]!.label)
-    const direction = gate ? crossingDirection(shape, mark.from, mark.to, path[0]!) : undefined
-    return { gate, path, leg: i + 1, location, direction }
+    const segment = gate ? crossingSegment(shape, mark.from, mark.to, path[0]!) : undefined
+    return { gate, path, leg: i + 1, location, segment }
   }))
   previous = 0
   const pins = zones.map(zone => {
@@ -108,11 +108,10 @@ function PrivateRoadPaint({ id }: { id: string }) {
   )
 }
 
-// A barrier is a single point. Use the local road direction for a short
-// stroke at that point, never the length of the indexed segment.
-function crossingDirection(shape: XY[], from: number, to: number, at: XY) {
+// Identify the branch of the road at the gate using only its indexed range.
+function crossingSegment(shape: XY[], from: number, to: number, at: XY) {
   let nearest = Infinity
-  let direction = 0
+  let segment = from
   for (let i = from; i < to; i++) {
     const a = shape[i]!, b = shape[i + 1]!
     const dx = b.x - a.x, dy = b.y - a.y
@@ -121,10 +120,36 @@ function crossingDirection(shape: XY[], from: number, to: number, at: XY) {
     const distance = Math.hypot(a.x + t * dx - at.x, a.y + t * dy - at.y)
     if (distance < nearest) {
       nearest = distance
-      direction = Math.atan2(dy, dx)
+      segment = i
     }
   }
-  return { x: 6 * Math.cos(direction), y: 6 * Math.sin(direction) }
+  return segment
+}
+
+// Walk a few screen pixels in each direction from the supplied point.
+// Follow bends, skip duplicate vertices and stop at either end of the leg.
+function gateStroke(shape: XY[], segment: number, at: XY, scale: number) {
+  function side(index: number, step: number) {
+    const points: string[] = []
+    let remaining = 6
+    let x = 0, y = 0
+    for (let i = index; shape[i] && remaining > 0; i += step) {
+      const dx = (shape[i]!.x - at.x) * scale - x
+      const dy = (shape[i]!.y - at.y) * scale - y
+      const length = Math.hypot(dx, dy)
+      if (!length) continue
+      const fraction = Math.min(1, remaining / length)
+      x += dx * fraction
+      y += dy * fraction
+      points.push(x + ',' + y)
+      remaining -= length
+    }
+    return points
+  }
+  const before = side(segment, -1), after = side(segment + 1, 1)
+  // A collapsed leg still needs a visible round line cap at the barrier.
+  if (!before.length && !after.length) return '0,0 0,0'
+  return [...before.reverse(), '0,0', ...after].join(' ')
 }
 
 const controls = 'grid min-h-11 min-w-11 place-items-center rounded-full bg-white text-[#112337] shadow-[0_2px_10px_#16304720] active:bg-slate-100'
@@ -184,7 +209,9 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
     }))
   }
   const gates = crossings.map(({ gate, path }) => gate ? screen(path[0]!) : null)
-  const occupied: XY[] = gates.filter(g => g !== null)
+  const gatePoints = gates.filter(g => g !== null)
+  const occupied: XY[] = [...gatePoints]
+  const privatePaths = crossings.filter(c => !c.gate).map(c => c.path)
   const carStops = pins.flatMap(({ point, stop }) =>
     point.x === stop.x && point.y === stop.y ? [] : [screen(stop)])
   const stopLabel = focus && screen(focus.stop)
@@ -202,7 +229,11 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
     const candidates = [[0, -36], [0, 36], [48, 0], [-48, 0], [48, -36], [-48, 36], [48, 36], [-48, -36]] as const
     const options = candidates.map(([dx, dy]) => ({ x: x + dx, y: y + dy }))
       .filter(p => p.x >= 28 && p.x <= width - 28 && p.y >= 14 && p.y <= height - 14 &&
-        clearOfControls(p, 25, 11) && clearOfStopSymbols(p, 25, 11))
+        clearOfControls(p, 25, 11) && clearOfStopSymbols(p, 25, 11) &&
+        // Even a fallback label must leave the entire private stroke clear.
+        // 32px covers the half-diagonal of the label plus the road radius.
+        clearOfPaths(p, privatePaths, 32, 32) &&
+        gatePoints.every(g => Math.abs(g.x - p.x) > 34 || Math.abs(g.y - p.y) > 20))
     const free = options.filter(p => occupied.every(q => Math.abs(q.x - p.x) > 54 || Math.abs(q.y - p.y) > 29))
     const label = free.find(p => clearOfPaths(p, legs, 34, 20)) ?? free[0] ?? options[0]
     if (label) occupied.push(label)
@@ -372,11 +403,12 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
             </g>
           ))}
           {gates.map((gate, i) => {
-            const d = crossings[i]!.direction
-            if (!gate || !d) return null
+            const { segment, path, leg } = crossings[i]!
+            if (!gate || segment === undefined) return null
             return (
               <g key={i} aria-label={'Private gate ' + (i + 1)} transform={'translate(' + gate.x + ',' + gate.y + ')'}>
-                <line x1={-d.x} y1={-d.y} x2={d.x} y2={d.y} stroke={privateColour} strokeWidth="6" />
+                <polyline points={gateStroke(legs[leg - 1]!, segment, path[0]!, view.scale)}
+                  fill="none" stroke={privateColour} strokeWidth="6" strokeLinejoin="round" strokeLinecap="round" />
               </g>
             )
           })}

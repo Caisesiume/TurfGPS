@@ -102,22 +102,26 @@ function privateRoad(segment: Element) {
   return stroke
 }
 
-function gateLine(number: number, segment = 0) {
+function gateLine(number: number, before = [-6, 0], after = [6, 0]) {
   const gate = screen.getByLabelText('Private gate ' + number)
   expect(gate.localName).toBe('g')
   expect(gate.children).toHaveLength(1)
   const line = gate.children[0]!
-  expect(line.localName).toBe('line')
-  const x = Number(line.getAttribute('x2')), y = Number(line.getAttribute('y2'))
-  expect(Number(line.getAttribute('x1'))).toBeCloseTo(-x)
-  expect(Number(line.getAttribute('y1'))).toBeCloseTo(-y)
-  const length = 2 * Math.hypot(x, y)
-  expect(length).toBeGreaterThan(0)
-  expect(length).toBeLessThan(24)
-  const road = points('Leg 1')
-  const a = road[segment]!, b = road[segment + 1]!
-  const angle = Math.atan2(b[1]! - a[1]!, b[0]! - a[0]!)
-  expect(x * Math.sin(angle) - y * Math.cos(angle)).toBeCloseTo(0)
+  expect(line.localName, line.outerHTML).toBe('polyline')
+  const path = line.getAttribute('points')!.trim().split(/\s+/).map(pair => pair.split(',').map(Number))
+  const origin = path.findIndex(([x, y]) => x === 0 && y === 0)
+  expect(origin).toBeGreaterThanOrEqual(0)
+  for (const [side, target] of [[path.slice(0, origin + 1).reverse(), before], [path.slice(origin), after]] as const) {
+    const tip = side.at(-1)!
+    expect(tip[0]).toBeCloseTo(target[0]!)
+    expect(tip[1]).toBeCloseTo(target[1]!)
+    // Allow intermediate road vertices, but no excursions or backtracking.
+    let length = 0
+    for (let i = 1; i < side.length; i++) {
+      length += Math.hypot(side[i]![0]! - side[i - 1]![0]!, side[i]![1]! - side[i - 1]![1]!)
+    }
+    expect(length).toBeCloseTo(Math.hypot(...target))
+  }
   return privateRoad(line)
 }
 
@@ -148,7 +152,7 @@ test('inspects a tiny stretch and coincident gate, pans, zooms and restores the 
   render(<RouteMap journey={journey} />)
   const initial = points('Leg 1')
   const stretch = screen.getByLabelText('Private stretch 1')
-  expect(privateRoad(stretch)).toBe(gateLine(2))
+  expect(privateRoad(stretch)).toBe(gateLine(2, [0, 0]))
   expect(stretch.closest('svg')!.querySelector('circle[fill="none"]')).toBeNull()
   press('1 · Stretch · Leg 1 · From Start')
   privateRoad(screen.getByLabelText('Private stretch 1'))
@@ -157,7 +161,7 @@ test('inspects a tiny stretch and coincident gate, pans, zooms and restores the 
   press('2 · Gate · Leg 1 · At Start')
   expect(points('Leg 1')[0]).toEqual([160, 140])
   expect(screen.getByLabelText('Private gate 2').getAttribute('transform')).toBe('translate(160,140)')
-  gateLine(2)
+  gateLine(2, [0, 0])
   press('Fit route')
   expect(points('Leg 1')).toEqual(initial)
   press('Zoom in')
@@ -189,6 +193,36 @@ test('drag uses the displayed width and a different journey resets the camera', 
   expect(points('Leg 1')[0]).toEqual(before)
 })
 
+function mapPoint([x, y]: [number, number]) {
+  return { longitude: x / 10000, latitude: y / 10000 }
+}
+
+test('fallback endpoint labels leave the short private stretch visible', () => {
+  const shape = ([[0, 0], [0, 34], [0, 38], [0, 60], [48, 60], [48, -60], [0, -60], [0, -36], [196, -36]] as [number, number][]).map(mapPoint)
+  render(<RouteMap journey={{ locations: [shape[0]!, shape.at(-1)!], zone_data_stale: false, legs: [
+    { shape, warned: true, marked: [{ kind: 'way', osm_type: 'w', osm_id: '1', from: 1, to: 2 }] },
+  ] }} />)
+  const stretch = points('Private stretch 1')
+  expect(stretch).toEqual(points('Leg 1').slice(1, 3))
+  const [bottom, top] = stretch
+  for (const name of ['Start', 'End']) {
+    const transform = screen.getByText(name).parentElement!.getAttribute('transform')!
+    const [x, y] = transform.slice(10, -1).split(',').map(Number)
+    // The label is 50 × 22 and the vertical road has a 3px stroke radius.
+    expect(Math.abs(x! - bottom![0]!) >= 28 || y! + 14 <= top![1]! || y! - 14 >= bottom![1]!,
+      name + ' ' + transform + ' overlaps ' + JSON.stringify(stretch)).toBe(true)
+  }
+})
+
+test('a gate at a right angle follows the road on both sides of the supplied point', () => {
+  const shape = ([[0, 0], [100, 0], [100, 100]] as [number, number][]).map(mapPoint)
+  render(<RouteMap journey={{ locations: [shape[0]!, shape.at(-1)!], zone_data_stale: false, legs: [
+    { shape, warned: true, marked: [{ kind: 'barrier', osm_type: 'n', osm_id: '1', from: 0, to: 2, at: shape[1]! }] },
+  ] }} />)
+  expect(screen.getByLabelText('Private gate 1').getAttribute('transform')).toBe('translate(' + points('Leg 1')[1]!.join(',') + ')')
+  gateLine(1, [-6, 0], [0, -6])
+})
+
 test('keeps a vertical private approach clear of the end label and uses the supplied barrier point', () => {
   const at = { ...end, latitude: 60.005 }
   render(<RouteMap journey={{ locations: [via, end], zone_data_stale: false, legs: [
@@ -198,7 +232,7 @@ test('keeps a vertical private approach clear of the end label and uses the supp
     ] },
   ] }} />)
   expect(points('Private stretch 1')).toEqual(points('Leg 1'))
-  expect(gateLine(2)).toBe(privateRoad(screen.getByLabelText('Private stretch 1')))
+  expect(gateLine(2, [0, 6], [0, -6])).toBe(privateRoad(screen.getByLabelText('Private stretch 1')))
   expect(screen.getByLabelText('Private gate 2').getAttribute('transform')).toBe('translate(' + points('Leg 1')[1]!.join(',') + ')')
   expect(screen.getByText('End').parentElement!.getAttribute('transform')).not.toBe('translate(160,94)')
 })
@@ -215,10 +249,13 @@ test('a point-only gate follows its diagonal road segment without colouring the 
   ] }} />)
   expect(screen.queryByLabelText(/Private stretch/)).toBeNull()
   expect(screen.getByLabelText('Private gate 1').getAttribute('transform')).toBe('translate(' + points('Leg 1')[2]!.join(',') + ')')
-  gateLine(1, 1)
+  const [, from, centre] = points('Leg 1')
+  const angle = Math.atan2(centre![1]! - from![1]!, centre![0]! - from![0]!)
+  const dx = 6 * Math.cos(angle), dy = 6 * Math.sin(angle)
+  gateLine(1, [-dx, -dy], [dx, dy])
   press('1 · Gate · Leg 1 · In transit')
   expect(screen.getByLabelText('Private gate 1').getAttribute('transform')).toBe('translate(160,140)')
-  gateLine(1, 1)
+  gateLine(1, [-dx, -dy], [dx, dy])
 })
 
 test('names each crossing by leg and visible location, using the actual gate point', () => {
@@ -265,7 +302,7 @@ test.each([{ offsets: [12] }, { offsets: [6, 18] }, { offsets: [12, 12] }])('kee
     const [x, y] = gate.getAttribute('transform')!.slice(10, -1).split(',').map(Number)
     expect(x).toBeCloseTo(a![0]! + offset)
     expect(y).toBeCloseTo(140)
-    expect(gateLine(i + 2, 1)).toBe(privateRoad(screen.getByLabelText('Private stretch 1')))
+    expect(gateLine(i + 2)).toBe(privateRoad(screen.getByLabelText('Private stretch 1')))
   }
 })
 

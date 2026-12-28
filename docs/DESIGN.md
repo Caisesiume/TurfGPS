@@ -143,7 +143,7 @@ The user can view a warned alternative without confirming it. Show the private p
 
 **Map treatment (FR-131, FR-132).** Wherever the route appears, change the blue drive line to a muted blue-violet with fine diagonal stripes from the exact start to the exact end of each supplied private stretch. Keep the same line width. Include stretches entering or leaving a user-entered location and those in transit. Keep the colour visible even on tiny stretches and during selection. Keep the stripes within the line and use no rings or crossing icons. Show a matching line sample beside **Private property** in the map key.
 
-For a point-only crossing, centre a short stroke of fixed pixel length on the exact supplied barrier position. Follow the drive line in the same private colour and at the same width. Never colour the entire road segment on the evidence of a point alone.
+For a point-only crossing, follow the drive line for up to six screen pixels each way from the exact supplied barrier position. Follow bends, stop at leg ends and keep the same private colour and width. A point alone does not establish that the entire road segment is private. Keep labels clear of private crossings.
 
 **Warning (FR-133).** Keep this text in view with the map and key, above the review actions on a phone.
 

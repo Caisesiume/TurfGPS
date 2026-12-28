@@ -6,7 +6,7 @@ On mobile, an edge-to-edge map fills most of the screen. It shows one complete r
 
 Switch routes with the selector when alternatives are available. Legacy reports without map geometry show a stop list. The app never guesses a route from the stop coordinates.
 
-**Review driving route** shows the drive alone. The map key labels private crossings **Private property**. The drive line changes to a muted blue-violet with fine diagonal stripes at the same width, even on tiny stretches or during selection. There are no rings or crossing icons. Where only a barrier point is supplied, a short stroke of fixed pixel length follows the line in the same private colour, centred exactly on the barrier. The rest of the segment keeps its usual colour unless independently marked.
+**Review driving route** shows the drive alone. The map key labels private crossings **Private property**. The drive line changes to a muted blue-violet with fine diagonal stripes at the same width, even on tiny stretches or during selection. There are no rings or crossing icons. Where only a barrier point is supplied, a short stroke follows the road through bends for up to six screen pixels each way from that point. The rest of the segment keeps its usual colour unless independently marked.
 
 Before you confirm a warned route, the map shows the crossings alongside this warning.
 
