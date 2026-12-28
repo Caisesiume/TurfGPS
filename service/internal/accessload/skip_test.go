@@ -12,8 +12,8 @@ import (
 )
 
 // ADR-0009 (the Owner's decision on PR #306): an area the reader cannot take
-// whole is skipped with one warning, and the load continues. Its area is not
-// stored; every way carrying a key keeps its own marking in access_way. These
+// whole is skipped with one warning, and the load continues. Marked relations
+// retain closing rings. Ways keep their own markings in access_way. These
 // tests read constructed extracts (oldstyle_test.go) through ReadFile, as
 // `turfgps load-access-markings` reads the file it is given, and count the
 // warnings it logs.
@@ -71,10 +71,10 @@ type skipWant struct {
 }
 
 // holdSkipped holds a read to ADR-0009 for one area: the extract is read, the
-// area is not among those read, the count of areas read is the areas read, and
+// only the expected ring survives, the area count matches the areas read, and
 // exactly one record was logged, a warning naming the area, the reason and the
 // member, and no coordinate; the reason is counted once and nothing else is.
-func holdSkipped(t *testing.T, name string, ex *Extract, logged []warning, err error, want skipWant) {
+func holdSkipped(t *testing.T, name string, ex *Extract, logged []warning, err error, want skipWant, retained ...int64) {
 	t.Helper()
 
 	if err != nil {
@@ -88,8 +88,25 @@ func holdSkipped(t *testing.T, name string, ex *Extract, logged []warning, err e
 		typ = 'w'
 	}
 
-	if slices.ContainsFunc(ex.Areas, func(a Area) bool { return a.Type == typ && a.ID == want.id }) {
-		t.Errorf("%s: %s %d is read as an area, want it skipped and not stored", name, want.typ, want.id)
+	if len(retained) == 0 {
+		if slices.ContainsFunc(ex.Areas, func(a Area) bool { return a.Type == typ && a.ID == want.id }) {
+			t.Errorf("%s: %s %d is read as an area, want it skipped and not stored", name, want.typ, want.id)
+		}
+	} else if len(ex.Areas) != 1 || ex.Areas[0].Type != typ || ex.Areas[0].ID != want.id {
+		t.Errorf("%s: got areas %+v, want only relation %d", name, ex.Areas, want.id)
+	} else {
+		a := ex.Areas[0]
+		if access, _ := value(a.Values, "access"); a.Kind != "multipolygon" || access != "private" {
+			t.Errorf("%s: got %s with access=%q, want multipolygon with access=private", name, a.Kind, access)
+		}
+
+		var ways []int64
+		for _, line := range a.Lines {
+			ways = append(ways, line.Way)
+		}
+		if !slices.Equal(ways, retained) {
+			t.Errorf("%s: retained ways %v, want %v", name, ways, retained)
+		}
 	}
 
 	if ex.AreaFeatures != int64(len(ex.Areas)) {
@@ -169,6 +186,7 @@ func TestAnAreaThatCannotBeReadWholeIsSkippedWithAWarning(t *testing.T) {
 		c             int
 		whole, broken constructed
 		want          skipWant
+		retained      []int64
 	}{
 		{
 			"a multipolygon naming a relation",
@@ -184,6 +202,7 @@ func TestAnAreaThatCannotBeReadWholeIsSkippedWithAWarning(t *testing.T) {
 				return e
 			}(),
 			skipWant{"relation", rel301(22), SkipRelationMember, rel301(23)},
+			[]int64{way301(22, 1), way301(22, 2)},
 		},
 		{
 			"a multipolygon naming no way",
@@ -191,6 +210,7 @@ func TestAnAreaThatCannotBeReadWholeIsSkippedWithAWarning(t *testing.T) {
 			ringCase(24, carrying, []int{1, 2}, marked),
 			ringCase(24, carrying, nil, marked),
 			skipWant{"relation", rel301(24), SkipNoWay, 0},
+			nil,
 		},
 		{
 			"a multipolygon naming a way the file does not hold",
@@ -203,6 +223,7 @@ func TestAnAreaThatCannotBeReadWholeIsSkippedWithAWarning(t *testing.T) {
 				return e
 			}(),
 			skipWant{"relation", rel301(25), SkipMissingWay, way301(25, 2)},
+			nil,
 		},
 		{
 			"a multipolygon whose ways do not close into rings",
@@ -210,6 +231,7 @@ func TestAnAreaThatCannotBeReadWholeIsSkippedWithAWarning(t *testing.T) {
 			ringCase(26, carrying, []int{1, 2}, marked),
 			ringCase(26, carrying, []int{1}, marked),
 			skipWant{"relation", rel301(26), SkipRingNotClosed, 0},
+			nil,
 		},
 		{
 			"a multipolygon naming a way of one node",
@@ -217,6 +239,7 @@ func TestAnAreaThatCannotBeReadWholeIsSkippedWithAWarning(t *testing.T) {
 			extra(ringCase(27, carrying, []int{1, 2}, marked), 27, node301(27, 1)),
 			extra(ringCase(27, carrying, []int{1, 2, 4}, marked), 27, node301(27, 1)),
 			skipWant{"relation", rel301(27), SkipDegenerateRing, way301(27, 4)},
+			[]int64{way301(27, 1), way301(27, 2)},
 		},
 		{
 			"a multipolygon naming a way whose node the file does not hold",
@@ -224,6 +247,7 @@ func TestAnAreaThatCannotBeReadWholeIsSkippedWithAWarning(t *testing.T) {
 			extra(ringCase(28, carrying, []int{1, 2}, marked), 28, node301(28, 1), node301(28, 9)),
 			extra(ringCase(28, carrying, []int{1, 2, 4}, marked), 28, node301(28, 1), node301(28, 9)),
 			skipWant{"relation", rel301(28), SkipMissingNode, way301(28, 4)},
+			[]int64{way301(28, 1), way301(28, 2)},
 		},
 	} {
 		ex, logged, err := readLogged(tc.whole.write(t))
@@ -232,7 +256,7 @@ func TestAnAreaThatCannotBeReadWholeIsSkippedWithAWarning(t *testing.T) {
 		}
 
 		ex, logged, err = readLogged(tc.broken.write(t))
-		holdSkipped(t, tc.name, ex, logged, err, tc.want)
+		holdSkipped(t, tc.name, ex, logged, err, tc.want, tc.retained...)
 		holdMarked(t, tc.name, ex, way301(tc.c, 1), "access", "private")
 	}
 

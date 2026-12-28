@@ -481,6 +481,7 @@ func undrawnIn(ctx context.Context, tx pgx.Tx) ([]skipped, error) {
 // skipUndrawn logs each area PostGIS drew nothing from once, as a warning
 // naming it, its type and the reason, and counts them into counts.
 func skipUndrawn(log *slog.Logger, areas []Area, undrawn []skipped, counts map[SkipReason]int64) error {
+	s := newSkipper(log, areaSkipped)
 	kinds := make(map[skipped]string, len(undrawn))
 	for _, u := range undrawn {
 		kinds[u] = ""
@@ -490,10 +491,13 @@ func skipUndrawn(log *slog.Logger, areas []Area, undrawn []skipped, counts map[S
 		key := skipped{a.Type, a.ID}
 		if _, missing := kinds[key]; missing {
 			kinds[key] = a.Kind
+			// undrawnIn has already rejected any lost drawable area.
+			// An empty retained ring was counted under its original reason.
+			if a.partial {
+				s.seen[key] = true
+			}
 		}
 	}
-
-	s := newSkipper(log, areaSkipped)
 
 	for _, u := range undrawn {
 		if err := s.skip(u.typ, u.id, kinds[u], SkipNotDrawn, 0, "is read whole, and PostGIS draws no area from its linework: it encloses nothing"); err != nil {
