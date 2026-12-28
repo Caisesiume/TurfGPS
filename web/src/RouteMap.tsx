@@ -25,6 +25,14 @@ function crossingLocation(mark: Mark, shape: Point[], start: string, end: string
     const at = (p: Point) => p.latitude === mark.at!.latitude && p.longitude === mark.at!.longitude
     if (mark.from === 0 && at(shape[0]!)) return 'At ' + start
     if (mark.to === last && at(shape[last]!)) return 'At ' + end
+    // Allow for rounding in the stored and returned six-decimal shape.
+    // This affects the description only. Keep the original gate position.
+    const near = (p: Point) => {
+      const lon = Math.abs(p.longitude - mark.at!.longitude)
+      return Math.abs(p.latitude - mark.at!.latitude) <= 2e-6 && Math.min(lon, 360 - lon) <= 2e-6
+    }
+    if (mark.from === 0 && near(shape[0]!)) return 'Near ' + start
+    if (mark.to === last && near(shape[last]!)) return 'Near ' + end
   } else {
     if (mark.from === 0 && mark.to === last) return start + ' to ' + end
     if (mark.from === 0) return 'From ' + start
@@ -111,24 +119,52 @@ export default function RouteMap({ journey }: { journey: Journey }) {
     setCamera({ journey, view: { ...view, scale } })
   }
 
-  // Keep labels outside the point symbols, even for a return to the start.
-  const occupied: XY[] = crossings.filter(c => c.gate).map(c => screen(c.path[0]!))
-  function clearOfRoute(label: XY) {
-    return legs.every(leg => leg.every((point, index) => {
+  function clearOfPaths(center: XY, paths: XY[][], width: number, height: number) {
+    return paths.every(leg => leg.every((point, index) => {
       const a = screen(leg[index - 1] ?? point)
       const b = screen(point)
       const dx = b.x - a.x, dy = b.y - a.y
-      const t = Math.max(0, Math.min(1, ((label.x - a.x) * dx + (label.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
-      return Math.abs(a.x + t * dx - label.x) > 34 || Math.abs(a.y + t * dy - label.y) > 20
+      const t = Math.max(0, Math.min(1, ((center.x - a.x) * dx + (center.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
+      return Math.abs(a.x + t * dx - center.x) > width || Math.abs(a.y + t * dy - center.y) > height
     }))
   }
+  // Move only the symbol, leaving a leader at the supplied gate point.
+  // Reserve space for the selected gate outline and stretch casing too.
+  const stretches = crossings.filter(c => !c.gate).map(c => c.path)
+  const occupied: XY[] = []
+  function gatePosition(anchor: XY) {
+    if (anchor.x < 0 || anchor.x > 320 || anchor.y < 0 || anchor.y > 280) return anchor
+    const directions = [[0, -1], [0, 1], [1, 0], [-1, 0], [1, -1], [-1, 1], [1, 1], [-1, -1]] as const
+    const options = [anchor]
+    for (const distance of [36, 72]) {
+      for (const [dx, dy] of directions) {
+        const x = anchor.x + dx * distance, y = anchor.y + dy * distance
+        if (x >= 22 && x <= 298 && y >= 22 && y <= 258) options.push({ x, y })
+      }
+    }
+    let fallback: XY | undefined
+    for (const p of options) {
+      if (!clearOfPaths(p, stretches, 31, 31)) continue
+      fallback ??= p
+      if (occupied.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= 40)) return p
+    }
+    return fallback ?? anchor
+  }
+  const gates = crossings.map(({ gate, path }) => {
+    if (!gate) return null
+    const anchor = screen(path[0]!)
+    const symbol = gatePosition(anchor)
+    occupied.push(symbol)
+    return { anchor, dx: symbol.x - anchor.x, dy: symbol.y - anchor.y }
+  })
+  // Keep labels outside the point symbols, even for a return to the start.
   const labels = stops.map(stop => {
     const { x, y } = screen(stop)
     const candidates = [[0, -36], [0, 36], [48, 0], [-48, 0], [48, -36], [-48, 36], [48, 36], [-48, -36]] as const
     const options = candidates.map(([dx, dy]) => ({ x: x + dx, y: y + dy }))
       .filter(p => p.x >= 28 && p.x <= 292 && p.y >= 14 && p.y <= 266)
     const free = options.filter(p => occupied.every(q => Math.abs(q.x - p.x) > 54 || Math.abs(q.y - p.y) > 29))
-    const label = free.find(clearOfRoute) ?? free[0] ?? options[0]
+    const label = free.find(p => clearOfPaths(p, legs, 34, 20)) ?? free[0] ?? options[0]
     if (label) occupied.push(label)
     return { x, y, label, name: stop.label }
   })
@@ -199,10 +235,15 @@ export default function RouteMap({ journey }: { journey: Journey }) {
               <text y="4.5" fontSize="13" fill="white" textAnchor="middle" fontWeight="600">{name}</text>
             </g>
           ))}
-          {crossings.map(({ gate, path }, i) => gate && (
-            <g key={i} aria-label={'Private gate ' + (i + 1)} transform={'translate(' + points(path) + ')'}>
-              {current?.selected === i && <circle r="20" fill="none" stroke="#b45309" strokeWidth="3" />}
-              <Gate paint={paint} />
+          {gates.map((gate, i) => gate && (
+            <g key={i} aria-label={'Private gate ' + (i + 1)} transform={'translate(' + gate.anchor.x + ',' + gate.anchor.y + ')'}>
+              {(gate.dx !== 0 || gate.dy !== 0) && (
+                <line x2={gate.dx} y2={gate.dy} stroke="#291704" strokeWidth="2" />
+              )}
+              <g transform={'translate(' + gate.dx + ',' + gate.dy + ')'}>
+                {current?.selected === i && <circle r="20" fill="none" stroke="#b45309" strokeWidth="3" />}
+                <Gate paint={paint} />
+              </g>
             </g>
           ))}
         </svg>

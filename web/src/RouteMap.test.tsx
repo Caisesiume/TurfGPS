@@ -120,3 +120,45 @@ test('reveals the map on selection without moving keyboard focus', () => {
   expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
   expect(document.activeElement).toBe(button)
 })
+
+test.each([{ offsets: [12] }, { offsets: [6, 18] }])('keeps a 24px private band visible under gates at $offsets', ({ offsets }) => {
+  const point = (x: number) => ({ latitude: 0, longitude: x / 1000 })
+  const shape = [0, 86, 110, 196].map(point)
+  render(<RouteMap journey={{ locations: [point(0), point(196)], zone_data_stale: false, legs: [
+    { shape, warned: true, marked: [
+      { kind: 'way', osm_type: 'w', osm_id: '1', from: 1, to: 2 },
+      ...offsets.map((x, i) => ({
+        kind: 'barrier' as const, osm_type: 'n', osm_id: String(i + 2), from: 1, to: 2, at: point(86 + x),
+      })),
+    ] },
+  ] }} />)
+  const [a, b] = points('Private stretch 1')
+  expect(b![0]! - a![0]!).toBeCloseTo(24)
+  const symbols: { x: number; y: number }[] = []
+  for (const [i, offset] of offsets.entries()) {
+    const gate = screen.getByLabelText('Private gate ' + (i + 2))
+    const line = gate.querySelector('line')!
+    expect(line).toBeTruthy()
+    const dx = Number(line.getAttribute('x2')), dy = Number(line.getAttribute('y2'))
+    const disc = gate.querySelector('circle[r="17"]')!
+    expect(disc.parentElement!.getAttribute('transform')).toBe('translate(' + dx + ',' + dy + ')')
+    const x = offset + dx
+    expect(Math.hypot(Math.max(0, -x, x - 24), dy)).toBeGreaterThan(17 + 11 / 2)
+    for (const other of symbols) expect(Math.hypot(other.x - x, other.y - dy)).toBeGreaterThan(34)
+    symbols.push({ x, y: dy })
+  }
+})
+
+test('does not call gates at rounded leg endpoints in transit', () => {
+  const a = { latitude: 58, longitude: 12 }
+  const b = { latitude: 58, longitude: 13 }
+  render(<RouteMap journey={{ locations: [a, b], zone_data_stale: false, legs: [
+    { shape: [a, b], warned: true, marked: [
+      { kind: 'barrier', osm_type: 'n', osm_id: '1', from: 0, to: 1, at: { ...a, latitude: 58.0000001 } },
+      { kind: 'barrier', osm_type: 'n', osm_id: '2', from: 0, to: 1, at: { ...b, longitude: 12.9999999 } },
+    ] },
+  ] }} />)
+  expect(screen.queryAllByText(/In transit/)).toHaveLength(0)
+  expect(screen.getByText(/Gate · Leg 1 · Near Start/)).toBeTruthy()
+  expect(screen.getByText(/Gate · Leg 1 · Near End/)).toBeTruthy()
+})
