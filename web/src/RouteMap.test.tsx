@@ -149,6 +149,31 @@ test.each([{ offsets: [12] }, { offsets: [6, 18] }])('keeps a 24px private band 
   }
 })
 
+test('uses a keyed hollow gate when a marked square blocks every offset around a 24px band', () => {
+  const point = (x: number, y = 0) => ({ longitude: x / 1000, latitude: y / 1000 })
+  const corner = point(-54, 54)
+  const shape = [point(-98), point(-12), point(12), corner, point(54, 54), point(54, -54), point(-54, -54), corner, point(98)]
+  render(<RouteMap journey={{ locations: [point(-98), point(98)], zone_data_stale: false, legs: [
+    { shape, warned: true, marked: [
+      { kind: 'way', osm_type: 'w', osm_id: '1', from: 1, to: 2 },
+      { kind: 'barrier', osm_type: 'n', osm_id: '2', from: 1, to: 2, at: point(0) },
+      { kind: 'way', osm_type: 'w', osm_id: '3', from: 3, to: 7 },
+    ] },
+  ] }} />)
+  expect(points('Private stretch 1')).toEqual([[148, 140], [172, 140]])
+  const gate = screen.getByLabelText('Private gate 2')
+  expect(gate.getAttribute('transform')).toBe('translate(160,140)')
+  expect(gate.querySelector('circle[r="17"]')).toBeNull()
+  const ring = gate.querySelector('circle[stroke^="url"]')!
+  expect(ring.getAttribute('fill')).toBe('none')
+  expect(Number(ring.getAttribute('r')) - Number(ring.getAttribute('stroke-width')) / 2).toBeGreaterThan(Math.hypot(12, 7.5))
+  const key = screen.getByText('Gate').querySelector('svg')!
+  expect(key.querySelector('circle[stroke^="url"]')).toBeTruthy()
+  expect(key.querySelector('path')).toBeTruthy()
+  press('Zoom in')
+  expect(screen.queryByText('Gate')).toBeNull()
+})
+
 test('does not call gates at rounded leg endpoints in transit', () => {
   const a = { latitude: 58, longitude: 12 }
   const b = { latitude: 58, longitude: 13 }

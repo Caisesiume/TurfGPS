@@ -83,6 +83,10 @@ function Stripes({ id }: { id: string }) {
   )
 }
 
+function GateRing({ paint }: { paint: string }) {
+  return <circle r="18" fill="none" stroke={paint} strokeWidth="5" pathLength="100" strokeDasharray="20 5" />
+}
+
 function Gate({ paint }: { paint: string }) {
   return (
     <>
@@ -133,7 +137,10 @@ export default function RouteMap({ journey }: { journey: Journey }) {
   const stretches = crossings.filter(c => !c.gate).map(c => c.path)
   const occupied: XY[] = []
   function gatePosition(anchor: XY) {
-    if (anchor.x < 0 || anchor.x > 320 || anchor.y < 0 || anchor.y > 280) return anchor
+    if (anchor.x < 0 || anchor.x > 320 || anchor.y < 0 || anchor.y > 280) {
+      if (anchor.x < -22 || anchor.x > 342 || anchor.y < -22 || anchor.y > 302) return anchor
+      return clearOfPaths(anchor, stretches, 31, 31) ? anchor : undefined
+    }
     const directions = [[0, -1], [0, 1], [1, 0], [-1, 0], [1, -1], [-1, 1], [1, 1], [-1, -1]] as const
     const options = [anchor]
     for (const distance of [36, 72]) {
@@ -148,14 +155,16 @@ export default function RouteMap({ journey }: { journey: Journey }) {
       fallback ??= p
       if (occupied.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= 40)) return p
     }
-    return fallback ?? anchor
+    return fallback
   }
   const gates = crossings.map(({ gate, path }) => {
     if (!gate) return null
     const anchor = screen(path[0]!)
     const symbol = gatePosition(anchor)
-    occupied.push(symbol)
-    return { anchor, dx: symbol.x - anchor.x, dy: symbol.y - anchor.y }
+    // With no clear position, keep the point hollow and show its icon in the key.
+    const position = symbol ?? anchor
+    occupied.push(position)
+    return { anchor, hollow: !symbol, dx: position.x - anchor.x, dy: position.y - anchor.y }
   })
   // Keep labels outside the point symbols, even for a return to the start.
   const labels = stops.map(stop => {
@@ -241,8 +250,8 @@ export default function RouteMap({ journey }: { journey: Journey }) {
                 <line x2={gate.dx} y2={gate.dy} stroke="#291704" strokeWidth="2" />
               )}
               <g transform={'translate(' + gate.dx + ',' + gate.dy + ')'}>
-                {current?.selected === i && <circle r="20" fill="none" stroke="#b45309" strokeWidth="3" />}
-                <Gate paint={paint} />
+                {current?.selected === i && <circle r={gate.hollow ? 22 : 20} fill="none" stroke="#b45309" strokeWidth="3" />}
+                {gate.hollow ? <GateRing paint={paint} /> : <Gate paint={paint} />}
               </g>
             </g>
           ))}
@@ -266,6 +275,15 @@ export default function RouteMap({ journey }: { journey: Journey }) {
               <g transform="translate(48,17)"><Gate paint={'url(#' + id + 'key)'} /></g>
             </svg>
             Private property
+          </span>
+        )}
+        {gates.some(gate => gate?.hollow) && (
+          <span className="flex items-center gap-1">
+            <svg width="82" height="42" aria-hidden="true">
+              <g transform="translate(21,21)"><GateRing paint={'url(#' + id + 'key)'} /></g>
+              <g transform="translate(64,21)"><Gate paint={'url(#' + id + 'key)'} /></g>
+            </svg>
+            Gate
           </span>
         )}
       </div>
