@@ -9,7 +9,7 @@ import { completeOrder } from './attributes'
 export const apiBaseUrl: string = import.meta.env.VITE_API_BASE_URL
 
 // Convert decimal minutes without rounding through a JS floating-point number.
-function seconds(minutes: string) {
+export function seconds(minutes: string) {
   const raw = minutes.trim().replace(',', '.')
   if (!/^\d+(?:\.\d+)?$/.test(raw) || !/[1-9]/.test(raw)) return
   const scale = raw.split('.')[1]?.length ?? 0

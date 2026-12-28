@@ -1,11 +1,14 @@
 import { type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AttributeOrderEditor from './AttributeOrderEditor'
-import { apiBaseUrl, fetchRecommendations } from './api'
+import { apiBaseUrl, fetchRecommendations, seconds } from './api'
+import { fetchJourney, type Journey } from './journey'
+import JourneyReview from './JourneyReview'
 import PrivateAccessAlert from './PrivateAccessAlert'
 import { parse, Visits } from './StopReview'
 
 type State =
-  | { kind: 'ready' | 'pending' | 'privateAccess' }
+  | { kind: 'ready' | 'pending' | 'reviewing' | 'privateAccess' }
+  | { kind: 'driving'; journey: Journey }
   | { kind: 'failed'; message: string }
   | { kind: 'done'; report: ReturnType<typeof parse> }
 
@@ -35,6 +38,11 @@ const rowButton = 'min-h-11 rounded-lg border border-slate-400 px-3 text-sm font
 function decimal(raw: string) {
   const value = raw.trim().replace(',', '.')
   return /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value) ? Number(value) : NaN
+}
+
+function focusResult(element: HTMLElement | null) {
+  element?.focus({ preventScroll: true })
+  element?.scrollIntoView?.({ block: 'start' })
 }
 
 export default function LiveJourney() {
@@ -84,7 +92,7 @@ export default function LiveJourney() {
     return () => window.removeEventListener('pageshow', onPageShow)
   }, [])
 
-  async function plan(data: FormData) {
+  async function plan(data: FormData, action: 'driving' | 'stops') {
     active.current?.abort()
     const field = (name: string) => String(data.get(name) ?? '').trim()
     const limit = (name: string) => field(name) ? decimal(field(name)) : undefined
@@ -99,13 +107,32 @@ export default function LiveJourney() {
       setState({ kind: 'failed', message: 'Enter latitudes from −90 to 90 and longitudes from −180 to 180 in decimal degrees.' })
       return
     }
-    if (!order) {
-      setState({ kind: 'failed', message: 'Select “Use my attribute order” and review all ranks before planning.' })
+    const extraTime = field('minutes')
+    if (action === 'driving' && !seconds(extraTime)) {
+      setState({ kind: 'failed', message: 'Enter a positive number of minutes.' })
       return
     }
 
     const controller = new AbortController()
     active.current = controller
+    if (action === 'driving') {
+      setState({ kind: 'reviewing' })
+      try {
+        const journey = await fetchJourney({ origin, intermediates, destination }, controller.signal, extraTime)
+        if (!controller.signal.aborted) setState({ kind: 'driving', journey })
+      } catch {
+        if (!controller.signal.aborted) {
+          setState({ kind: 'failed', message: 'Could not show a driving route. Check the locations and try again.' })
+        }
+      }
+      return
+    }
+
+    if (!order) {
+      setState({ kind: 'failed', message: 'Select “Use my attribute order” and review all ranks before planning.' })
+      return
+    }
+
     setState({ kind: 'pending' })
     try {
       const result = await fetchRecommendations({
@@ -113,7 +140,7 @@ export default function LiveJourney() {
         max_walk_metres: limit('max_walk_metres'),
         max_gain_metres: limit('max_gain_metres'),
         max_gradient: limit('max_gradient'),
-      }, field('minutes'), controller.signal)
+      }, extraTime, controller.signal)
       if (controller.signal.aborted) return
       if (result.privateAccess) {
         setState({ kind: 'privateAccess' })
@@ -139,13 +166,10 @@ export default function LiveJourney() {
     <section aria-labelledby="live-title" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <h2 id="live-title" className="text-xl font-semibold">Real journey</h2>
       <p className="mt-1 text-sm text-slate-600">
-        Enter decimal degrees. Planning sends your coordinates and preferences to <span className="wrap-anywhere">{new URL(apiBaseUrl).host}</span>. TurfGPS does not request your device location.
+        Enter decimal degrees. Both actions send your coordinates and extra time to <span className="wrap-anywhere">{new URL(apiBaseUrl).host}</span>. Only stop planning sends your walking limits and attribute order. TurfGPS does not request your device location.
       </p>
-      <form ref={form} className="mt-4 space-y-4" autoComplete="off" method="post" onChange={invalidate}
-        onSubmit={event => {
-          event.preventDefault()
-          void plan(new FormData(event.currentTarget))
-        }}>
+      <form ref={form} className="mt-4 space-y-4" autoComplete="off" method="post" onChange={invalidate} onInvalid={invalidate}
+        onSubmit={event => event.preventDefault()}>
         <Coordinates place="Origin" name="origin" />
         {rows.map((id, index) => {
           const number = index + 1
@@ -169,6 +193,19 @@ export default function LiveJourney() {
         </button>
         <Coordinates place="Destination" name="destination" />
         <Field ref={minutes} label="Extra time in minutes" name="minutes" />
+        <div>
+          <button type="button" disabled={state.kind === 'reviewing'} aria-describedby="driving-help"
+            className="w-full rounded-lg border-2 border-teal-800 px-4 py-3 font-semibold text-teal-900 hover:bg-teal-50 focus:outline-2 focus:outline-teal-700 disabled:opacity-70"
+            onClick={event => {
+              if (event.currentTarget.form) void plan(new FormData(event.currentTarget.form), 'driving')
+            }}>
+            {state.kind === 'reviewing' ? 'Loading driving route…' : 'Review driving route'}
+          </button>
+          <p id="driving-help" className="mt-2 text-sm text-slate-600">
+            Requires locations and extra time. You can skip the walking limits and attribute ranking.
+          </p>
+        </div>
+        <h3 className="border-t border-slate-200 pt-4 font-semibold">Stop recommendations</h3>
         <fieldset className="min-w-0 space-y-3">
           <legend className="font-semibold">Walking limits (optional)</legend>
           <Field label="Maximum walk (metres)" name="max_walk_metres" optional />
@@ -177,22 +214,36 @@ export default function LiveJourney() {
           <p className="text-sm text-slate-600">Distance is one way. Gain includes the return. Enter 0.08 for an 8% gradient.</p>
         </fieldset>
         <div>
-          <h3 className="font-semibold">Attribute order (required)</h3>
+          <h3 className="font-semibold">Attribute order (required for stops)</h3>
           <AttributeOrderEditor value={order} onChange={next => {
             invalidate()
             setOrder(next)
           }} />
         </div>
-        <button disabled={state.kind === 'pending'} className="w-full rounded-lg bg-teal-800 px-4 py-3 font-semibold text-white hover:bg-teal-900 disabled:opacity-70">
+        <button type="button" disabled={state.kind === 'pending'}
+          className="w-full rounded-lg bg-teal-800 px-4 py-3 font-semibold text-white hover:bg-teal-900 disabled:opacity-70"
+          onClick={event => {
+            const planner = event.currentTarget.form
+            if (planner?.reportValidity()) void plan(new FormData(planner), 'stops')
+          }}>
           {state.kind === 'pending' ? 'Planning…' : 'Plan journey'}
         </button>
       </form>
       <p className="sr-only" aria-live="polite">
+        {state.kind === 'reviewing' && 'Loading driving route…'}
+        {state.kind === 'driving' && 'Driving route ready for review below.'}
         {state.kind === 'pending' && 'Planning journey…'}
         {state.kind === 'done' && 'Journey report ready below.'}
       </p>
+      {state.kind === 'driving' && (
+        <div className="mt-4">
+          <h3 ref={focusResult} tabIndex={-1} className="scroll-mt-4 text-lg font-semibold">Driving route without recommended stops</h3>
+          <p className="mb-3 text-sm text-slate-600">Confirming this driving route cannot approve a withheld stop report.</p>
+          <JourneyReview journey={state.journey} />
+        </div>
+      )}
       {state.kind === 'privateAccess' && <PrivateAccessAlert />}
-      {state.kind === 'failed' && <p role="alert" className="mt-3 text-sm text-red-800">{state.message}</p>}
+      {state.kind === 'failed' && <p ref={focusResult} tabIndex={-1} role="alert" className="mt-3 scroll-mt-4 text-sm text-red-800">{state.message}</p>}
       {state.kind === 'done' && <>
         {state.report.routes.some(stops => stops.length > 0) && (
           <p className="mt-4 text-sm text-slate-600">Manoeuvre times are estimates. Slowing down and rejoining traffic may take longer.</p>
