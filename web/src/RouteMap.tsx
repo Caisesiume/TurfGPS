@@ -89,14 +89,20 @@ function geometry(journey: Journey, zones: MapZone[], size: Size) {
     return { point: project(zone, stop.x), stop }
   })
   const overview = fit([...legs.flat(), ...stops, ...crossings.flatMap(c => c.path), ...pins.flatMap(p => [p.point, p.stop])], 12, size)
+  // Give the zoom controls a full touch target of clearance without
+  // displacing the easternmost zone from its true position.
+  if (pins.some(({ point }) => (point.x - overview.x) * overview.scale > size.width / 2 - 74 &&
+    (point.y - overview.y) * overview.scale < 175 - size.height / 2)) {
+    overview.x += 14 / overview.scale
+  }
   return { legs, stops, crossings, pins, overview, tiled, base, world }
 }
 
 function Stripes({ id }: { id: string }) {
   return (
-    <pattern id={id} width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(40)">
-      <rect width="8" height="8" fill="#fff4d9" />
-      <rect width="4" height="8" fill="#a34812" />
+    <pattern id={id} width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(-30)">
+      <rect width="9" height="9" fill="#615b90" />
+      <rect width="2.5" height="9" fill="#d9d9f3" />
     </pattern>
   )
 }
@@ -107,11 +113,10 @@ function Gate({ paint }: { paint: string }) {
   const rails = 'M-7 6V-6M7 6V-6M-7 -4H7L-7 4H7'
   return (
     <>
-      <circle r="16.5" fill="none" stroke="white" strokeWidth="7" />
-      <circle r="16.5" fill="none" stroke="#793510" strokeWidth="5.5" />
-      <circle r="16.5" fill="none" stroke={paint} strokeWidth="4" />
+      <circle r="15.5" fill="none" stroke="white" strokeWidth="4" />
+      <circle r="15.5" fill="none" stroke={paint} strokeWidth="2.5" />
       <path d={rails} fill="none" stroke="white" strokeWidth="4" strokeLinecap="round" />
-      <path d={rails} fill="none" stroke="#582609" strokeWidth="2" strokeLinecap="round" />
+      <path d={rails} fill="none" stroke="#454164" strokeWidth="2" strokeLinecap="round" />
     </>
   )
 }
@@ -193,6 +198,9 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
   // Keep the stop at its real position and offset nearby zone numbers.
   // A leader ties each displaced number back to its exact position.
   if (focus) occupied.push(screen(focus.stop))
+  const carStops = pins.flatMap(({ point, stop }) =>
+    point.x === stop.x && point.y === stop.y ? [] : [screen(stop)])
+  const clearOfStops = (p: XY) => carStops.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29)
   const bottomEdge = height - (tiled ? 38 : 22)
   const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= bottomEdge &&
     clearOfControls(p, 22, 22)
@@ -200,7 +208,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
   const reserved = occupied.length
   const markers = pins.map(({ point }) => {
     const anchor = screen(point)
-    const free = (p: XY) => visible(p) && occupied.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 44)
+    const free = (p: XY) => visible(p) && clearOfStops(p) && occupied.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 44)
     let pos = anchor
     let crowded = false
     if (onScreen(anchor)) {
@@ -231,7 +239,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
     const cells: (XY & { onDrive: boolean })[] = []
     for (let x = 22; x <= width - 22; x += 44) {
       for (let y = 22; y <= bottomEdge; y += 44) {
-        if (visible({ x, y }) && fixed.every(q => Math.hypot(x - q.x, y - q.y) >= 44)) {
+        if (visible({ x, y }) && clearOfStops({ x, y }) && fixed.every(q => Math.hypot(x - q.x, y - q.y) >= 44)) {
           cells.push({ x, y, onDrive: !clearOfPaths({ x, y }, legs, 20, 20) })
         }
       }
@@ -340,21 +348,19 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
             const tiny = path.every(p => Math.hypot(screen(p).x - first.x, screen(p).y - first.y) < 20)
             return (
               <g key={i} fill="none" strokeLinejoin="round">
-                <polyline points={points(path)} stroke={current?.selected === i ? '#b45309' : '#793510'} strokeWidth={current?.selected === i ? 14 : 10} />
-                <polyline aria-label={'Private stretch ' + (i + 1)} points={points(path)} stroke={paint} strokeWidth="8" />
-                {tiny && <circle cx={first.x} cy={first.y} r="21" stroke={paint} strokeWidth="4" />}
+                <polyline points={points(path)} stroke={current?.selected === i ? '#454164' : '#615b90'} strokeWidth={current?.selected === i ? 9 : 6} />
+                <polyline aria-label={'Private stretch ' + (i + 1)} points={points(path)} stroke={paint} strokeWidth="5" />
+                {tiny && <circle cx={first.x} cy={first.y} r="20" stroke={paint} strokeWidth="2" />}
               </g>
             )
-          })}
-          {pins.map(({ stop, point }, i) => {
-            const at = screen(stop)
-            if (Math.hypot(point.x - stop.x, point.y - stop.y) * view.scale < 22) return null
-            return <circle key={i} cx={at.x} cy={at.y} r="5" stroke="#112337" strokeWidth="3" fill="white" />
           })}
           {markers.map(({ anchor, pos }, i) => <g key={i}>
             <line x1={anchor.x} x2={pos.x} y1={anchor.y} y2={pos.y} stroke="#112337" strokeOpacity={crowded ? 0.4 : 1} strokeWidth="1.5" />
             <circle cx={anchor.x} cy={anchor.y} r="3" fill="#112337" />
           </g>)}
+          {carStops.map((at, i) => (
+            <circle key={i} cx={at.x} cy={at.y} r="5" stroke="#112337" strokeWidth="3" fill="white" />
+          ))}
           {labels.map(({ label, name }) => label && (
             <g key={name} transform={'translate(' + label.x + ',' + label.y + ')'}>
               <rect x="-25" y="-11" width="50" height="22" rx="6" fill="#0f172a" />
@@ -363,7 +369,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
           ))}
           {gates.map((gate, i) => gate && (
             <g key={i} aria-label={'Private gate ' + (i + 1)} transform={'translate(' + gate.x + ',' + gate.y + ')'}>
-              {current?.selected === i && <circle r="24" fill="none" stroke="#b45309" strokeWidth="3" />}
+              {current?.selected === i && <circle r="19" fill="none" stroke="#615b90" strokeWidth="2" />}
               <Gate paint={paint} />
             </g>
           ))}
@@ -406,19 +412,16 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
         </div>
         {tiled && <a className="absolute bottom-0 right-0 bg-white/90 px-1 text-[10px]" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>}
       </div>
-      {crossings.length > 0 && <div className="flex flex-wrap items-center justify-center gap-x-3 bg-white px-2 pt-1 text-xs font-medium">
-        <span className="flex items-center gap-2"><span className="h-1.5 w-5 rounded-full bg-[#2256dd]" />Route</span>
-        {crossings.length > 0 && (
-          <span className="flex items-center gap-1">
-            <svg width="70" height="40" aria-hidden="true">
-              <defs><Stripes id={id + 'key'} /></defs>
-              <rect x="1" y="15.5" width="24" height="9" fill={'url(#' + id + 'key)'} stroke="#793510" />
-              <g transform="translate(50,20)"><Gate paint={'url(#' + id + 'key)'} /></g>
-            </svg>
-            Private property
-          </span>
-        )}
-        <select aria-label="Jump to a private crossing" className="min-h-11 max-w-[43%] rounded-full bg-slate-100 px-2 text-xs font-semibold"
+      {crossings.length > 0 && <div className="mx-auto flex w-full max-w-xl flex-wrap items-center justify-between gap-x-1 bg-white px-4 pt-1.5 text-[13px] font-medium">
+        <span className="flex items-center gap-1">
+          <svg width="54" height="32" aria-hidden="true">
+            <defs><Stripes id={id + 'key'} /></defs>
+            <rect x="1" y="13.5" width="21" height="5" rx="2.5" fill={'url(#' + id + 'key)'} stroke="#615b90" />
+            <g transform="translate(39,16) scale(.8)"><Gate paint={'url(#' + id + 'key)'} /></g>
+          </svg>
+          Private property
+        </span>
+        <select aria-label="Jump to a private crossing" className="min-h-11 w-[7.5rem] max-w-[43%] bg-white text-right font-medium text-slate-600"
           value={current?.selected ?? ''}
           onChange={event => {
             map.current?.scrollIntoView?.({ block: 'nearest' })

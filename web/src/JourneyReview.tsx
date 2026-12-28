@@ -37,10 +37,7 @@ function PrivateReview({ journey }: { journey: Journey }) {
 
   return (
     <div className="mx-auto max-h-[50dvh] w-full max-w-xl shrink-0 space-y-2 overflow-y-auto overscroll-contain px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-      <p role="alert" id={warningId} className="flex items-center gap-3 bg-white pt-3 text-sm font-semibold leading-snug">
-        <svg aria-hidden="true" className="size-6 shrink-0 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v5m0 3h.01" />
-        </svg>
+      <p role="alert" id={warningId} className="bg-white text-sm font-medium leading-snug text-slate-800">
         This route includes private property. Please reconsider this route.
       </p>
       {step === 'confirmed' ? (
@@ -50,7 +47,7 @@ function PrivateReview({ journey }: { journey: Journey }) {
           <button type="button" autoFocus className={primary} onClick={() => setStep('returned')}>
             Back to review
           </button>
-          <button type="button" aria-describedby={warningId} className={action + ' bg-amber-100 text-amber-950 hover:bg-amber-200'} onClick={() => setStep('confirmed')}>
+          <button type="button" aria-describedby={warningId} className={action + ' bg-[#efeff8] text-[#393555] hover:bg-[#e2e2f1]'} onClick={() => setStep('confirmed')}>
             I confirm taking this route across private property
           </button>
         </div>

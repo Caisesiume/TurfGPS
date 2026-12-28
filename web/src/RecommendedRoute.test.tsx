@@ -17,12 +17,12 @@ const shared = 'Stopping legality at the quay is unverified.'
 const second = 'Check signs at the park.'
 const alternative = 'Check parking at the hill.'
 
-function review() {
+function review(sharedNotices = [shared]) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
   const report = parse(JSON.stringify({
     candidateLimitNotice: '',
     routes: [
-      [{ zone: 810, additionalZones: [102], notices: [shared] }, { zone: 526, notices: [second] }],
+      [{ zone: 810, additionalZones: [102], notices: sharedNotices }, { zone: 526, notices: [second] }],
       [{ zone: 439, notices: [alternative] }],
     ],
     routeInfo: [
@@ -86,6 +86,8 @@ test('numbers zones in visit order and keeps the same stop notice across a share
   review()
   expect(screen.getByText('3 zones')).toBeTruthy()
   expect(screen.getByText(/2 stops/)).toBeTruthy()
+  expect(screen.getAllByText(shared)).toHaveLength(1)
+  expect(screen.getByText(second)).toBeTruthy()
   click('Review zones')
   expectSelection('Pier', shared)
   expect(screen.getByText('Zone 1 of 3 · Stop 1 of 2')).toBeTruthy()
@@ -98,8 +100,28 @@ test('numbers zones in visit order and keeps the same stop notice across a share
   click('Previous')
   expectSelection('Beacon', shared)
   click('Overview')
-  expect(screen.queryByText(shared)).toBeNull()
+  expect(screen.getAllByText(shared)).toHaveLength(1)
   expect(screen.queryByRole('button', { pressed: true })).toBeNull()
+  fireEvent.click(screen.getByText(second))
+  expectSelection('Oak', second)
+})
+
+test('groups notices by visit and resets the details scroll on zone changes', () => {
+  const unsure = 'We’re unsure whether you can stop here.'
+  review([shared, unsure])
+  const details = screen.getByRole('region', { name: 'Route details' })
+  const row = within(details).getByRole('button', { name: /Stop 1 · Zones 1–2/ })
+  expect(within(row).getByText(shared)).toBeTruthy()
+  expect(screen.getAllByText(unsure)).toHaveLength(1)
+  expect(within(details).getByRole('button', { name: /Stop 2 · Zone 3/ })).toBeTruthy()
+  details.scrollTop = 100
+  fireEvent.click(within(row).getByText(unsure))
+  expectSelection('Pier', shared)
+  expect(details.scrollTop).toBe(0)
+  details.scrollTop = 80
+  click('Zone 2, Beacon')
+  expectSelection('Beacon', shared)
+  expect(details.scrollTop).toBe(0)
 })
 
 test('switching replaces the route, pins and stale data warning and resets the selected stop', () => {
@@ -112,6 +134,7 @@ test('switching replaces the route, pins and stale data warning and resets the s
   expectMap(['Summit'], 2)
   expect(screen.queryByText(/Zone data is stale/i)).toBeNull()
   expect(screen.queryByText(shared)).toBeNull()
+  expect(screen.getByText(alternative)).toBeTruthy()
   expect(screen.getByText('1 zone')).toBeTruthy()
   click('Zone 1, Summit')
   expectSelection('Summit', alternative)

@@ -5,6 +5,18 @@ import RouteMap from './RouteMap'
 
 afterEach(cleanup)
 
+test('a nearby zone cannot cover its separate car stop on the overview', () => {
+  const stop = { latitude: 0, longitude: 0.005 }
+  const shape = [{ ...stop, longitude: 0 }, stop, { ...stop, longitude: 0.01 }]
+  const zone = { id: 8, name: 'Quay', ...stop, latitude: 0.0005, stop }
+  render(<RouteMap journey={{ locations: [shape[0]!, shape[2]!], zone_data_stale: false,
+    legs: [{ shape, warned: false }] }} zones={[zone]} />)
+  const pin = screen.getByRole('button', { name: 'Zone 1, Quay' })
+  const [x, y] = points('Leg 1')[1]!
+  expect(screen.getByRole('img', { name: /Driving route/ }).querySelector(`circle[cx="${x}"][cy="${y}"]`)).toBeTruthy()
+  expect(Math.hypot(parseFloat(pin.style.left) - x!, parseFloat(pin.style.top) - y!)).toBeGreaterThan(28)
+})
+
 test.each([[1, 262, false], [12, 262, false], [12, 220, false], [12, 240, true],
   [19, 262, false], [18, 220, false], [16, 240, true]] as const)(
   'keeps %i zones clear of controls at height %i with tiles %s', (count, height, tiles) => {

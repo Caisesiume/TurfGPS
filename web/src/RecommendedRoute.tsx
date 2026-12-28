@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import RouteMap from './RouteMap'
 import type { parse, RouteGeometry } from './StopReview'
 
@@ -23,6 +23,10 @@ function SelectedRoute({ report, route, geometry, info }: {
   report: Report; route: number; geometry: RouteGeometry; info: Info
 }) {
   const [active, setActive] = useState<number>()
+  const details = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (details.current) details.current.scrollTop = 0
+  }, [active])
   const stops = report.routes[route]!
   const { zones } = geometry
   const selected = active === undefined ? undefined : zones[active]
@@ -39,7 +43,7 @@ function SelectedRoute({ report, route, geometry, info }: {
   return (
     <>
       <RouteMap journey={journey} zones={zones} active={active} onZone={setActive} />
-      <section aria-label="Route details" className="relative max-h-[42dvh] shrink-0 space-y-3 overflow-y-auto bg-white px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]">
+      <section ref={details} aria-label="Route details" className="relative max-h-[39dvh] shrink-0 scroll-pb-16 space-y-2 overflow-y-auto bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]">
         <div className="flex items-center justify-between gap-3" aria-live="polite">
           {selected && active !== undefined ? (
             <div className="min-w-0">
@@ -71,7 +75,29 @@ function SelectedRoute({ report, route, geometry, info }: {
           </p>)}
         </div>
         {active === undefined && zones.length > 0 && (
-          <button type="button" className={action + ' w-full'} onClick={() => setActive(0)}>Review zones</button>
+          <>
+            <div className="divide-y divide-slate-100 text-sm empty:hidden">
+              {visits.map((index, first) => {
+                if (visits[first - 1] === index) return null
+                const stop = stops[index]!
+                if (!stop.notices.length) return null
+                const count = 1 + (stop.additionalZones?.length ?? 0)
+                return (
+                  <button key={index} type="button" onClick={() => setActive(first)}
+                    className="flex min-h-11 w-full items-center justify-between gap-2 py-0.5 text-left active:bg-slate-50">
+                    <span className="min-w-0">
+                      <span className="font-semibold">Stop {index + 1} · {count === 1 ? `Zone ${first + 1}` : `Zones ${first + 1}–${first + count}`}</span>
+                      {stop.notices.map((text, i) => <span key={i} className="block wrap-anywhere whitespace-pre-line text-slate-700">{text}</span>)}
+                    </span>
+                    <span aria-hidden="true" className="text-xl text-slate-500">›</span>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="sticky bottom-0 bg-white py-1">
+              <button type="button" className={action + ' w-full'} onClick={() => setActive(0)}>Review zones</button>
+            </div>
+          </>
         )}
         {active !== undefined && (
           <div className="flex gap-3">
