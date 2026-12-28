@@ -11,19 +11,9 @@ import (
 // The run at a location the user entered, and transit everywhere else on a leg
 // (#248, `FR-125`, `FR-126`, `Architecture.md § The route check`, step 4).
 //
-// THE READING. At an end of the leg that is a location the user entered, the
-// run is the leg's edges from that end along marked ways, up to the first edge
-// along a way not marked. It is admitted only where all of this holds:
-//
-//   - the leg meets an unmarked way after it: a leg that never leaves marked
-//     ways has no run, since the run joins the location to the first unmarked
-//     way (`FR-126`, `RD-057`);
-//   - no edge of it crosses a marked area, which is #253's to read (`FR-128`)
-//     and so refuses until it does;
-//   - its marked length, measured along the geometry the tables hold, is no
-//     more than the least that joins the location to an unmarked way, measured
-//     the same way (AccessMarkings.Run). A least that is undefined admits
-//     nothing.
+// An entered end may have a restricted prefix. AreaRunChecker proves
+// geographic exits, including cuts inside an edge (RD-106). The ordinary
+// way check below requires a following unmarked edge and a least run.
 //
 // An admitted run admits the marked ways it runs along and the marked barriers
 // on them, and one barrier more: the one at the node the run ends at, where it
@@ -72,6 +62,11 @@ func (p *Planner) checkRuns(ctx context.Context, a *answer, ends legEnds) error 
 		run    = [2][]int{}
 	)
 
+	for _, c := range crossings {
+		if c.Edge < 0 || c.Edge >= len(edges) {
+			return errors.New("crossing outside leg")
+		}
+	}
 	for side, entered := range []bool{ends.fromEntered, ends.toEntered} {
 		if !entered {
 			continue
@@ -84,11 +79,14 @@ func (p *Planner) checkRuns(ctx context.Context, a *answer, ends legEnds) error 
 			k++
 		}
 
-		if k == 0 {
+		run[side] = order[:k]
+		handled, err := p.checkAreaRun(ctx, a, order, k, side, admitted)
+		if err != nil {
+			return err
+		}
+		if handled || k == 0 {
 			continue
 		}
-
-		run[side] = order[:k]
 
 		if k == len(order) || slices.ContainsFunc(order[:k], func(e int) bool { return hasKind(crossings, e, "area") }) {
 			continue
@@ -214,11 +212,10 @@ type entrance struct {
 }
 
 func (e entrances) observe(locations [2]Point, a *answer, retry bool) error {
-	// The check identifies an intersecting edge but cannot yet establish
-	// a run inside an area (#293). Preserve both exact placements through
+	// Preserve both exact placements on an area hit through
 	// every retry and later visit. Otherwise excluding the crossing road
 	// can move an unmarked end across a wall inside the drift tolerance.
-	area := slices.ContainsFunc(a.crossings, func(c Crossing) bool { return c.Kind == "area" })
+	area := hasAreaHit(*a)
 	for side, point := range [2]Point{a.shape[0], a.shape[len(a.shape)-1]} {
 		run, loc := a.runs[side], locations[side]
 		var way int64

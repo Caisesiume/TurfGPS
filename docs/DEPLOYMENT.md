@@ -297,6 +297,44 @@ back, stop the new readers and loader before running
 `0010_pedestrian_way.down.sql`. This drops derived evidence. Reapply and
 reload the file to restore it.
 
+**Marked area runs (#293, RD-106).** Apply migrations in numerical order.
+After `0011_elevation.sql`, install `0012_area_run.sql` before using the
+updated access loader or reader. Neither the service nor the loader applies
+migrations. The migration alone gives existing loads no area run graph.
+
+1. Rehearse 0012, verification and rollback on a disposable migrated copy.
+   Before rollout, measure peak memory, storage and load time with a country
+   extract on a development or CI host. Allow space for staging the highway
+   network and replacing the graph in one transaction.
+2. Drain planning and stop old writers. After PR approval and explicit Owner
+   authorisation, follow the [migration procedure](guides/migrations.md).
+   The operator runs `psql -v ON_ERROR_STOP=1 -f migrations/0012_area_run.sql`.
+   Verify the schema before proceeding under the [migration instructions](../migrations/README.md#applying-one).
+3. Follow the tile build below with the verified new loader, even if the
+   extract digest is unchanged. Step 3 must use the guarded file reload
+   with the skip margin and its origin for any load with a predecessor.
+   Only the file loader publishes the graph with the new load. Never
+   relabel an old load or populate the publication record by hand.
+4. Before the swap in step 4, require exactly one row from this check.
+   Match the loader's load ID and the act's SHA-256. Keep the existing
+   classification and tile checks.
+
+   ```sql
+   SELECT l.id, l.extract_sha256
+   FROM public.osm_extract_load AS l
+   JOIN public.area_run_publication AS p ON p.load_id = l.id
+   WHERE l.current AND p.revision = 'RD-106'
+     AND p.part_rows = (SELECT count(*) FROM public.area_run_part WHERE load_id = l.id)
+     AND p.unknown_rows = (SELECT count(*) FROM public.area_run_unknown WHERE load_id = l.id);
+   ```
+
+If publication fails, the transaction rolls back. If the check fails after
+commit, keep planning drained and repeat the guarded build before swapping.
+A matching publication cannot prove an individual exit. Missing or incomplete
+evidence still rules out any run that depends on it. For schema rollback,
+stop the updated readers and loader first. Reapply 0012 and repeat the
+guarded file reload to restore the graph.
+
 **The act, in order.** Each step starts only once the one before it has succeeded.
 
 1. **Fix the file.** The `.osm.pbf` file is copied once, into a directory of the act's own. The SHA-256 is computed from the copy, not from its source, the copy is renamed to that SHA-256 as 64 lower-case hexadecimal digits followed by `.osm.pbf`, and its write permission is removed. That path is the **act's file**, and it is the only file the act reads from here on: the act derives it here and passes it to steps 2 and 3, and no later step is given a path by hand. From the SHA-256 comes the **tile stamp**: the SHA-256's first 16 hexadecimal digits, read as an unsigned 64-bit integer. A file whose stamp is zero cannot be served, because the engine omits a zero stamp from what it reports ([`serializers.cc:120`](https://github.com/valhalla/valhalla/blob/3.9.1/src/tyr/serializers.cc#L120)).

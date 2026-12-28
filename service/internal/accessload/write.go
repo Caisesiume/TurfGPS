@@ -136,7 +136,8 @@ func column(key string) string {
 // load as current. The axis order is named: ST_MakePoint takes longitude, then
 // latitude.
 const (
-	truncateFeatures = `TRUNCATE public.access_way_exit, public.access_barrier_way, public.access_area, public.access_barrier, public.access_way, public.stopping_way, public.pedestrian_way`
+	truncateFeatures = `TRUNCATE public.access_way_exit, public.access_barrier_way, public.access_area, public.access_barrier, public.access_way, public.stopping_way, public.pedestrian_way,
+ public.area_run_part, public.area_run_unknown, public.area_run_publication`
 
 	insertWays = `
 INSERT INTO public.access_way (way_id, ` + keyColumns + `, geom, nodes)
@@ -264,11 +265,12 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	fromFile := ex == nil
 	var roads, walks int64
-	if ex == nil {
+	if fromFile {
 		ex, roads, walks, err = stageRoads(ctx, tx, path, log)
 		if err != nil {
-			return Record{}, fmt.Errorf("staging stopping and pedestrian ways: %w", err)
+			return Record{}, fmt.Errorf("staging road geometry, stopping and pedestrian ways: %w", err)
 		}
 	}
 
@@ -364,6 +366,12 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 	if err := tx.QueryRow(ctx, insertRecord, ex.SHA256, timestamp, ex.WayFeatures, rec.WayRows, ex.BarrierFeatures,
 		rec.BarrierRows, rec.BarrierWayRows, rec.WayExitRows, rec.AreaFeatures, rec.AreaRows, areasSkipped, waysSkipped, roads > 0).Scan(&rec.ID); err != nil {
 		return Record{}, fmt.Errorf("recording the load: %w", err)
+	}
+
+	if fromFile {
+		if _, err := tx.Exec(ctx, `SELECT public.publish_area_runs($1::bigint)`, rec.ID); err != nil {
+			return Record{}, fmt.Errorf("publishing area runs: %w", err)
+		}
 	}
 
 	if roads > 0 {

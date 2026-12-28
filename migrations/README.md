@@ -11,6 +11,11 @@ and nothing here is compiled into the Go module.
 
 ## Files
 
+`0012_area_run.sql` follows `0011_elevation.sql` and is required before
+upgrading the access loader or reader. Existing loads gain no RD-106 graph
+until a guarded file reload publishes a new load. Follow the upgrade and
+pre-swap checks in [DEPLOYMENT.md](../docs/DEPLOYMENT.md).
+
 `0011_elevation.sql` installs the PostGIS raster extension and creates
 the empty elevation block store and GiST index. Rollback drops derived
 data and leaves the shared extension. See `docs/DEPLOYMENT.md` before use.
@@ -120,6 +125,9 @@ psql -v ON_ERROR_STOP=1 -f migrations/0005_access_load_skips.verify.sql
 psql -v ON_ERROR_STOP=1 -f migrations/0006_zone_feed_success.sql
 psql -v ON_ERROR_STOP=1 -f migrations/0006_zone_feed_success.verify.sql
 ```
+
+Continue the same sequence for each subsequent migration in numerical order
+through 0012 before running the updated access loader.
 
 The verify script runs second and is not optional. `CREATE INDEX` succeeding
 proves nothing about whether the planner uses the index, and `CREATE TABLE IF
