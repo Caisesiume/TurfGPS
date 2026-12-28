@@ -132,7 +132,8 @@ func (p *sitesPass) finish(ex *Extract, missing *skipper) error {
 		}
 		// Non-area relations and ordinary nodes supply no site evidence.
 		// A skipped area may still have a readable way or retained rings.
-		if !f.way && !f.area && !(k.typ == 'n' && f.parking) {
+		parkingNode := k.typ == 'n' && f.parking
+		if !f.way && !f.area && !parkingNode {
 			continue
 		}
 		for _, m := range f.members {

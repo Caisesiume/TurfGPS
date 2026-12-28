@@ -316,9 +316,10 @@ func (s *skipper) skip(typ byte, id int64, kind string, reason SkipReason, membe
 	s.counts[reason]++
 
 	osmType := "relation"
-	if typ == 'w' {
+	switch typ {
+	case 'w':
 		osmType = "way"
-	} else if typ == 'n' {
+	case 'n':
 		osmType = "node"
 	}
 
