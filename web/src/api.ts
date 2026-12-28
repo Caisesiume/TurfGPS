@@ -1,4 +1,5 @@
 import { completeOrder } from './attributes'
+import type { Point } from './journey'
 
 // Browser calls to the service.
 //
@@ -19,7 +20,6 @@ export function seconds(minutes: string) {
   return digits.slice(0, -scale) + (fraction ? '.' + fraction : '')
 }
 
-type Point = { latitude: number; longitude: number }
 export type RecommendationJourney = {
   origin: Point
   intermediates?: readonly Point[]
@@ -49,7 +49,10 @@ export async function fetchRecommendations(journey: RecommendationJourney, minut
   })
   const response = await fetch(`${apiBaseUrl}/recommendations`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/vnd.turfgps.route+json, application/json',
+    },
     body: `${fields.slice(0, -1)},"additional_time_seconds":${budget}}`,
     signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
   })

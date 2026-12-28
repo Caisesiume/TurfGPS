@@ -36,6 +36,17 @@ const accept = 'Use this route'
 const button = (name: string) => screen.getByRole('button', { name })
 const click = (name: string) => fireEvent.click(button(name))
 
+test('focuses the driving review and lets the driver edit during confirmation without accepting', () => {
+  const edit = vi.fn()
+  render(<JourneyReview journey={route([way])} onEdit={edit} />)
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Driving route without recommended stops' }))
+  expect(screen.getByText('Confirming this driving route cannot approve a withheld stop report.')).toBeTruthy()
+  click(accept)
+  click('Back to edit')
+  expect(edit).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('Route confirmed')).toBeNull()
+})
+
 test('shows the checked alternative and warning before a separate, reversible decision for all legs', () => {
   const journey = route([way], [way])
   render(<JourneyReview journey={journey} />)

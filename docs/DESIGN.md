@@ -6,7 +6,7 @@ This document owns *the interaction*: what the user is shown, what they are aske
 
 Where a section of another document is referenced, the document is named. An unqualified italic name refers to a section of this one.
 
-**Status: the interaction flow was moved out of `Concept.md` on 31 July 2026 and is complete. The visual layer is not written.** Graphic profile, typography, colour, page layouts, and the qualities the design should express are listed under *Still owed by this document*.
+**Status: the interaction flow was moved out of `Concept.md` on 31 July 2026 and is complete. Visual guidance is partial.** Graphic profile, typography, colour, page layouts, and the qualities the design should express are listed under *Still owed by this document*.
 
 ---
 
@@ -126,6 +126,12 @@ stateDiagram-v2
     Warning --> Confirmed: explicitly confirm taking this route
     Confirmed --> [*]
 ```
+
+### Mobile route overview (#273)
+
+The Owner’s direction is a modern, spacious interface designed for phones first. Review fills the viewport, with an edge-to-edge map taking up most of the screen. Use spacing and typography to group controls. Use no accent bars or left accent borders.
+
+Fit the entire selected, checked route on the map. Show only one route at a time. Number every included zone in visit order and distinguish each stopping position from the zone itself. Never show corridors or routing engine internals. Keep actual private crossings visible and preserve the warning and explicit confirmation below.
 
 ### Reviewing a route across private property
 
@@ -273,7 +279,7 @@ Stale ownership markers must be cleared rather than shown, per *Zones the user a
 
 ## Still owed by this document
 
-The interaction is specified; the visual layer is not. Outstanding, per the description of this document in `docs/README.md`:
+The interaction is specified. Visual guidance covers private crossings and the mobile route overview. Outstanding, per the description of this document in `docs/README.md`:
 
 * **Graphic profile** — typography, colour, spacing, iconography.
 * **The qualities the design should express**, and the simplicity bar it is held to.

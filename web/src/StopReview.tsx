@@ -1,8 +1,12 @@
 import { useId, useRef, useState } from 'react'
+import type { Point } from './journey'
+
+export type MapZone = { id: number; name: string; latitude: number; longitude: number; stop: Point }
+export type RouteGeometry = { legs: { shape: Point[] }[]; zones: MapZone[] }
 
 type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
-type RouteInfo = { stretch: boolean; gain?: number[]; zoneDataStale?: boolean; additionalTimeSeconds?: string }
-type Report = { routes: StopNotice[][]; routeInfo?: RouteInfo[]; candidateLimitNotice: string }
+type RouteInfo = { stretch: boolean; gain?: number[]; zoneDataStale?: boolean; additionalTimeSeconds?: string; map?: RouteGeometry }
+export type Report = { routes: StopNotice[][]; routeInfo?: RouteInfo[]; candidateLimitNotice: string }
 
 function validSeconds(value: unknown) {
   if (typeof value !== 'string' || value === '-0') return false
@@ -25,7 +29,7 @@ function JourneyTime({ seconds }: { seconds?: string }) {
   return <span className="block text-sm text-balance wrap-anywhere">Additional time for the whole journey: {duration}</span>
 }
 
-function explanations(report: Report) {
+function explanations(report: Report, source: 'file' | 'service') {
   const captures = report.routes.map(route =>
     new Set(route.flatMap(stop => [stop.zone, ...stop.additionalZones ?? []])))
   const within = captures.filter((_, i) => report.routeInfo?.[i]?.stretch === false)
@@ -37,7 +41,9 @@ function explanations(report: Report) {
     const claimed = new Set(gain)
     const ordered = [...visits].filter(id => claimed.has(id))
     if (gain.length !== ordered.length || gain.some((id, j) => id !== ordered[j])) throw new Error('Invalid gain')
-    const zones = new Intl.ListFormat('en').format(gain.map(String))
+    const mapped = source === 'service' ? report.routeInfo?.[i]?.map : undefined
+    const names = mapped && new Map(mapped.zones.map(z => [z.id, z.name]))
+    const zones = new Intl.ListFormat('en').format(gain.map(id => names?.get(id) ?? String(id)))
     if (gain.every(id => !union.has(id))) {
       return `The extra time adds ${gain.length === 1 ? 'zone' : 'zones'} ${zones}.`
     }
@@ -59,6 +65,43 @@ function validVisit(value: unknown): value is StopNotice {
     visit.notices.every((text: unknown) => typeof text === 'string' && text.trim() !== '')
 }
 
+function exactFields(value: unknown, ...keys: string[]): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
+}
+
+function coordinates({ latitude, longitude }: Record<string, unknown>) {
+  return typeof latitude === 'number' && Math.abs(latitude) <= 90 &&
+    typeof longitude === 'number' && Math.abs(longitude) <= 180
+}
+
+function validPoint(value: unknown): value is Point {
+  return exactFields(value, 'latitude', 'longitude') && coordinates(value)
+}
+
+function validMap(value: unknown, visits: StopNotice[]) {
+  if (!exactFields(value, 'legs', 'zones')) return false
+  const { legs, zones } = value
+  if (!Array.isArray(zones) || !Array.isArray(legs) || !legs.length) return false
+  if (!legs.every((leg: unknown) => exactFields(leg, 'shape') && Array.isArray(leg.shape) &&
+    leg.shape.length >= 2 && leg.shape.every(validPoint))) return false
+
+  // Routed endpoints may snap. All zones of one walk must share the actual stop.
+  let index = 0
+  for (const visit of visits) {
+    let stop: Point | undefined
+    for (const id of [visit.zone, ...visit.additionalZones ?? []]) {
+      const zone: unknown = zones[index++]
+      if (!exactFields(zone, 'id', 'name', 'latitude', 'longitude', 'stop') ||
+        zone.id !== id || typeof zone.name !== 'string' || !zone.name.trim() ||
+        !coordinates(zone) || !validPoint(zone.stop)) return false
+      if (stop && (stop.latitude !== zone.stop.latitude || stop.longitude !== zone.stop.longitude)) return false
+      stop = zone.stop
+    }
+  }
+  return index === zones.length
+}
+
 export function parse(text: string, source: 'file' | 'service' = 'file') {
   const report: Partial<Report> | null = JSON.parse(text)
   if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
@@ -73,7 +116,12 @@ export function parse(text: string, source: 'file' | 'service' = 'file') {
     throw new Error('Unsupported report')
   }
   const data = report as Report
-  return { ...data, source, reasons: explanations(data) }
+  if (source === 'service' && data.routeInfo?.some(info => info.map !== undefined)) {
+    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!))) {
+      throw new Error('Invalid route map')
+    }
+  }
+  return { ...data, source, reasons: explanations(data, source) }
 }
 
 export function Visits({ report }: { report: ReturnType<typeof parse> }) {

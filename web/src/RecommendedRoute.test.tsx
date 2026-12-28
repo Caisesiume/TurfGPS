@@ -1,0 +1,129 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import RecommendedRoute from './RecommendedRoute'
+import { parse } from './StopReview'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const start = { latitude: 57, longitude: 11 }
+const quay = { ...start, longitude: 11.01 }
+const park = { ...start, longitude: 11.02 }
+const hill = { latitude: 57.01, longitude: 11.015 }
+const end = { ...start, longitude: 11.03 }
+const shared = 'Stopping legality at the quay is unverified.'
+const second = 'Check signs at the park.'
+const alternative = 'Check parking at the hill.'
+
+function review() {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+  const report = parse(JSON.stringify({
+    candidateLimitNotice: '',
+    routes: [
+      [{ zone: 810, additionalZones: [102], notices: [shared] }, { zone: 526, notices: [second] }],
+      [{ zone: 439, notices: [alternative] }],
+    ],
+    routeInfo: [
+      {
+        stretch: false, zoneDataStale: true, additionalTimeSeconds: '120',
+        map: {
+          legs: [{ shape: [start, quay] }, { shape: [quay, park] }, { shape: [park, end] }],
+          zones: [
+            { id: 810, name: 'Pier', ...quay, stop: quay },
+            { id: 102, name: 'Beacon', ...quay, latitude: 57.0005, stop: quay },
+            { id: 526, name: 'Oak', ...park, stop: park },
+          ],
+        },
+      },
+      {
+        stretch: true, gain: [439], zoneDataStale: false, additionalTimeSeconds: '300',
+        map: {
+          legs: [{ shape: [start, hill] }, { shape: [hill, end] }],
+          zones: [{ id: 439, name: 'Summit', ...hill, stop: hill }],
+        },
+      },
+    ],
+  }), 'service')
+  const edit = vi.fn()
+  render(<RecommendedRoute report={report} onEdit={edit} />)
+  return edit
+}
+
+function click(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }))
+}
+
+function choose(value: string) {
+  fireEvent.change(screen.getByRole('combobox', { name: 'Choose a route' }), { target: { value } })
+}
+
+function expectMap(names: string[], legs: number) {
+  expect(screen.getAllByRole('img', { name: /Driving route/ })).toHaveLength(1)
+  expect(screen.getAllByLabelText(/^Leg \d+$/)).toHaveLength(legs)
+  const pins = screen.getAllByRole('button', { name: /^Zone / })
+  expect(pins.map(pin => pin.getAttribute('aria-label'))).toEqual(names.map((name, i) => `Zone ${i + 1}, ${name}`))
+  expect(pins.map(pin => pin.textContent)).toEqual(names.map((_, i) => String(i + 1)))
+  expect(screen.queryByLabelText(/corridor/i)).toBeNull()
+  expect(screen.queryByText(/corridor/i)).toBeNull()
+}
+
+function expectSelection(name: string, notice: string) {
+  expect(screen.getByRole('heading', { name })).toBeTruthy()
+  expect(screen.getByRole('button', { pressed: true }).getAttribute('aria-label')).toContain(', ' + name)
+  for (const text of [shared, second, alternative]) {
+    expect(screen.queryByText(text) !== null).toBe(text === notice)
+  }
+}
+
+test('numbers zones in visit order and keeps the same stop notice across a shared walk', () => {
+  review()
+  expect(screen.getByText('3 zones')).toBeTruthy()
+  expect(screen.getByText(/2 stops/)).toBeTruthy()
+  click('Review zones')
+  expectSelection('Pier', shared)
+  expect(screen.getByText('Zone 1 of 3 · Stop 1 of 2')).toBeTruthy()
+  click('Next zone')
+  expectSelection('Beacon', shared)
+  expect(screen.getByText('Zone 2 of 3 · Stop 1 of 2')).toBeTruthy()
+  click('Next zone')
+  expectSelection('Oak', second)
+  expect(screen.getByText('Zone 3 of 3 · Stop 2 of 2')).toBeTruthy()
+  click('Previous')
+  expectSelection('Beacon', shared)
+  click('Overview')
+  expect(screen.queryByText(shared)).toBeNull()
+  expect(screen.queryByRole('button', { pressed: true })).toBeNull()
+})
+
+test('switching replaces the route, pins and stale data warning and resets the selected stop', () => {
+  const edit = review()
+  expectMap(['Pier', 'Beacon', 'Oak'], 3)
+  click('Zone 2, Beacon')
+  expectSelection('Beacon', shared)
+  expect(screen.getByText(/Zone data is stale/i)).toBeTruthy()
+  choose('1')
+  expectMap(['Summit'], 2)
+  expect(screen.queryByText(/Zone data is stale/i)).toBeNull()
+  expect(screen.queryByText(shared)).toBeNull()
+  expect(screen.getByText('1 zone')).toBeTruthy()
+  click('Zone 1, Summit')
+  expectSelection('Summit', alternative)
+  choose('0')
+  expectMap(['Pier', 'Beacon', 'Oak'], 3)
+  expect(screen.getByText(/Zone data is stale/i)).toBeTruthy()
+  expect(screen.queryByText(alternative)).toBeNull()
+  expect(screen.getByText('3 zones')).toBeTruthy()
+  expect(edit).not.toHaveBeenCalled()
+  click('Back to edit')
+  expect(edit).toHaveBeenCalledTimes(1)
+})
+
+test('the stretch explanation does not present a database ID as a zone number', () => {
+  review()
+  choose('1')
+  const details = screen.getByRole('region', { name: 'Route details' })
+  expect(details.textContent).toMatch(/over time limit|exceeds your additional-time limit/i)
+  expect(details.textContent).not.toContain('439')
+})

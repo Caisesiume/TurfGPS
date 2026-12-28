@@ -1,1 +1,9 @@
 @import 'tailwindcss';
+
+html:has(form[inert]) {
+  overflow: hidden;
+}
+
+button:not(:disabled), select {
+  cursor: pointer;
+}

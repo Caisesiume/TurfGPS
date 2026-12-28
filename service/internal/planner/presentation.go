@@ -20,6 +20,7 @@ type AccessUncertainty struct {
 type PresentedStop struct {
 	Stop
 	AccessNotices []string
+	mapZones      []MapZone
 }
 
 // PresentedAlternative keeps the curated route and visit order.
@@ -104,15 +105,16 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	if err != nil {
 		return err
 	}
-	return view.showOffers(ctx, result, notice)
+	return view.showOffers(ctx, result, notice, batch...)
 }
 
 // Only surviving visits need copy. Even the same zone on another road
 // can have a different approach. Prepare every notice before calling Show.
-func (view RecommendationView) showOffers(ctx context.Context, result []Alternative, notice string) error {
+func (view RecommendationView) showOffers(ctx context.Context, result []Alternative, notice string, roads ...Promotion) error {
 	presented := make([]PresentedAlternative, len(result))
 	for i, a := range result {
 		stops := make([]PresentedStop, len(a.Stops))
+		promoted := promotedMapZones(a.Base, roads)
 		for j, s := range a.Stops {
 			var notices []string
 			if s.Uncertainty.StoppingUnverified {
@@ -130,7 +132,7 @@ func (view RecommendationView) showOffers(ctx context.Context, result []Alternat
 				}
 				notices = append(notices, view.IncompleteProfileNotice)
 			}
-			stops[j] = PresentedStop{Stop: s, AccessNotices: notices}
+			stops[j] = PresentedStop{Stop: s, AccessNotices: notices, mapZones: promoted.forStop(s)}
 		}
 		presented[i] = PresentedAlternative{
 			JourneyTotal: a.JourneyTotal, Stretch: a.Stretch, Gain: a.Gain,

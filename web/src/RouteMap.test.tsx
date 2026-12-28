@@ -26,6 +26,11 @@ function points(label: string) {
 }
 
 function press(name: string) {
+  if (name.includes(' · ')) {
+    const option = screen.getByRole<HTMLOptionElement>('option', { name })
+    fireEvent.change(screen.getByLabelText('Jump to a private crossing'), { target: { value: option.value } })
+    return
+  }
   fireEvent.click(screen.getByRole('button', { name }))
 }
 
@@ -105,7 +110,7 @@ test('names each crossing by leg and visible location, using the actual gate poi
     ],
   }] }} />)
   for (const name of ['3 · Stretch · Leg 2 · Via 1 to End', '4 · Gate · Leg 2 · In transit', '5 · Stretch · Leg 2 · To End']) {
-    expect(screen.getByRole('button', { name }).textContent).toBe(name)
+    expect(screen.getByRole('option', { name }).textContent).toBe(name)
   }
 })
 
@@ -114,9 +119,9 @@ test('reveals the map on selection without moving keyboard focus', () => {
   const map = screen.getByRole('img', { name: /Driving route/ })
   const scrollIntoView = vi.fn()
   Object.assign(map, { scrollIntoView })
-  const button = screen.getByRole('button', { name: /2 · Gate/ })
+  const button = screen.getByLabelText('Jump to a private crossing')
   button.focus()
-  fireEvent.click(button)
+  fireEvent.change(button, { target: { value: '1' } })
   expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
   expect(document.activeElement).toBe(button)
 })
