@@ -5,6 +5,18 @@ import RouteMap from './RouteMap'
 
 afterEach(cleanup)
 
+test('a loop returning past the start keeps its car stop clear of endpoint labels', () => {
+  const point = (latitude: number, longitude: number) => ({ latitude, longitude })
+  const a = point(0, 0), b = point(0, 0.01), stop = point(0.001837, 0)
+  const shape = [a, stop, point(0.001837, 0.0025), point(-0.001837, 0.0025), point(-0.001837, 0), a, b]
+  render(<RouteMap journey={{ locations: [a, b], legs: [{ shape, warned: false }], zone_data_stale: false }}
+    zones={[{ id: 1, name: 'Quay', ...point(0.002, 0.0003), stop }]} />)
+  const [x, y] = points('Leg 1')[1]!
+  const transform = screen.getByText('Start').parentElement!.getAttribute('transform')!
+  const [left, top] = transform.slice(10, -1).split(',').map(Number)
+  expect(Math.abs(left! - x!) > 31 || Math.abs(top! - y!) > 17).toBe(true)
+})
+
 test('a nearby zone cannot cover its separate car stop on the overview', () => {
   const stop = { latitude: 0, longitude: 0.005 }
   const shape = [{ ...stop, longitude: 0 }, stop, { ...stop, longitude: 0.01 }]

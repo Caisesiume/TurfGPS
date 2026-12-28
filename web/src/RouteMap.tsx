@@ -179,6 +179,13 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
   }
   const gates = crossings.map(({ gate, path }) => gate ? screen(path[0]!) : null)
   const occupied: XY[] = gates.filter(g => g !== null)
+  const carStops = pins.flatMap(({ point, stop }) =>
+    point.x === stop.x && point.y === stop.y ? [] : [screen(stop)])
+  const stopLabel = focus && screen(focus.stop)
+  function clearOfStopSymbols(p: XY, halfWidth: number, halfHeight: number) {
+    return (!stopLabel || Math.abs(stopLabel.x - p.x) > halfWidth + 24 || Math.abs(stopLabel.y - p.y) > halfHeight + 15) &&
+      carStops.every(q => Math.abs(q.x - p.x) > halfWidth + 8 || Math.abs(q.y - p.y) > halfHeight + 8)
+  }
   // The fit and zoom buttons occupy the upper right 52 × 153 pixels.
   // Keep the entire hit target clear, including after a collision offset.
   const clearOfControls = (p: XY, halfWidth: number, halfHeight: number) =>
@@ -188,7 +195,8 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
     const { x, y } = screen(stop)
     const candidates = [[0, -36], [0, 36], [48, 0], [-48, 0], [48, -36], [-48, 36], [48, 36], [-48, -36]] as const
     const options = candidates.map(([dx, dy]) => ({ x: x + dx, y: y + dy }))
-      .filter(p => p.x >= 28 && p.x <= width - 28 && p.y >= 14 && p.y <= height - 14 && clearOfControls(p, 25, 11))
+      .filter(p => p.x >= 28 && p.x <= width - 28 && p.y >= 14 && p.y <= height - 14 &&
+        clearOfControls(p, 25, 11) && clearOfStopSymbols(p, 25, 11))
     const free = options.filter(p => occupied.every(q => Math.abs(q.x - p.x) > 54 || Math.abs(q.y - p.y) > 29))
     const label = free.find(p => clearOfPaths(p, legs, 34, 20)) ?? free[0] ?? options[0]
     if (label) occupied.push(label)
@@ -197,9 +205,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
 
   // Keep the stop at its real position and offset nearby zone numbers.
   // A leader ties each displaced number back to its exact position.
-  if (focus) occupied.push(screen(focus.stop))
-  const carStops = pins.flatMap(({ point, stop }) =>
-    point.x === stop.x && point.y === stop.y ? [] : [screen(stop)])
+  if (stopLabel) occupied.push(stopLabel)
   const clearOfStops = (p: XY) => carStops.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29)
   const bottomEdge = height - (tiled ? 38 : 22)
   const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= bottomEdge &&
@@ -273,7 +279,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
     ]
     const label = candidates.find(p =>
       p.x >= half + 6 && p.x <= width - half - 6 && p.y >= 18 && p.y <= bottomEdge &&
-      clearOfControls(p, half + 4, 18) && (p.x > half + 32 || p.y > 55) &&
+      clearOfControls(p, half + 4, 18) && clearOfStopSymbols(p, half, 14) && (p.x > half + 32 || p.y > 55) &&
       occupied.every(q => q === pos || Math.abs(q.x - p.x) > half + 24 || Math.abs(q.y - p.y) > 36) &&
       captions.every(q => Math.abs(q.x - p.x) > half + q.half + 4 || Math.abs(q.y - p.y) > 32) &&
       clearOfPaths(p, legs, half + 5, 19))
@@ -373,8 +379,8 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
               <Gate paint={paint} />
             </g>
           ))}
-          {focus && (
-            <g transform={'translate(' + screen(focus.stop).x + ' ' + screen(focus.stop).y + ')'}>
+          {stopLabel && (
+            <g transform={'translate(' + stopLabel.x + ',' + stopLabel.y + ')'}>
               <rect x="-22" y="-13" width="44" height="26" rx="7" stroke="white" strokeWidth="2" fill="#112337" />
               <text fill="white" textAnchor="middle" y="4" fontSize="12" fontWeight="bold">Stop</text>
             </g>
