@@ -101,17 +101,17 @@ function Stripes({ id }: { id: string }) {
   )
 }
 
-function GateRing({ paint }: { paint: string }) {
-  return <circle r="18" fill="none" stroke={paint} strokeWidth="5" pathLength="100" strokeDasharray="20 5" />
-}
-
+// The gate stays centred even on top of a very short private stretch.
+// A transparent centre leaves the route visible between the gate rails.
 function Gate({ paint }: { paint: string }) {
+  const rails = 'M-7 6V-6M7 6V-6M-7 -4H7L-7 4H7'
   return (
     <>
-      <circle r="17" fill="white" />
-      <circle r="15" fill={paint} stroke="#291704" strokeWidth="2" />
-      <circle r="10" fill="#fffbeb" />
-      <path d="M-6 5V-5M6 5V-5M-6 -3H6L-6 3H6" fill="none" stroke="#291704" strokeWidth="2" strokeLinecap="round" />
+      <circle r="18" fill="none" stroke="white" strokeWidth="9" />
+      <circle r="18" fill="none" stroke="#291704" strokeWidth="7" />
+      <circle r="18" fill="none" stroke={paint} strokeWidth="5" />
+      <path d={rails} fill="none" stroke="white" strokeWidth="4" strokeLinecap="round" />
+      <path d={rails} fill="none" stroke="#291704" strokeWidth="2" strokeLinecap="round" />
     </>
   )
 }
@@ -172,40 +172,8 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
       return Math.abs(a.x + t * dx - center.x) > width || Math.abs(a.y + t * dy - center.y) > height
     }))
   }
-  // Move only the symbol, leaving a leader at the supplied gate point.
-  // Reserve space for the selected gate outline and stretch casing too.
-  const stretches = crossings.filter(c => !c.gate).map(c => c.path)
-  const occupied: XY[] = []
-  function gatePosition(anchor: XY) {
-    if (anchor.x < 0 || anchor.x > width || anchor.y < 0 || anchor.y > height) {
-      if (anchor.x < -22 || anchor.x > 342 || anchor.y < -22 || anchor.y > 302) return anchor
-      return clearOfPaths(anchor, stretches, 31, 31) ? anchor : undefined
-    }
-    const directions = [[0, -1], [0, 1], [1, 0], [-1, 0], [1, -1], [-1, 1], [1, 1], [-1, -1]] as const
-    const options = [anchor]
-    for (const distance of [36, 72]) {
-      for (const [dx, dy] of directions) {
-        const x = anchor.x + dx * distance, y = anchor.y + dy * distance
-        if (x >= 22 && x <= width - 22 && y >= 22 && y <= height - 22) options.push({ x, y })
-      }
-    }
-    let fallback: XY | undefined
-    for (const p of options) {
-      if (!clearOfPaths(p, stretches, 31, 31)) continue
-      fallback ??= p
-      if (occupied.every(q => Math.hypot(q.x - p.x, q.y - p.y) >= 40)) return p
-    }
-    return fallback
-  }
-  const gates = crossings.map(({ gate, path }) => {
-    if (!gate) return null
-    const anchor = screen(path[0]!)
-    const symbol = gatePosition(anchor)
-    // With no clear position, keep the point hollow and show its icon in the key.
-    const position = symbol ?? anchor
-    occupied.push(position)
-    return { anchor, hollow: !symbol, dx: position.x - anchor.x, dy: position.y - anchor.y }
-  })
+  const gates = crossings.map(({ gate, path }) => gate ? screen(path[0]!) : null)
+  const occupied: XY[] = gates.filter(g => g !== null)
   // Keep labels outside the point symbols, even for a return to the start.
   const labels = stops.map(stop => {
     const { x, y } = screen(stop)
@@ -319,14 +287,9 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
             </g>
           ))}
           {gates.map((gate, i) => gate && (
-            <g key={i} aria-label={'Private gate ' + (i + 1)} transform={'translate(' + gate.anchor.x + ',' + gate.anchor.y + ')'}>
-              {(gate.dx !== 0 || gate.dy !== 0) && (
-                <line x2={gate.dx} y2={gate.dy} stroke="#291704" strokeWidth="2" />
-              )}
-              <g transform={'translate(' + gate.dx + ',' + gate.dy + ')'}>
-                {current?.selected === i && <circle r={gate.hollow ? 22 : 20} fill="none" stroke="#b45309" strokeWidth="3" />}
-                {gate.hollow ? <GateRing paint={paint} /> : <Gate paint={paint} />}
-              </g>
+            <g key={i} aria-label={'Private gate ' + (i + 1)} transform={'translate(' + gate.x + ',' + gate.y + ')'}>
+              {current?.selected === i && <circle r="24" fill="none" stroke="#b45309" strokeWidth="3" />}
+              <Gate paint={paint} />
             </g>
           ))}
           {markers.map(({ anchor, pos }, i) => <g key={i}>
@@ -368,21 +331,12 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
         <span className="flex items-center gap-2"><span className="h-1.5 w-5 rounded-full bg-[#2256dd]" />Route</span>
         {crossings.length > 0 && (
           <span className="flex items-center gap-1">
-            <svg width="66" height="34" aria-hidden="true">
+            <svg width="78" height="46" aria-hidden="true">
               <defs><Stripes id={id + 'key'} /></defs>
-              <rect x="1" y="11" width="26" height="12" fill={'url(#' + id + 'key)'} stroke="#291704" />
-              <g transform="translate(48,17)"><Gate paint={'url(#' + id + 'key)'} /></g>
+              <rect x="1" y="17" width="26" height="12" fill={'url(#' + id + 'key)'} stroke="#291704" />
+              <g transform="translate(54,23)"><Gate paint={'url(#' + id + 'key)'} /></g>
             </svg>
             Private property
-          </span>
-        )}
-        {gates.some(gate => gate?.hollow) && (
-          <span className="flex items-center gap-1">
-            <svg width="82" height="42" aria-hidden="true">
-              <g transform="translate(21,21)"><GateRing paint={'url(#' + id + 'key)'} /></g>
-              <g transform="translate(64,21)"><Gate paint={'url(#' + id + 'key)'} /></g>
-            </svg>
-            Gate
           </span>
         )}
         <select aria-label="Jump to a private crossing" className="min-h-11 max-w-[43%] rounded-full bg-slate-100 px-2 text-xs font-semibold"

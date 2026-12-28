@@ -139,22 +139,19 @@ test.each([{ offsets: [12] }, { offsets: [6, 18] }])('keeps a 24px private band 
   ] }} />)
   const [a, b] = points('Private stretch 1')
   expect(b![0]! - a![0]!).toBeCloseTo(24)
-  const symbols: { x: number; y: number }[] = []
   for (const [i, offset] of offsets.entries()) {
     const gate = screen.getByLabelText('Private gate ' + (i + 2))
-    const line = gate.querySelector('line')!
-    expect(line).toBeTruthy()
-    const dx = Number(line.getAttribute('x2')), dy = Number(line.getAttribute('y2'))
-    const disc = gate.querySelector('circle[r="17"]')!
-    expect(disc.parentElement!.getAttribute('transform')).toBe('translate(' + dx + ',' + dy + ')')
-    const x = offset + dx
-    expect(Math.hypot(Math.max(0, -x, x - 24), dy)).toBeGreaterThan(17 + 11 / 2)
-    for (const other of symbols) expect(Math.hypot(other.x - x, other.y - dy)).toBeGreaterThan(34)
-    symbols.push({ x, y: dy })
+    const [x, y] = gate.getAttribute('transform')!.slice(10, -1).split(',').map(Number)
+    expect(x).toBeCloseTo(a![0]! + offset)
+    expect(y).toBeCloseTo(140)
+    expect(gate.querySelector('line, [transform]')).toBeNull()
+    expect(gate.querySelector('path')).toBeTruthy()
+    expect(gate.querySelector('circle[stroke^="url"]')).toBeTruthy()
+    for (const ring of gate.querySelectorAll('circle')) expect(ring.getAttribute('fill')).toBe('none')
   }
 })
 
-test('uses a keyed hollow gate when a marked square blocks every offset around a 24px band', () => {
+test('keeps the gate in its striped circle even when surrounded by other marked ways', () => {
   const point = (x: number, y = 0) => ({ longitude: x / 1000, latitude: y / 1000 })
   const corner = point(-54, 54)
   const shape = [point(-98), point(-12), point(12), corner, point(54, 54), point(54, -54), point(-54, -54), corner, point(98)]
@@ -168,15 +165,16 @@ test('uses a keyed hollow gate when a marked square blocks every offset around a
   expect(points('Private stretch 1')).toEqual([[148, 140], [172, 140]])
   const gate = screen.getByLabelText('Private gate 2')
   expect(gate.getAttribute('transform')).toBe('translate(160,140)')
-  expect(gate.querySelector('circle[r="17"]')).toBeNull()
+  expect(gate.querySelector('path')).toBeTruthy()
+  expect(gate.querySelector('line, [transform]')).toBeNull()
   const ring = gate.querySelector('circle[stroke^="url"]')!
   expect(ring.getAttribute('fill')).toBe('none')
   expect(Number(ring.getAttribute('r')) - Number(ring.getAttribute('stroke-width')) / 2).toBeGreaterThan(Math.hypot(12, 7.5))
-  const key = screen.getByText('Gate').querySelector('svg')!
+  const key = screen.getByText('Private property').querySelector('svg')!
   expect(key.querySelector('circle[stroke^="url"]')).toBeTruthy()
   expect(key.querySelector('path')).toBeTruthy()
   press('Zoom in')
-  expect(screen.queryByText('Gate')).toBeNull()
+  expect(screen.getByLabelText('Private gate 2').querySelector('path')).toBeTruthy()
 })
 
 test('does not call gates at rounded leg endpoints in transit', () => {
