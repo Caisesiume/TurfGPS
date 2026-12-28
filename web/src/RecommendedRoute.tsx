@@ -47,87 +47,89 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
   return (
     <>
       <RouteMap journey={journey} zones={zones} active={active} onZone={editor?.editing ? undefined : setActive} {...editor?.map} />
-      {editor?.notices}
-      {editor?.editing && <div className="mx-auto max-h-[15dvh] w-full max-w-xl overflow-y-auto px-4 text-sm">
-        {visits.map((index, i) => {
-          if (visits[i - 1] === index) return null
-          const at = zones[i]!.stop
-          // The sheet already carries the notice when this exact point is selected.
-          const preview = editor.map.preview
-          const previewed = preview && preview.latitude === at.latitude && preview.longitude === at.longitude
-          return stops[index]!.notices.filter(text => !previewed || text !== stoppingNotice).map((text, j) => (
-            <p key={i + '-' + j} className="py-1">
-              <strong>Stop {index + 1} · Zone {i + 1} · </strong><span>{text}</span>
-            </p>
-          ))
-        })}
-      </div>}
-      {editor?.sheet ?? <section ref={details} aria-label="Route details" className="relative max-h-[39dvh] shrink-0 scroll-pb-16 space-y-2 overflow-y-auto bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]">
-        <div className="flex items-center justify-between gap-3" aria-live="polite">
-          {selected && active !== undefined ? (
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-slate-600">Zone {active + 1} of {zones.length} · Stop {at! + 1} of {stops.length}</p>
-              <h3 className="text-xl font-semibold tracking-tight wrap-anywhere">{selected.name}</h3>
-            </div>
-          ) : (
-            <div>
-              <h3 className="text-2xl font-semibold tracking-tight">{zones.length ? zones.length + (zones.length === 1 ? ' zone' : ' zones') : editor?.result ? 'No suggested zones' : 'No stops'}</h3>
-              <p className="text-sm text-slate-600">{placed ? placed + (placed === 1 ? ' placed stop' : ' placed stops') + ' · ' : stops.length ? stops.length + (stops.length === 1 ? ' stop' : ' stops') + ' · ' : ''}{info.stretch ? 'Over time limit' : 'Within time limit'}</p>
-            </div>
-          )}
-          {selected ? <button className={secondary + ' px-4 text-sm'} onClick={() => setActive(undefined)}>Overview</button> : (
-            <div className="shrink-0 text-right">
-              <p className="text-lg font-semibold tabular-nums">{addedTime(info.additionalTimeSeconds)}</p>
-              <p className="text-sm text-slate-600">Extra time</p>
-            </div>
-          )}
-        </div>
-        <div className="space-y-1.5 text-sm text-slate-700 empty:hidden">
-          {info.stretch && <p className="font-medium text-amber-900">Stretch route exceeds your additional-time limit. {report.reasons?.[route]}</p>}
-          {info.zoneDataStale && <p>Zone data is stale. Details may have changed.</p>}
-          {report.candidateLimitNotice && <p>{report.candidateLimitNotice}</p>}
-          {visit?.notices.map((text, i) => <p key={i} className="flex items-center gap-2 font-medium wrap-anywhere whitespace-pre-line text-amber-950">
-            <svg width="20" height="20" className="shrink-0 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 4h.01" />
-            </svg>
-            {text}
-          </p>)}
-        </div>
-        {active === undefined && zones.length > 0 && (
-          <>
-            <div className="divide-y divide-slate-100 text-sm empty:hidden">
-              {visits.map((index, first) => {
-                if (visits[first - 1] === index) return null
-                const stop = stops[index]!
-                if (!stop.notices.length) return null
-                const count = 1 + (stop.additionalZones?.length ?? 0)
-                return (
-                  <button key={index} type="button" onClick={() => setActive(first)}
-                    className="flex min-h-11 w-full items-center justify-between gap-2 py-0.5 text-left active:bg-slate-50">
-                    <span className="min-w-0">
-                      <span className="font-semibold">Stop {index + 1} · {count === 1 ? `Zone ${first + 1}` : `Zones ${first + 1}–${first + count}`}</span>
-                      {stop.notices.map((text, i) => <span key={i} className="block wrap-anywhere whitespace-pre-line text-slate-700">{text}</span>)}
-                    </span>
-                    <span aria-hidden="true" className="text-xl text-slate-500">›</span>
-                  </button>
-                )
-              })}
-            </div>
-            <div className="sticky bottom-0 bg-white py-1">
-              <button type="button" className={action + ' w-full'} onClick={() => setActive(0)}>Review zones</button>
-            </div>
-          </>
-        )}
-        {active !== undefined && (
-          <div className="flex gap-3">
-            <button type="button" className={secondary + ' flex-1 disabled:opacity-40'} disabled={active === 0} onClick={() => setActive(active - 1)}>Previous</button>
-            {active + 1 < zones.length ?
-              <button type="button" className={action + ' flex-[2]'} onClick={() => setActive(active + 1)}>Next zone</button> :
-              <button type="button" className={action + ' flex-[2]'} onClick={() => setActive(undefined)}>Back to route</button>}
+      <div className={editor?.editing ? 'review-panel contents' : 'review-panel zone-details contents'}>
+        {editor?.notices}
+        {editor?.editing && <div className="mx-auto max-h-[15dvh] w-full max-w-xl overflow-y-auto px-4 text-sm">
+          {visits.map((index, i) => {
+            if (visits[i - 1] === index) return null
+            const at = zones[i]!.stop
+            // The sheet already carries the notice when this exact point is selected.
+            const preview = editor.map.preview
+            const previewed = preview && preview.latitude === at.latitude && preview.longitude === at.longitude
+            return stops[index]!.notices.filter(text => !previewed || text !== stoppingNotice).map((text, j) => (
+              <p key={i + '-' + j} className="py-1">
+                <strong>Stop {index + 1} · Zone {i + 1} · </strong><span>{text}</span>
+              </p>
+            ))
+          })}
+        </div>}
+        {editor?.sheet ?? <section ref={details} aria-label="Route details" className="relative max-h-[39dvh] shrink-0 scroll-pb-16 space-y-2 overflow-y-auto bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]">
+          <div className="flex items-center justify-between gap-3" aria-live="polite">
+            {selected && active !== undefined ? (
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-600">Zone {active + 1} of {zones.length} · Stop {at! + 1} of {stops.length}</p>
+                <h3 className="text-xl font-semibold tracking-tight wrap-anywhere">{selected.name}</h3>
+              </div>
+            ) : (
+              <div>
+                <h3 className="text-2xl font-semibold tracking-tight">{zones.length ? zones.length + (zones.length === 1 ? ' zone' : ' zones') : editor?.result ? 'No suggested zones' : 'No stops'}</h3>
+                <p className="text-sm text-slate-600">{placed ? placed + (placed === 1 ? ' placed stop' : ' placed stops') + ' · ' : stops.length ? stops.length + (stops.length === 1 ? ' stop' : ' stops') + ' · ' : ''}{info.stretch ? 'Over time limit' : 'Within time limit'}</p>
+              </div>
+            )}
+            {selected ? <button className={secondary + ' px-4 text-sm'} onClick={() => setActive(undefined)}>Overview</button> : (
+              <div className="shrink-0 text-right">
+                <p className="text-lg font-semibold tabular-nums">{addedTime(info.additionalTimeSeconds)}</p>
+                <p className="text-sm text-slate-600">Extra time</p>
+              </div>
+            )}
           </div>
-        )}
-        {stops.length > 0 && <p className="text-center text-xs text-slate-600">Manoeuvre times are estimates. Allow time to rejoin traffic.</p>}
-      </section>}
+          <div className="space-y-1.5 text-sm text-slate-700 empty:hidden">
+            {info.stretch && <p className="font-medium text-amber-900">Stretch route exceeds your additional-time limit. {report.reasons?.[route]}</p>}
+            {info.zoneDataStale && <p>Zone data is stale. Details may have changed.</p>}
+            {report.candidateLimitNotice && <p>{report.candidateLimitNotice}</p>}
+            {visit?.notices.map((text, i) => <p key={i} className="flex items-center gap-2 font-medium wrap-anywhere whitespace-pre-line text-amber-950">
+              <svg width="20" height="20" className="shrink-0 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 4h.01" />
+              </svg>
+              {text}
+            </p>)}
+          </div>
+          {active === undefined && zones.length > 0 && (
+            <>
+              <div className="divide-y divide-slate-100 text-sm empty:hidden">
+                {visits.map((index, first) => {
+                  if (visits[first - 1] === index) return null
+                  const stop = stops[index]!
+                  if (!stop.notices.length) return null
+                  const count = 1 + (stop.additionalZones?.length ?? 0)
+                  return (
+                    <button key={index} type="button" onClick={() => setActive(first)}
+                      className="flex min-h-11 w-full items-center justify-between gap-2 py-0.5 text-left active:bg-slate-50">
+                      <span className="min-w-0">
+                        <span className="font-semibold">Stop {index + 1} · {count === 1 ? `Zone ${first + 1}` : `Zones ${first + 1}–${first + count}`}</span>
+                        {stop.notices.map((text, i) => <span key={i} className="block wrap-anywhere whitespace-pre-line text-slate-700">{text}</span>)}
+                      </span>
+                      <span aria-hidden="true" className="text-xl text-slate-500">›</span>
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="sticky bottom-0 bg-white py-1">
+                <button type="button" className={action + ' w-full'} onClick={() => setActive(0)}>Review zones</button>
+              </div>
+      </>
+          )}
+          {active !== undefined && (
+            <div className="flex gap-3">
+              <button type="button" className={secondary + ' flex-1 disabled:opacity-40'} disabled={active === 0} onClick={() => setActive(active - 1)}>Previous</button>
+              {active + 1 < zones.length ?
+                <button type="button" className={action + ' flex-[2]'} onClick={() => setActive(active + 1)}>Next zone</button> :
+                <button type="button" className={action + ' flex-[2]'} onClick={() => setActive(undefined)}>Back to route</button>}
+            </div>
+          )}
+          {stops.length > 0 && <p className="text-center text-xs text-slate-600">Manoeuvre times are estimates. Allow time to rejoin traffic.</p>}
+        </section>}
+      </div>
     </>
   )
 }
@@ -136,7 +138,7 @@ export default function RecommendedRoute({ report, onEdit, editor }: { report: R
   const [route, setRoute] = useState(0)
   const info = report.routeInfo![route]!
   return (
-    <section aria-label="Route with zones" className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
+    <section aria-label="Route with zones" className="route-review fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
       <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
         <button type="button" autoFocus aria-label={editor?.editing ? 'Cancel placement' : 'Back to edit'} className={secondary} onClick={editor?.editing ? editor.cancel : onEdit}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

@@ -426,7 +426,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
     }
   }
   return (
-    <div className="relative flex min-h-56 flex-1 flex-col bg-[#eaf0f2] text-sm text-[#112337]">
+    <div className="review-map relative flex min-h-56 flex-1 flex-col bg-[#eaf0f2] text-sm text-[#112337]">
       <div className="relative min-h-40 flex-1 overflow-hidden">
         <svg ref={map} role="img" aria-label={'Driving route. Drag or use arrow keys to pan.' +
           (onPick ? ' Tap to preview a stop or press Enter to pick the centre.' : '')} tabIndex={0}

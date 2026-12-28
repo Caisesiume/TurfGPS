@@ -379,3 +379,50 @@ test('cancelling while a stop is being checked ignores even a late success', asy
   screen.getByRole('button', { name: 'Place stop' })
   expect(screen.queryByRole('button', { name: own })).toBeNull()
 })
+
+test('touch placement keeps private warnings and cancelling a move restores route review', async () => {
+  const post = setup()
+  post.mockImplementation(async (_, init) => journey(JSON.parse(String(init?.body)).placed_stops?.[0]?.at, true))
+  click(drive)
+  await screen.findByRole('button', { name: 'Use this route' })
+
+  function checkCrossing() {
+    screen.getByLabelText('Private stretch 1')
+    screen.getByText('Private property')
+    screen.getByText('This route includes private property. Please reconsider this route.')
+    expect(screen.queryByRole('button', { name: 'Use this route' })).toBeNull()
+  }
+
+  function tapPoint(clientX: number) {
+    const map = screen.getByRole('img', { name: /^Driving route/ })
+    const tap = { pointerType: 'touch', pointerId: 1, isPrimary: true, button: 0, clientX, clientY: 120 }
+    fireEvent.pointerDown(map, tap)
+    fireEvent.pointerUp(map, tap)
+    checkCrossing()
+    screen.getByRole('button', { name: confirm })
+  }
+
+  click('Place stop')
+  checkCrossing()
+  tapPoint(140)
+  expect(post).toHaveBeenCalledTimes(1)
+  click(confirm)
+  const first = placement(post, 2)
+  const original = first.latitude.toFixed(6) + ', ' + first.longitude.toFixed(6)
+  await screen.findByRole('button', { name: own })
+  click(own)
+  click('Move stop')
+  checkCrossing()
+  expect(screen.queryByRole('button', { name: confirm })).toBeNull()
+  tapPoint(190)
+  expect(screen.queryByText(original)).toBeNull()
+  click('Cancel')
+  expect(screen.queryByRole('button', { name: confirm })).toBeNull()
+  screen.getByRole('button', { name: 'Place stop' })
+  click(own)
+  screen.getByText(original)
+  click('Cancel')
+  click('Use this route')
+  screen.getByRole('group', { name: 'Confirm route' })
+  expect(post).toHaveBeenCalledTimes(2)
+})
