@@ -199,8 +199,16 @@ BEGIN
     SELECT id FROM pg_temp.run_road WHERE cardinality(nodes) < 2
     UNION
     SELECT s.way_id FROM pg_temp.ar_segment s
-    JOIN public.access_area a ON a.marked AND
-         (ST_Intersects(a.geom::geometry,s.line) OR ST_Intersects(a.geom,s.line::geography))
+    -- Probe both indexes before comparing boundary segments. A single
+    -- OR join can run the ring walk for every road/area pair.
+    CROSS JOIN LATERAL (
+        SELECT geom FROM public.access_area
+        WHERE marked AND ST_Intersects(geom::geometry,s.line)
+        UNION ALL
+        SELECT geom FROM public.access_area
+        WHERE marked AND ST_Intersects(geom,s.line::geography)
+          AND NOT ST_Intersects(geom::geometry,s.line)
+    ) a
     WHERE public.area_run_consistent(s.line,a.geom) IS NOT TRUE;
     ANALYZE pg_temp.ar_bad;
 

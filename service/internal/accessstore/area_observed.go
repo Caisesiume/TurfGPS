@@ -20,9 +20,14 @@ const observedSegments = `
      WITH ORDINALITY AS s(way_id,ax,ay,bx,by,seq)
  ), clipped AS MATERIALIZED (
    SELECT seq,line, EXISTS (
-     SELECT FROM public.access_area a WHERE a.marked AND
-       (ST_Intersects(a.geom::geometry,s.line) OR ST_Intersects(a.geom,s.line::geography))
-       AND public.area_run_consistent(s.line,a.geom) IS NOT TRUE
+     SELECT FROM (
+       SELECT geom FROM public.access_area
+       WHERE marked AND ST_Intersects(geom::geometry,s.line)
+       UNION ALL
+       SELECT geom FROM public.access_area
+       WHERE marked AND ST_Intersects(geom,s.line::geography)
+         AND NOT ST_Intersects(geom::geometry,s.line)
+     ) a WHERE public.area_run_consistent(s.line,a.geom) IS NOT TRUE
    ) AS inconsistent, CASE WHEN EXISTS (
      SELECT FROM public.access_way w WHERE w.way_id=s.way_id AND w.marked
    ) THEN line ELSE (
