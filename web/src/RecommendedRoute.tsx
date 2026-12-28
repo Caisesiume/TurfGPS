@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { stoppingNotice, type StopEditor } from './useStopEditor'
 import RouteMap from './RouteMap'
 import type { parse, RouteGeometry } from './StopReview'
 
@@ -19,7 +20,8 @@ function addedTime(seconds?: string) {
   return sign + (parts.join(' ') || '0 min')
 }
 
-function SelectedRoute({ report, route, geometry, info }: {
+function SelectedRoute({ report, route, geometry, info, editor }: {
+  editor?: StopEditor
   report: Report; route: number; geometry: RouteGeometry; info: Info
 }) {
   const [active, setActive] = useState<number>()
@@ -29,6 +31,7 @@ function SelectedRoute({ report, route, geometry, info }: {
   }, [active])
   const stops = report.routes[route]!
   const { zones } = geometry
+  const placed = geometry.placed_stop_indices?.length ?? 0
   const selected = active === undefined ? undefined : zones[active]
   const visits = stops.flatMap((s, index) => [s.zone, ...s.additionalZones ?? []].map(() => index))
   const at = active === undefined ? undefined : visits[active]
@@ -36,14 +39,30 @@ function SelectedRoute({ report, route, geometry, info }: {
   // Use only the selected alternative's original checked legs, never the
   // general route or a line connecting the centres of the zones.
   const journey = useMemo(() => ({
-    locations: [geometry.legs[0]!.shape[0]!, geometry.legs.at(-1)!.shape.at(-1)!],
+    placed_stop_indices: geometry.placed_stop_indices,
+    locations: geometry.locations ?? [geometry.legs[0]!.shape[0]!, geometry.legs.at(-1)!.shape.at(-1)!],
     legs: geometry.legs.map(({ shape }) => ({ shape, warned: false })),
     zone_data_stale: !!info.zoneDataStale,
   }), [geometry, info])
   return (
     <>
-      <RouteMap journey={journey} zones={zones} active={active} onZone={setActive} />
-      <section ref={details} aria-label="Route details" className="relative max-h-[39dvh] shrink-0 scroll-pb-16 space-y-2 overflow-y-auto bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]">
+      <RouteMap journey={journey} zones={zones} active={active} onZone={editor?.editing ? undefined : setActive} {...editor?.map} />
+      {editor?.notices}
+      {editor?.editing && <div className="mx-auto max-h-[15dvh] w-full max-w-xl overflow-y-auto px-4 text-sm">
+        {visits.map((index, i) => {
+          if (visits[i - 1] === index) return null
+          const at = zones[i]!.stop
+          // The sheet already carries the notice when this exact point is selected.
+          const preview = editor.map.preview
+          const previewed = preview && preview.latitude === at.latitude && preview.longitude === at.longitude
+          return stops[index]!.notices.filter(text => !previewed || text !== stoppingNotice).map((text, j) => (
+            <p key={i + '-' + j} className="py-1">
+              <strong>Stop {index + 1} · Zone {i + 1} · </strong><span>{text}</span>
+            </p>
+          ))
+        })}
+      </div>}
+      {editor?.sheet ?? <section ref={details} aria-label="Route details" className="relative max-h-[39dvh] shrink-0 scroll-pb-16 space-y-2 overflow-y-auto bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]">
         <div className="flex items-center justify-between gap-3" aria-live="polite">
           {selected && active !== undefined ? (
             <div className="min-w-0">
@@ -52,8 +71,8 @@ function SelectedRoute({ report, route, geometry, info }: {
             </div>
           ) : (
             <div>
-              <h3 className="text-2xl font-semibold tracking-tight">{zones.length ? zones.length + (zones.length === 1 ? ' zone' : ' zones') : 'No stops'}</h3>
-              <p className="text-sm text-slate-600">{stops.length ? stops.length + (stops.length === 1 ? ' stop' : ' stops') + ' · ' : ''}{info.stretch ? 'Over time limit' : 'Within time limit'}</p>
+              <h3 className="text-2xl font-semibold tracking-tight">{zones.length ? zones.length + (zones.length === 1 ? ' zone' : ' zones') : editor?.result ? 'No suggested zones' : 'No stops'}</h3>
+              <p className="text-sm text-slate-600">{placed ? placed + (placed === 1 ? ' placed stop' : ' placed stops') + ' · ' : stops.length ? stops.length + (stops.length === 1 ? ' stop' : ' stops') + ' · ' : ''}{info.stretch ? 'Over time limit' : 'Within time limit'}</p>
             </div>
           )}
           {selected ? <button className={secondary + ' px-4 text-sm'} onClick={() => setActive(undefined)}>Overview</button> : (
@@ -108,26 +127,26 @@ function SelectedRoute({ report, route, geometry, info }: {
           </div>
         )}
         {stops.length > 0 && <p className="text-center text-xs text-slate-600">Manoeuvre times are estimates. Allow time to rejoin traffic.</p>}
-      </section>
+      </section>}
     </>
   )
 }
 
-export default function RecommendedRoute({ report, onEdit }: { report: Report; onEdit: () => void }) {
+export default function RecommendedRoute({ report, onEdit, editor }: { report: Report; onEdit: () => void; editor?: StopEditor }) {
   const [route, setRoute] = useState(0)
   const info = report.routeInfo![route]!
   return (
     <section aria-label="Route with zones" className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
-        <button type="button" autoFocus aria-label="Back to edit" className={secondary} onClick={onEdit}>
+      <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
+        <button type="button" autoFocus aria-label={editor?.editing ? 'Cancel placement' : 'Back to edit'} className={secondary} onClick={editor?.editing ? editor.cancel : onEdit}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M20 12H4m7-7-7 7 7 7" />
           </svg>
         </button>
-        <h2 className={report.routes.length === 1 && info.map!.zones.length ? 'sr-only' : 'mr-auto text-lg font-semibold tracking-tight'}>Your route</h2>
+        <h2 className={info.map!.zones.length ? 'sr-only' : 'mr-auto text-lg font-semibold tracking-tight'}>Your route</h2>
         {info.map!.zones.length > 0 && (
-          <div className={'flex flex-wrap items-center justify-evenly gap-2 text-sm font-medium ' +
-            (report.routes.length > 1 ? 'order-last w-full pb-1' : 'flex-1')} aria-label="Map key" role="group">
+          <div className={'flex items-center justify-evenly gap-1 text-[12px] font-medium min-[430px]:text-sm ' +
+            (report.routes.length > 1 ? 'order-last w-full pb-1' : 'order-last w-full pb-1 min-[370px]:order-none min-[370px]:w-auto min-[370px]:flex-1 min-[370px]:pb-0')} aria-label="Map key" role="group">
             <span className="flex items-center gap-1.5">
               <svg width="26" height="14" viewBox="0 0 26 14" fill="none" aria-hidden="true">
                 <path d="M3 7H23" stroke="#2256dd" strokeWidth="6" strokeLinecap="round" />
@@ -145,15 +164,16 @@ export default function RecommendedRoute({ report, onEdit }: { report: Report; o
           </div>
         )}
         {report.routes.length > 1 && (
-          <select aria-label="Choose a route" value={route} onChange={event => setRoute(Number(event.target.value))}
+          <select disabled={editor?.editing} aria-label="Choose a route" value={route} onChange={event => setRoute(Number(event.target.value))}
             className="min-h-11 max-w-[48%] rounded-full bg-[#f1f4f8] px-3 text-sm font-medium">
             {report.routeInfo!.map((choice, i) => (
               <option key={i} value={i}>Route {i + 1} · {choice.map!.zones.length} zones · {addedTime(choice.additionalTimeSeconds)} {choice.stretch ? '· Over limit' : ''}</option>
             ))}
           </select>
         )}
+        {editor?.start}
       </header>
-      <SelectedRoute key={route} report={report} route={route} geometry={info.map!} info={info} />
+      <SelectedRoute key={route} report={report} route={route} geometry={info.map!} info={info} editor={editor} />
     </section>
   )
 }

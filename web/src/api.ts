@@ -1,5 +1,5 @@
 import { completeOrder } from './attributes'
-import type { Point } from './journey'
+import { journeyRequest, type Input } from './journey'
 
 // Browser calls to the service.
 //
@@ -20,10 +20,7 @@ export function seconds(minutes: string) {
   return digits.slice(0, -scale) + (fraction ? '.' + fraction : '')
 }
 
-export type RecommendationJourney = {
-  origin: Point
-  intermediates?: readonly Point[]
-  destination: Point
+export type RecommendationJourney = Input & {
   attribute_order?: readonly number[]
   max_walk_metres?: number
   max_gain_metres?: number
@@ -42,9 +39,7 @@ export async function fetchRecommendations(journey: RecommendationJourney, minut
   if (!budget) return { error: 'Enter a positive number of minutes.' }
   // Append decimal seconds as a JSON number without losing precision.
   const fields = JSON.stringify({
-    origin: journey.origin,
-    intermediates: journey.intermediates?.length ? journey.intermediates : undefined,
-    destination: journey.destination,
+    ...journeyRequest(journey).request,
     attribute_order, max_walk_metres, max_gain_metres, max_gradient,
   })
   const response = await fetch(`${apiBaseUrl}/recommendations`, {

@@ -66,15 +66,31 @@ function geometry(journey: Journey, zones: MapZone[], size: Size) {
     }
   }
   let previous = 0
+  function unproject({ x, y }: XY): Point {
+    const longitude = origin.longitude + x / east
+    return {
+      longitude: longitude - 360 * Math.floor((longitude + 180) / 360),
+      latitude: tiled
+        ? Math.atan(Math.sinh(Math.PI * (1 - 2 * (base.y + y / world)))) * 180 / Math.PI
+        : origin.latitude - y / 111195,
+    }
+  }
   const legs = journey.legs.map(leg => leg.shape.map(p => {
     const point = project(p, previous)
     previous = point.x
     return point
   }))
-  const stops = journey.locations.map((p, i) => ({
-    ...project(p, legs[i]?.[0]?.x ?? legs[i - 1]?.at(-1)?.x ?? 0),
-    label: i === 0 ? 'Start' : i === journey.locations.length - 1 ? 'End' : 'Via ' + i,
-  }))
+  const placed = new Map(journey.placed_stop_indices?.map((index, ordinal) => [index, ordinal]))
+  let via = 0
+  const stops = journey.locations.map((p, i) => {
+    const ordinal = placed.get(i)
+    return {
+      ...project(p, legs[i]?.[0]?.x ?? legs[i - 1]?.at(-1)?.x ?? 0),
+      ordinal,
+      label: ordinal !== undefined ? 'Your stop ' + (ordinal + 1) :
+        i === 0 ? 'Start' : i === journey.locations.length - 1 ? 'End' : 'Via ' + ++via,
+    }
+  })
   const crossings = journey.legs.flatMap((leg, i) => (leg.marked ?? []).map(mark => {
     const shape = legs[i]!
     const gate = mark.kind === 'barrier'
@@ -96,7 +112,7 @@ function geometry(journey: Journey, zones: MapZone[], size: Size) {
     (point.y - overview.y) * overview.scale < 175 - size.height / 2)) {
     overview.x += 14 / overview.scale
   }
-  return { legs, stops, crossings, pins, overview, tiled, base, world }
+  return { legs, stops, crossings, pins, overview, tiled, base, world, project, unproject }
 }
 
 function PrivateRoadPaint({ id }: { id: string }) {
@@ -159,9 +175,12 @@ type Props = {
   zones?: MapZone[]
   active?: number
   onZone?: (index: number) => void
+  onPick?: (point: Point) => void
+  preview?: Point
+  onPlaced?: (index: number) => void
 }
 
-export default function RouteMap({ journey, zones = empty, active, onZone }: Props) {
+export default function RouteMap({ journey, zones = empty, active, onZone, onPick, preview, onPlaced }: Props) {
   const paintId = useId()
   const privateColour = 'url(#' + paintId + ')'
   const map = useRef<SVGSVGElement>(null)
@@ -177,14 +196,34 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
     resize.observe(el)
     return () => resize.disconnect()
   }, [])
-  const { legs, stops, crossings, overview, pins, tiled, base, world } = useMemo(() => geometry(journey, zones, size), [journey, zones, size])
-  const [camera, setCamera] = useState<{ journey: Journey; view: View; selected?: number; zone?: number; size: Size }>()
-  const current = camera?.journey === journey && camera.zone === active && camera.size === size ? camera : undefined
+  const { legs, stops, crossings, overview, pins, tiled, base, world, project, unproject } = useMemo(() => geometry(journey, zones, size), [journey, zones, size])
+  const [camera, setCamera] = useState<{ journey: Journey; view: View; selected?: number; zone?: number }>()
+  const current = camera?.journey === journey && camera.zone === active ? camera : undefined
   const focus = active === undefined ? undefined : pins[active]
   const detail = focus && fit([focus.stop, focus.point], 145, size)
   const view = current?.view ?? (detail && detail.scale > overview.scale ? detail : overview)
-  const move = (next: View) => setCamera({ journey, view: next, zone: active, size })
-  const touch = useMapTouch(view, size, overview.scale, move)
+  const move = (next: View) => setCamera({ journey, view: next, zone: active })
+  function pick(at: XY) {
+    // Pixel rounding must not change the identity of an uncertain stop.
+    const tap = screen(at)
+    let nearest = Infinity
+    let snapped: Point | undefined
+    for (const [i, { point, stop }] of pins.entries()) {
+      const centre = screen(stop)
+      const dx = Math.abs(tap.x - centre.x), dy = Math.abs(tap.y - centre.y)
+      const distance = Math.hypot(dx, dy)
+      const dot = (point.x !== stop.x || point.y !== stop.y) && distance <= 6.5
+      // Include the white outline and follow the badge's rounded corners.
+      const badge = i === active && Math.hypot(Math.max(0, dx - 15), Math.max(0, dy - 6)) <= 8
+      if ((dot || badge) && distance < nearest) {
+        nearest = distance
+        snapped = zones[i]!.stop
+      }
+    }
+    const point = snapped ?? unproject(at)
+    if (Math.abs(point.latitude) <= 90) onPick?.(point)
+  }
+  const touch = useMapTouch(view, size, overview.scale, move, onPick ? pick : undefined)
   function screen(p: XY) {
     return { x: width / 2 + (p.x - view.x) * view.scale, y: height / 2 + (p.y - view.y) * view.scale }
   }
@@ -228,7 +267,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
   const clearOfControls = (p: XY, halfWidth: number, halfHeight: number) =>
     p.x + halfWidth <= width - 52 || p.y - halfHeight >= 153
   // Keep labels outside the point symbols, even for a return to the start.
-  const labels = stops.map(stop => {
+  const labels = stops.filter(stop => stop.ordinal === undefined).map(stop => {
     const { x, y } = screen(stop)
     const candidates = [[0, -36], [0, 36], [48, 0], [-48, 0], [48, -36], [-48, 36], [48, 36], [-48, -36]] as const
     const options = candidates.map(([dx, dy]) => ({ x: x + dx, y: y + dy }))
@@ -306,6 +345,42 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
       for (const marker of markers) occupied.push(marker.pos)
     }
   }
+  // Keep the planner's symbols in place. Only the callout moves when
+  // several stops share a point, never its end of the leader on the road.
+  const callouts: { anchor: XY; pos: XY; ordinal?: number; label: string }[] = []
+  const symbols: { anchor: XY; label: string }[] = []
+  const outside: { label: string; ordinal: number }[] = []
+  function callout(anchor: XY, label: string, ordinal?: number) {
+    if (!onScreen(anchor)) {
+      if (ordinal !== undefined) outside.push({ label, ordinal })
+      return
+    }
+    symbols.push({ anchor, label })
+    const options: (XY & { score: number })[] = []
+    for (let y = 22; y <= bottomEdge; y += 22) {
+      for (let x = 48; x <= width - 48; x += 22) {
+        const p = { x, y }
+        const distance = Math.hypot(anchor.x - x, anchor.y - y)
+        if (!clearOfControls(p, 48, 22)) continue
+        const overlaps = (q: XY, dx: number, dy: number) => Math.abs(q.x - x) < dx && Math.abs(q.y - y) < dy
+        if (!clearOfStopSymbols(p, 48, 16) || markers.some(m => overlaps(m.pos, 70, 44)) ||
+            callouts.some(c => overlaps(c.pos, 96, 44))) continue
+        const score = distance +
+          (overlaps(anchor, 54, 25) || labels.some(l => l.label && overlaps(l.label, 74, 30)) ? 500 : 0)
+        options.push({ ...p, score })
+      }
+    }
+    // Check long private paths only until the nearest clear slot is found.
+    options.sort((a, b) => a.score - b.score)
+    const pos = options.find(p => clearOfPaths(p, privatePaths, 52, 20) &&
+      gatePoints.every(g => Math.abs(g.x - p.x) >= 58 || Math.abs(g.y - p.y) >= 26))
+    if (pos) callouts.push({ anchor, label, ordinal, pos })
+    else if (ordinal !== undefined) outside.push({ label, ordinal })
+  }
+  for (const stop of stops) {
+    if (stop.ordinal !== undefined) callout(screen(stop), stop.label, stop.ordinal)
+  }
+  if (preview) callout(screen(project(preview, view.x)), 'Preview')
   // Reserve the numbers first. Names may use the remaining clear space,
   // without moving the route, obscuring a stop or covering a bend.
   const captions: (XY & { half: number; index: number })[] = []
@@ -322,6 +397,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
       p.x >= half + 6 && p.x <= width - half - 6 && p.y >= 18 && p.y <= bottomEdge &&
       clearOfControls(p, half + 4, 18) && clearOfStopSymbols(p, half, 14) && (p.x > half + 32 || p.y > 55) &&
       occupied.every(q => q === pos || Math.abs(q.x - p.x) > half + 24 || Math.abs(q.y - p.y) > 36) &&
+      callouts.every(q => Math.abs(q.pos.x - p.x) > half + 50 || Math.abs(q.pos.y - p.y) > 36) &&
       captions.every(q => Math.abs(q.x - p.x) > half + q.half + 4 || Math.abs(q.y - p.y) > 32) &&
       clearOfPaths(p, legs, half + 5, 19))
     if (label) captions.push({ ...label, half, index })
@@ -352,11 +428,17 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
   return (
     <div className="relative flex min-h-56 flex-1 flex-col bg-[#eaf0f2] text-sm text-[#112337]">
       <div className="relative min-h-40 flex-1 overflow-hidden">
-        <svg ref={map} role="img" aria-label="Driving route. Drag or use arrow keys to pan." tabIndex={0}
-          className="absolute inset-0 block h-full w-full touch-none cursor-grab select-none focus-visible:outline-offset-[-3px] active:cursor-grabbing"
+        <svg ref={map} role="img" aria-label={'Driving route. Drag or use arrow keys to pan.' +
+          (onPick ? ' Tap to preview a stop or press Enter to pick the centre.' : '')} tabIndex={0}
+          className="group absolute inset-0 block h-full w-full touch-none cursor-grab select-none focus-visible:outline-offset-[-3px] active:cursor-grabbing"
           viewBox={'0 0 ' + width + ' ' + height}
           {...touch}
           onKeyDown={event => {
+            if (onPick && event.key === 'Enter') {
+              event.preventDefault()
+              pick(view)
+              return
+            }
             const moves: Record<string, [number, number]> = { ArrowRight: [36, 0], ArrowLeft: [-36, 0], ArrowDown: [0, 36], ArrowUp: [0, -36] }
             const move = moves[event.key]
             if (move) {
@@ -388,6 +470,14 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
               <circle cx={x} cy={y} r="8" fill="white" stroke="#0f172a" strokeWidth="3" />
               <circle cx={x} cy={y} r="3" fill="#2256dd" />
             </g>
+          ))}
+          {callouts.map(({ anchor, pos, label, ordinal }) => (
+            <line key={label} stroke="#9a3412" strokeWidth="2" x1={anchor.x} y1={anchor.y} x2={pos.x} y2={pos.y}
+              strokeDasharray={ordinal === undefined ? '4 3' : undefined} />
+          ))}
+          {symbols.map(({ anchor, label }) => (
+            <path key={label} stroke="#9a3412" strokeWidth="2" transform={'translate(' + anchor.x + ',' + anchor.y + ')'}
+              d="M0 -7L7 0L0 7L-7 0Z" fill="#ffedd5" />
           ))}
           {crossings.map(({ path, gate }, i) => !gate && (
             <polyline key={i} aria-label={'Private stretch ' + (i + 1)} points={points(path)}
@@ -422,12 +512,26 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
               <text fill="white" textAnchor="middle" y="4" fontSize="12" fontWeight="bold">Stop</text>
             </g>
           )}
+          {onPick && <path transform={'translate(' + width / 2 + ',' + height / 2 + ')'}
+            className="hidden group-focus-visible:block" d="M-12 0H-4M4 0H12M0 -12V-4M0 4V12"
+            stroke="#9a3412" strokeWidth="2" />}
         </svg>
+        {callouts.map(({ pos, label, ordinal }) => {
+          const style = { left: pos.x, top: pos.y }
+          const badge = <span className="max-w-24 truncate rounded-lg bg-orange-900 px-2 py-1 text-[13px] font-semibold leading-5 text-white shadow-sm">{label}</span>
+          const classes = 'absolute grid h-11 w-24 -translate-1/2 place-items-center'
+          return ordinal !== undefined && onPlaced && !onPick
+            ? <button type="button" key={label} aria-label={label} style={style} className={classes + ' touch-none'} {...touch}
+                onClick={() => onPlaced(ordinal)}>{badge}</button>
+            : <span key={label} role="img" aria-label={ordinal === undefined ? 'Stop preview' : label}
+                style={style} className={classes + ' pointer-events-none'}>{badge}</span>
+        })}
         {markers.map(({ pos }, i) => (
-          <button type="button" key={i} onClick={() => onZone?.(i)} aria-pressed={active === i}
+          <button type="button" key={i} {...(onPick ? touch : {})}
+            onClick={() => onPick ? onPick(zones[i]!.stop) : onZone?.(i)} aria-pressed={active === i}
             aria-label={'Zone ' + (i + 1) + ', ' + zones[i]!.name}
             style={{ left: pos.x, top: pos.y }}
-            className="group absolute grid size-11 -translate-1/2 place-items-center rounded-full aria-pressed:z-10">
+            className="group absolute grid size-11 touch-none -translate-1/2 place-items-center rounded-full aria-pressed:z-10">
             <span className={'grid place-items-center rounded-full bg-[#007664] font-bold text-white shadow-[0_2px_7px_#092b3c70] ring-white group-aria-pressed:size-10 group-aria-pressed:bg-[#112337] ' +
               (crowded ? 'size-7 text-sm ring-2' : 'size-9 text-[17px] ring-[3px]')}>
               {i + 1}
@@ -455,6 +559,14 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
         </div>
         {tiled && <a className="absolute bottom-0 right-0 bg-white/90 px-1 text-[10px]" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>}
       </div>
+      {outside.length > 0 && onPlaced && !onPick && (
+        <div className="flex shrink-0 gap-2 overflow-x-auto bg-white px-2">
+          {outside.map(({ label, ordinal }) => (
+            <button key={label} type="button" className="min-h-11 shrink-0 px-2 font-semibold text-orange-900 underline"
+              onClick={() => onPlaced(ordinal)}>{label}</button>
+          ))}
+        </div>
+      )}
       {crossings.length > 0 && <div className="mx-auto flex w-full max-w-xl flex-wrap items-center justify-between gap-x-1 bg-white px-4 pt-1.5 text-[13px] font-medium">
         <span className="flex items-center gap-1">
           <svg width="28" height="12" aria-hidden="true">
@@ -473,7 +585,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
             const i = Number(event.target.value)
             const { path, gate } = crossings[i]!
             const detail = fit(path, gate ? 60 : 0.01, size)
-            setCamera({ journey, size, zone: active, selected: i, view: { ...detail, scale: Math.max(overview.scale, detail.scale) } })
+            setCamera({ journey, zone: active, selected: i, view: { ...detail, scale: Math.max(overview.scale, detail.scale) } })
           }}>
           <option value="">{crossings.length} {crossings.length === 1 ? 'crossing' : 'crossings'}</option>
           {crossings.map(({ gate, leg, location }, i) => (

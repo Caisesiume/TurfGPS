@@ -90,7 +90,7 @@ var errWarning = errors.New("stop reports cannot convey private route warnings")
 func (s RecommendationSession) report(ctx context.Context, req planner.Request, header http.Header) ([]byte, error) {
 	var out bytes.Buffer
 	view := s.Notices
-	view.Show = recommendationReport(&out, header)
+	view.Show = recommendationReport(&out, header, len(req.PlacedStops))
 	if err := s.Planner.PresentRankedRecommendations(ctx, req, s.Choose, s.Evaluate, s.Ranking, view); err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func safeReport(out *bytes.Buffer) func(context.Context, []planner.PresentedAlte
 
 // Require an explicit media range. Wildcards and ordinary JSON clients
 // must continue to receive the location-free report.
-func recommendationReport(out *bytes.Buffer, header http.Header) func(context.Context, []planner.PresentedAlternative, string) error {
+func recommendationReport(out *bytes.Buffer, header http.Header, placed int) func(context.Context, []planner.PresentedAlternative, string) error {
 	for _, line := range header.Values("Accept") {
 		// A quoted parameter can contain commas, so do not split it.
 		if strings.ContainsRune(line, '"') {
@@ -121,7 +121,7 @@ func recommendationReport(out *bytes.Buffer, header http.Header) func(context.Co
 		}
 		for item := range strings.SplitSeq(line, ",") {
 			if strings.EqualFold(strings.TrimSpace(item), "application/vnd.turfgps.route+json") {
-				return mappedReport(out)
+				return mappedReport(out, placed)
 			}
 		}
 	}
@@ -140,8 +140,10 @@ type recommendationZone struct {
 }
 
 type recommendationMap struct {
-	Legs  []recommendationLeg  `json:"legs"`
-	Zones []recommendationZone `json:"zones"`
+	Locations         []wirePoint          `json:"locations,omitempty"`
+	PlacedStopIndices []int                `json:"placed_stop_indices,omitempty"`
+	Legs              []recommendationLeg  `json:"legs"`
+	Zones             []recommendationZone `json:"zones"`
 }
 
 var errRouteMap = errors.New("incomplete recommendation map")
@@ -150,11 +152,23 @@ func validMapPoint(p planner.Point) bool {
 	return p.Latitude >= -90 && p.Latitude <= 90 && p.Longitude >= -180 && p.Longitude <= 180
 }
 
-func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone) (*recommendationMap, error) {
+func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone, placed int) (*recommendationMap, error) {
 	if len(j.Legs) == 0 || len(j.Legs)+1 != len(j.Locations) {
 		return nil, errRouteMap
 	}
 	m := recommendationMap{Legs: make([]recommendationLeg, len(j.Legs)), Zones: make([]recommendationZone, len(zones))}
+	if placed > 0 {
+		// Use the checked visit roles, even when a waypoint or zone shares a point.
+		for i := range j.Locations {
+			if j.LocationEnd(i).UserStop {
+				m.PlacedStopIndices = append(m.PlacedStopIndices, i)
+			}
+		}
+		if len(m.PlacedStopIndices) != placed {
+			return nil, errRouteMap
+		}
+		m.Locations = encodePoints(j.Locations)
+	}
 	for i, leg := range j.Legs {
 		if len(leg.Shape) < 2 {
 			return nil, errRouteMap
@@ -177,7 +191,7 @@ func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone) (*recom
 
 // Run the same whole-report private-access check and notice writer before
 // attaching geometry. Keep every notice field, including exact time strings.
-func mappedReport(out *bytes.Buffer) func(context.Context, []planner.PresentedAlternative, string) error {
+func mappedReport(out *bytes.Buffer, placed int) func(context.Context, []planner.PresentedAlternative, string) error {
 	return func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
 		var plain bytes.Buffer
 		if err := safeReport(&plain)(ctx, offers, notice); err != nil {
@@ -202,7 +216,7 @@ func mappedReport(out *bytes.Buffer) func(context.Context, []planner.PresentedAl
 			if !ok {
 				return errRouteMap
 			}
-			route["map"], err = encodeRecommendationMap(offer.Journey, zones)
+			route["map"], err = encodeRecommendationMap(offer.Journey, zones, placed)
 			if err != nil {
 				return err
 			}

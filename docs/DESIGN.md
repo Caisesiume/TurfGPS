@@ -209,6 +209,19 @@ The two thresholds governing this — when the coarser controls appear, and how 
 
 Uncertain zones are the reserve the replacement draws on once the confident candidates in an area are exhausted, and accepting one visibly widens the route's time estimate. That behaviour is defined under *Handling the uncertain bucket* in `SPECIFICATION.md`.
 
+### Placing and moving your own stop (#278)
+
+During review, choose **Place stop** on either the driving route map or the zones map. Keep the map in view above a compact bottom sheet. To move a stop, select its **Your stop** pin and choose **Move stop**. Both actions enter placement mode. Outside this mode, tapping a zone still opens its review card.
+
+1. **Pick the point.** Tap the map to preview a pin at the tapped point. Tapping a recommendation, replacement or reserve marker in this mode previews its car stop, even when the zone is a walk away. Keep the numbered zone marker and the planner’s stop visible. Where pins coincide, give **Your stop** its own label with a pointer to the same point. A second tap changes the preview. Panning and zooming leave it alone.
+2. **Check the order.** Show the leg by its start and end names. If there are several legs, let the driver choose between them. If that leg already has other placed stops, let the driver choose where to insert this one in visit order. When moving, start with the existing position in the sequence.
+3. **Confirm the point.** Offer **Confirm access and add stop** and **Cancel** for both actions. For a move, show which stop this replaces. Changing the point requires fresh confirmation. Selection alone starts no routing. Cancel or dismissal restores the previous review unchanged.
+4. **Review the updated route.** Confirmation sends the original journey and all placed stops in visit order. Each carries its leg and the exact point confirmed for access (#277), never a candidate ID. A move replaces the old point. On the zones map, tell the driver that zones and extra time will be recalculated. Keep the original ranking, walking limits and time budget. Replace the map, zone list, alternatives, notices and time together only after the service returns checked routes with the correct placements. Start with the first refreshed alternative. If planning fails or a private crossing prevents recommendations, explain that the previous route is unchanged. Cancel returns to that route. On the driving map, replan the drive and check private crossings again. Back to edit leaves the map and clears placements.
+
+**Accepting a zone** and **asking for a different zone** never place a stop. A planner suggestion remains the planner’s even at the same point. For a customers-only car park, accepting the zone adds no stop there. Show the optional point on the map with the confirmation flow above so the driver can choose it independently.
+
+Where stopping is uncertain, show only the stopping notice below at the selected point and wherever the placed stop appears, even when the reason for uncertainty is unavailable. Reassess the new point on a move. Omit the notice at an established unrestricted point. Keep the private stretches, key and warning visible during placement. Access confirmation grants no through access and leaves passability, route restrictions and the time ceiling in force. Recheck the changed route under [Reviewing a route across private property](#reviewing-a-route-across-private-property), including its separate warning confirmation.
+
 ### Choosing a stop with uncertain access
 
 For an automatically suggested generic service-road stop (RD-100), show

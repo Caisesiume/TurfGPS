@@ -21,7 +21,7 @@ func TestRecommendationMapOptIn(t *testing.T) {
 		vendor + ";q=0, application/json": false, vendor + ", application/json": true,
 	} {
 		var out bytes.Buffer
-		show := recommendationReport(&out, http.Header{"Accept": {accept}})
+		show := recommendationReport(&out, http.Header{"Accept": {accept}}, 0)
 		// Missing geometry is acceptable only for a notice-only client.
 		err := show(t.Context(), []planner.PresentedAlternative{{}}, "")
 		if got := errors.Is(err, errRouteMap); got != want || (err == nil) == want {
@@ -45,10 +45,26 @@ func TestRecommendationMapRefusals(t *testing.T) {
 			{Journey: planner.Journey{Locations: []planner.Point{{}, p}, Legs: []planner.Leg{{Shape: []planner.Point{{}, p}}}}},
 			{Journey: planner.Journey{Locations: []planner.Point{p, {}}, Legs: []planner.Leg{tc.leg}}},
 		}
-		err := mappedReport(&out)(t.Context(), offers, "")
+		err := mappedReport(&out, 0)(t.Context(), offers, "")
 		if err == nil || errors.Is(err, errWarning) != tc.private || out.Len() != 0 {
 			t.Errorf("leg %+v: %v, %s", tc.leg, err, &out)
 		}
+	}
+}
+
+func TestRecommendationMapRequiresCheckedPlacement(t *testing.T) {
+	a, b := planner.Point{}, planner.Point{Latitude: 58}
+	offers := []planner.PresentedAlternative{{Journey: planner.Journey{
+		Locations: []planner.Point{a, b}, Legs: []planner.Leg{{Shape: []planner.Point{a, b}}},
+	}}}
+	var out bytes.Buffer
+	show := mappedReport(&out, 1)
+	if err := show(t.Context(), offers, ""); !errors.Is(err, errRouteMap) || out.Len() != 0 {
+		t.Fatal("missing placement", err, &out)
+	}
+	offers[0].Journey.Legs[0].Warned = true
+	if err := show(t.Context(), offers, ""); !errors.Is(err, errWarning) || out.Len() != 0 {
+		t.Fatal("private warning must take precedence", err, &out)
 	}
 }
 
@@ -61,10 +77,10 @@ func TestRecommendationMapWire(t *testing.T) {
 		{Journey: planner.Journey{Locations: []planner.Point{c, b, a}, Legs: []planner.Leg{{Shape: []planner.Point{c, b}}, {Shape: []planner.Point{b, a}}}}},
 	}
 	var plain, mapped bytes.Buffer
-	if err := recommendationReport(&plain, nil)(t.Context(), offers, "limit"); err != nil {
+	if err := recommendationReport(&plain, nil, 0)(t.Context(), offers, "limit"); err != nil {
 		t.Fatal(err)
 	}
-	if err := recommendationReport(&mapped, http.Header{"Accept": {mapAccept}})(t.Context(), offers, "limit"); err != nil {
+	if err := recommendationReport(&mapped, http.Header{"Accept": {mapAccept}}, 0)(t.Context(), offers, "limit"); err != nil {
 		t.Fatal(err)
 	}
 	var got, want map[string]any
@@ -103,7 +119,7 @@ func TestRecommendationMapZoneOrder(t *testing.T) {
 		{ID: 3, Name: "Shared", Point: planner.Point{Latitude: 57, Longitude: 11.002}, Stop: stop},
 		{ID: 6, Name: "Last", Point: next, Stop: next},
 	}
-	m, err := encodeRecommendationMap(j, zones)
+	m, err := encodeRecommendationMap(j, zones, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +145,7 @@ func TestRecommendationMapZoneOrder(t *testing.T) {
 	if err := safeReport(&plain)(t.Context(), offers, ""); err != nil || !bytes.Contains(plain.Bytes(), []byte("unverified")) {
 		t.Fatal(err, &plain)
 	}
-	if err := mappedReport(&mapped)(t.Context(), offers, ""); err == nil || mapped.Len() != 0 {
+	if err := mappedReport(&mapped, 0)(t.Context(), offers, ""); err == nil || mapped.Len() != 0 {
 		t.Fatal("missing zone evidence", err, &mapped)
 	}
 }
