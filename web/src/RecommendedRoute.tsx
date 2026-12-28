@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { stoppingNotice, type StopEditor } from './useStopEditor'
 import RouteMap from './RouteMap'
 import type { parse, RouteGeometry } from './StopReview'
@@ -18,6 +18,84 @@ function addedTime(seconds?: string) {
   if (minutes) parts.push(minutes + ' min')
   if (rest || fraction) parts.push(String(rest) + (fraction ? '.' + fraction : '') + ' s')
   return sign + (parts.join(' ') || '0 min')
+}
+
+function RouteChooser({ report, route, disabled, onChoose }: {
+  report: Report; route: number; disabled?: boolean; onChoose: (index: number) => void
+}) {
+  const title = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [open, setOpen] = useState(false)
+
+  function dismiss() {
+    dialog.current!.close()
+    setOpen(false)
+    trigger.current!.focus()
+  }
+
+  return (
+    <>
+      <button ref={trigger} type="button" disabled={disabled} aria-label="Choose a route" aria-haspopup="dialog"
+        className="flex min-h-11 items-center gap-2 rounded-full bg-[#f1f4f8] px-3 text-sm font-semibold disabled:opacity-50"
+        onClick={() => {
+          dialog.current!.showModal()
+          setOpen(true)
+        }}>
+        Route {route + 1}
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="m3 6 5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      <dialog ref={dialog} aria-labelledby={title} onCancel={event => {
+        event.preventDefault()
+        dismiss()
+      }} className="fixed inset-x-0 top-auto bottom-0 mx-auto max-h-[85dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white text-[#112337] shadow-xl open:flex backdrop:bg-slate-950/40">
+        <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-3">
+          <h3 id={title} className="text-xl font-semibold tracking-tight">Compare routes</h3>
+          <button type="button" aria-label="Close route comparison" className={secondary} onClick={dismiss}>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="m5 5 10 10M15 5 5 15" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+        <div className="space-y-3 overflow-y-auto overscroll-contain px-4 pt-1 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {open && report.routeInfo!.map((choice, i) => {
+            const count = choice.map!.zones.length
+            const current = i === route
+            return (
+              <button key={i} type="button" aria-current={current} onClick={() => {
+                dismiss()
+                if (!current) onChoose(i)
+              }} className={'block w-full space-y-1.5 rounded-2xl border p-4 text-left text-sm wrap-anywhere active:bg-blue-100 ' +
+                (current ? 'border-[#2256dd] bg-blue-50' : 'border-slate-200')}>
+                <span className="flex flex-wrap items-center justify-between gap-1 font-semibold">
+                  <span className="text-lg">Route {i + 1}</span>{' '}
+                  {current && <span className="text-[#2256dd]">Current route</span>}
+                </span>{' '}
+                <span className="flex flex-wrap justify-between gap-x-3 font-medium tabular-nums">
+                  <span>{count} {count === 1 ? 'zone' : 'zones'}</span>{' '}
+                  <span>Extra time {addedTime(choice.additionalTimeSeconds)}</span>
+                </span>{' '}
+                <span className={choice.stretch ? 'block font-semibold text-amber-900' : 'block text-slate-600'}>
+                  {choice.stretch ? 'Over time limit' : 'Within time limit'}
+                </span>{' '}
+                {report.reasons?.[i] && <span className="block">{report.reasons[i]} </span>}
+                {choice.zoneDataStale && <span className="block text-amber-950">Zone data is stale. Details may have changed. </span>}
+                {report.candidateLimitNotice && <span className="block text-amber-950">{report.candidateLimitNotice} </span>}
+                {report.routes[i]!.map((stop, index) => stop.notices.length > 0 && (
+                  <span key={index} className="block border-t border-slate-200 pt-2 text-amber-950">
+                    <strong>Stop {index + 1}</strong>{' '}
+                    {stop.notices.map((text, j) => <span key={j} className="block whitespace-pre-line">{text} </span>)}
+                  </span>
+                ))}
+              </button>
+            )
+          })}
+        </div>
+      </dialog>
+    </>
+  )
 }
 
 function SelectedRoute({ report, route, geometry, info, editor }: {
@@ -164,12 +242,7 @@ export default function RecommendedRoute({ report, onEdit, editor }: { report: R
           </div>
         )}
         {report.routes.length > 1 && (
-          <select disabled={editor?.editing} aria-label="Choose a route" value={route} onChange={event => setRoute(Number(event.target.value))}
-            className="min-h-11 max-w-[48%] rounded-full bg-[#f1f4f8] px-3 text-sm font-medium">
-            {report.routeInfo!.map((choice, i) => (
-              <option key={i} value={i}>Route {i + 1} · {choice.map!.zones.length} zones · {addedTime(choice.additionalTimeSeconds)} {choice.stretch ? '· Over limit' : ''}</option>
-            ))}
-          </select>
+          <RouteChooser report={report} route={route} disabled={editor?.editing} onChoose={setRoute} />
         )}
         {editor?.start}
       </header>

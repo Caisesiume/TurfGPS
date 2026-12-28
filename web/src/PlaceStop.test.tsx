@@ -264,6 +264,7 @@ test('keeps the original via and requires a separate private-route decision afte
 
 test('reviews refreshed visits and alternatives, moves the second stop first and returns to edit', async () => {
   const post = await plan(true)
+  expect(screen.queryByRole('button', { name: 'Choose a route' })).toBeNull()
   click('Place stop')
   click(zone)
   replan(post, 'Pier')
@@ -274,14 +275,21 @@ test('reviews refreshed visits and alternatives, moves the second stop first and
   click('Next zone')
   screen.getByRole('heading', { name: 'Quay' })
   click('Back to route')
-  edit('Choose a route', '1')
+  // jsdom exposes dialog.open but lacks the native modal methods.
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog', { hidden: true })
+  dialog.showModal ??= () => { dialog.open = true }
+  dialog.close ??= () => { dialog.open = false }
+  click('Choose a route')
+  click(/^Route 2/)
   screen.getByRole('button', { name: 'Zone 1, Harbour' })
   screen.getByRole('button', { name: own })
   screen.getByText(notice)
   expect(screen.queryByRole('button', { name: 'Zone 2, Quay' })).toBeNull()
-  edit('Choose a route', '0')
+  click('Choose a route')
+  click(/^Route 1/)
   screen.getByRole('button', { name: 'Zone 1, Pier' })
   click('Place stop')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Choose a route' }).disabled).toBe(true)
   centre()
   replan(post, 'Dock')
   confirmRanked(post, 3, [car, midpoint])

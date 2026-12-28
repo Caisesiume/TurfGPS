@@ -131,7 +131,7 @@ stateDiagram-v2
 
 The Owner’s direction is a modern, spacious interface designed for phones first. Review fills the viewport, with an edge-to-edge map taking up most of the screen. Use spacing and typography to group controls. Use no accent bars or left accent borders.
 
-Fit the entire checked route and all included zones in the visible map area. Show one route at a time. When alternatives are available, use the route selector to switch between them. Number every included zone in visit order and distinguish each stopping position from the zone itself. Never show corridors or routing engine internals. Keep actual private crossings visible and preserve the warning and explicit confirmation below.
+Fit the entire checked route and all included zones in the visible map area. Show one route at a time. When alternatives are available, tapping the route number opens a comparison sheet. Show zone counts, extra time, time-limit status, the supplied reason for any extra time and relevant warnings before selection. Closing the sheet keeps the selected route and zone. Number every included zone in visit order and distinguish each stopping position from the zone itself. Never show corridors or routing engine internals. Keep actual private crossings visible and preserve the warning and explicit confirmation below.
 
 The blue line follows the checked drive between stops. Arrows show travel direction. Use high-contrast numbered markers for zones, show their names where space permits and give the full name on selection. A car stop and its zone can be in different places. Show the stop on the drive and the zone at its own coordinates. Never draw a straight shortcut to a zone or fill a gap between checked legs.
 
