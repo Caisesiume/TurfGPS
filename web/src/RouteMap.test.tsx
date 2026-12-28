@@ -5,37 +5,41 @@ import RouteMap from './RouteMap'
 
 afterEach(cleanup)
 
-test.each([1, 12])('keeps %i zones near the end label clear of each other and the map controls', count => {
-  const point = (longitude: number) => ({ longitude, latitude: 0 })
-  const shape = [point(0), point(0.013), point(0.014)]
-  const zone = { id: 8, name: 'Quay', ...point(0.013), stop: point(0.013) }
-  vi.stubGlobal('ResizeObserver', class {
-    callback: ResizeObserverCallback
-    constructor(callback: ResizeObserverCallback) { this.callback = callback }
-    observe() {
-      this.callback([{ contentRect: { width: 320, height: 262 } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+test.each([[1, 262, false], [12, 262, false], [12, 220, false], [12, 240, true]] as const)(
+  'keeps %i zones clear of controls at height %i with tiles %s', (count, height, tiles) => {
+    vi.stubEnv('VITE_LOCAL_MAP_TILES', String(tiles))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+    const point = (longitude: number) => ({ longitude, latitude: 0 })
+    const shape = [point(0), point(0.013), point(0.014)]
+    const zone = { id: 8, name: 'Quay', ...point(0.013), stop: point(0.013) }
+    vi.stubGlobal('ResizeObserver', class {
+      callback: ResizeObserverCallback
+      constructor(callback: ResizeObserverCallback) { this.callback = callback }
+      observe() {
+        this.callback([{ contentRect: { width: 320, height } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+      }
+      disconnect() {}
+    })
+    try {
+      render(<RouteMap journey={{ locations: [point(0), point(0.014)], zone_data_stale: false,
+        legs: [{ shape, warned: false }] }} zones={Array.from({ length: count }, (_, i) => ({
+          ...zone, id: i + 8, longitude: zone.longitude + i * 0.000001,
+        }))} />)
+      const pins = screen.getAllByRole('button', { name: /^Zone / })
+      expect(pins).toHaveLength(count)
+      const placed: { x: number; y: number }[] = []
+      for (const pin of pins) {
+        const x = Number.parseFloat(pin.style.left)
+        const y = Number.parseFloat(pin.style.top)
+        expect(x + 22 <= 268 || y - 22 >= 153).toBe(true)
+        for (const other of placed) expect(Math.hypot(x - other.x, y - other.y)).toBeGreaterThanOrEqual(44)
+        placed.push({ x, y })
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
     }
-    disconnect() {}
   })
-  try {
-    render(<RouteMap journey={{ locations: [point(0), point(0.014)], zone_data_stale: false,
-      legs: [{ shape, warned: false }] }} zones={Array.from({ length: count }, (_, i) => ({
-        ...zone, id: i + 8, longitude: zone.longitude + i * 0.000001,
-      }))} />)
-    const pins = screen.getAllByRole('button', { name: /^Zone / })
-    expect(pins).toHaveLength(count)
-    const placed: { x: number; y: number }[] = []
-    for (const pin of pins) {
-      const x = Number.parseFloat(pin.style.left)
-      const y = Number.parseFloat(pin.style.top)
-      expect(x + 22 <= 268 || y - 22 >= 153).toBe(true)
-      for (const other of placed) expect(Math.hypot(x - other.x, y - other.y)).toBeGreaterThanOrEqual(44)
-      placed.push({ x, y })
-    }
-  } finally {
-    vi.unstubAllGlobals()
-  }
-})
 
 const start = { latitude: 60, longitude: 179.99 }
 const via = { latitude: 60, longitude: -179.99 }

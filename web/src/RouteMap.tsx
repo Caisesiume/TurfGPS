@@ -214,6 +214,18 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
       if (!free(pos)) {
         pos = { x: Math.max(22, Math.min(width - 22, anchor.x)), y: Math.max(22, Math.min(bottomEdge, anchor.y)) }
         if (!visible(pos)) pos.x = width - 74
+        // A short viewport can clip every remaining ring. Search the
+        // nearby edges too, with a fixed cost even on a large display.
+        let nearest = Infinity
+        for (let x = Math.max(22, anchor.x - 264); x <= Math.min(width - 22, anchor.x + 264); x += 22) {
+          for (let y = Math.max(22, anchor.y - 264); y <= Math.min(bottomEdge, anchor.y + 264); y += 22) {
+            const distance = Math.hypot(anchor.x - x, anchor.y - y)
+            if (distance < nearest && free({ x, y })) {
+              nearest = distance
+              pos = { x, y }
+            }
+          }
+        }
       }
     }
     occupied.push(pos)
