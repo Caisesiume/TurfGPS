@@ -174,12 +174,16 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
   }
   const gates = crossings.map(({ gate, path }) => gate ? screen(path[0]!) : null)
   const occupied: XY[] = gates.filter(g => g !== null)
+  // The fit and zoom buttons occupy the upper right 52 × 153 pixels.
+  // Keep the entire hit target clear, including after a collision offset.
+  const clearOfControls = (p: XY, halfWidth: number, halfHeight: number) =>
+    p.x + halfWidth <= width - 52 || p.y - halfHeight >= 153
   // Keep labels outside the point symbols, even for a return to the start.
   const labels = stops.map(stop => {
     const { x, y } = screen(stop)
     const candidates = [[0, -36], [0, 36], [48, 0], [-48, 0], [48, -36], [-48, 36], [48, 36], [-48, -36]] as const
     const options = candidates.map(([dx, dy]) => ({ x: x + dx, y: y + dy }))
-      .filter(p => p.x >= 28 && p.x <= width - 28 && p.y >= 14 && p.y <= height - 14)
+      .filter(p => p.x >= 28 && p.x <= width - 28 && p.y >= 14 && p.y <= height - 14 && clearOfControls(p, 25, 11))
     const free = options.filter(p => occupied.every(q => Math.abs(q.x - p.x) > 54 || Math.abs(q.y - p.y) > 29))
     const label = free.find(p => clearOfPaths(p, legs, 34, 20)) ?? free[0] ?? options[0]
     if (label) occupied.push(label)
@@ -191,8 +195,9 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
   if (focus) occupied.push(screen(focus.stop))
   const markers = pins.map(({ point }) => {
     const anchor = screen(point)
-    const free = (p: XY) => p.x >= 20 && p.x <= width - 20 && p.y >= 22 && p.y <= height - 22 &&
-      occupied.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 44)
+    const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= height - 22 &&
+      clearOfControls(p, 22, 22)
+    const free = (p: XY) => visible(p) && occupied.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 44)
     let pos = anchor
     if (anchor.x >= 0 && anchor.x <= width && anchor.y >= 0 && anchor.y <= height) {
       for (let k = 0; k < 24 && !free(pos); k++) {
@@ -200,7 +205,10 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
         const radius = 46 * (1 + Math.floor(k / 8))
         pos = { x: anchor.x + radius * Math.cos(angle), y: anchor.y + radius * Math.sin(angle) }
       }
-      if (!free(pos)) pos = anchor
+      if (!free(pos)) {
+        pos = { x: Math.max(22, Math.min(width - 22, anchor.x)), y: Math.max(22, Math.min(height - 22, anchor.y)) }
+        if (!visible(pos)) pos.x = width - 74
+      }
     }
     occupied.push(pos)
     return { anchor, pos }

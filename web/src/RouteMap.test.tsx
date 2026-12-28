@@ -5,6 +5,28 @@ import RouteMap from './RouteMap'
 
 afterEach(cleanup)
 
+test('reserves the fit and zoom controls when moving a zone clear of the end label', () => {
+  const point = (longitude: number) => ({ longitude, latitude: 0 })
+  const shape = [point(0), point(0.013), point(0.014)]
+  const zone = { id: 8, name: 'Quay', ...point(0.013), stop: point(0.013) }
+  vi.stubGlobal('ResizeObserver', class {
+    callback: ResizeObserverCallback
+    constructor(callback: ResizeObserverCallback) { this.callback = callback }
+    observe() {
+      this.callback([{ contentRect: { width: 320, height: 262 } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    disconnect() {}
+  })
+  try {
+    render(<RouteMap journey={{ locations: [point(0), point(0.014)], zone_data_stale: false,
+      legs: [{ shape, warned: false }] }} zones={[zone]} />)
+    const pin = screen.getByRole('button', { name: 'Zone 1, Quay' })
+    expect(Number.parseFloat(pin.style.left) + 22 <= 268 || Number.parseFloat(pin.style.top) - 22 >= 153).toBe(true)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 const start = { latitude: 60, longitude: 179.99 }
 const via = { latitude: 60, longitude: -179.99 }
 const end = { latitude: 60.01, longitude: -179.99 }
