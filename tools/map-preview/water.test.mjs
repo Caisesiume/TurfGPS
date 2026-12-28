@@ -37,6 +37,15 @@ test('counts incomplete areas once, never closes gaps or draws coastlines', () =
   ]), { areas: [], lines: [], skipped: 4 })
 })
 
+test('a valid ditch cannot mask an incomplete river or canal', () => {
+  const river = way({ waterway: 'river' }, lake.slice(0, 3))
+  river.geometry[1] = null
+  const points = lake.slice(0, 2)
+  assert.deepEqual(waterFeatures([
+    river, way({ waterway: 'canal' }, [lake[0]]), way({ waterway: 'ditch' }, points),
+  ]), { areas: [], lines: [{ kind: 'ditch', points }], skipped: 2 })
+})
+
 test('keeps surface waterways only', () => {
   const points = lake.slice(0, 2)
   const kinds = ['river', 'canal', 'stream', 'drain', 'ditch']

@@ -9,7 +9,7 @@ function isArea(tags) {
 }
 
 function points({ geometry }) {
-  if (!geometry?.every(p => Number.isFinite(p?.lon) && Number.isFinite(p?.lat))) return []
+  if (!Array.isArray(geometry) || !geometry.every(p => Number.isFinite(p?.lon) && Number.isFinite(p?.lat))) return []
   return geometry.map(p => [p.lon, p.lat])
 }
 
@@ -85,6 +85,7 @@ export function waterFeatures(elements) {
     } else if (waterways.has(tags.waterway)) {
       const path = points(way)
       if (path.length >= 2) lines.push({ kind: tags.waterway, points: path })
+      else skipped++
     }
   }
   return { areas, lines, skipped }
