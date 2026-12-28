@@ -92,13 +92,32 @@ export default function RecommendedRoute({ report, onEdit }: { report: Report; o
   const info = report.routeInfo![route]!
   return (
     <section aria-label="Route with zones" className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
-      <header className="flex shrink-0 items-center gap-3 px-3 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
         <button type="button" autoFocus aria-label="Back to edit" className={secondary} onClick={onEdit}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M20 12H4m7-7-7 7 7 7" />
           </svg>
         </button>
-        <h2 className="mr-auto text-lg font-semibold tracking-tight">Your route</h2>
+        <h2 className={report.routes.length === 1 && info.map!.zones.length ? 'sr-only' : 'mr-auto text-lg font-semibold tracking-tight'}>Your route</h2>
+        {info.map!.zones.length > 0 && (
+          <div className={'flex flex-wrap items-center justify-evenly gap-2 text-sm font-medium ' +
+            (report.routes.length > 1 ? 'order-last w-full pb-1' : 'flex-1')} aria-label="Map key" role="group">
+            <span className="flex items-center gap-1.5">
+              <svg width="26" height="14" viewBox="0 0 26 14" fill="none" aria-hidden="true">
+                <path d="M3 7H23" stroke="#2256dd" strokeWidth="6" strokeLinecap="round" />
+                <path d="m11 3 5 4-5 4" stroke="white" strokeWidth="2" />
+              </svg>
+              Drive
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="size-3 rounded-full border-[3px] border-[#112337]" />Car stop
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="grid size-5 place-items-center rounded-full bg-[#007664] text-xs font-bold text-white">1</span>
+              Zone
+            </span>
+          </div>
+        )}
         {report.routes.length > 1 && (
           <select aria-label="Choose a route" value={route} onChange={event => setRoute(Number(event.target.value))}
             className="min-h-11 max-w-[48%] rounded-full bg-[#f1f4f8] px-3 text-sm font-medium">

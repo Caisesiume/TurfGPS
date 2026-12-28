@@ -95,8 +95,8 @@ function geometry(journey: Journey, zones: MapZone[], size: Size) {
 function Stripes({ id }: { id: string }) {
   return (
     <pattern id={id} width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(40)">
-      <rect width="8" height="8" fill="#fcd34d" />
-      <rect width="4" height="8" fill="#291704" />
+      <rect width="8" height="8" fill="#fff4d9" />
+      <rect width="4" height="8" fill="#a34812" />
     </pattern>
   )
 }
@@ -107,11 +107,11 @@ function Gate({ paint }: { paint: string }) {
   const rails = 'M-7 6V-6M7 6V-6M-7 -4H7L-7 4H7'
   return (
     <>
-      <circle r="18" fill="none" stroke="white" strokeWidth="9" />
-      <circle r="18" fill="none" stroke="#291704" strokeWidth="7" />
-      <circle r="18" fill="none" stroke={paint} strokeWidth="5" />
+      <circle r="16.5" fill="none" stroke="white" strokeWidth="7" />
+      <circle r="16.5" fill="none" stroke="#793510" strokeWidth="5.5" />
+      <circle r="16.5" fill="none" stroke={paint} strokeWidth="4" />
       <path d={rails} fill="none" stroke="white" strokeWidth="4" strokeLinecap="round" />
-      <path d={rails} fill="none" stroke="#291704" strokeWidth="2" strokeLinecap="round" />
+      <path d={rails} fill="none" stroke="#582609" strokeWidth="2" strokeLinecap="round" />
     </>
   )
 }
@@ -194,13 +194,16 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
   // A leader ties each displaced number back to its exact position.
   if (focus) occupied.push(screen(focus.stop))
   const bottomEdge = height - (tiled ? 38 : 22)
+  const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= bottomEdge &&
+    clearOfControls(p, 22, 22)
+  const onScreen = (p: XY) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height
+  const reserved = occupied.length
   const markers = pins.map(({ point }) => {
     const anchor = screen(point)
-    const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= bottomEdge &&
-      clearOfControls(p, 22, 22)
     const free = (p: XY) => visible(p) && occupied.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 44)
     let pos = anchor
-    if (anchor.x >= 0 && anchor.x <= width && anchor.y >= 0 && anchor.y <= height) {
+    let crowded = false
+    if (onScreen(anchor)) {
       // Try the closest ring first. The wider rings need more angles
       // to find gaps between numbers sharing the same stop.
       for (let ring = 1; ring <= 4 && !free(pos); ring++) {
@@ -214,23 +217,60 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
       if (!free(pos)) {
         pos = { x: Math.max(22, Math.min(width - 22, anchor.x)), y: Math.max(22, Math.min(bottomEdge, anchor.y)) }
         if (!visible(pos)) pos.x = width - 74
-        // A short viewport can clip every remaining ring. Search the
-        // nearby edges too, with a fixed cost even on a large display.
-        let nearest = Infinity
-        for (let x = Math.max(22, anchor.x - 264); x <= Math.min(width - 22, anchor.x + 264); x += 22) {
-          for (let y = Math.max(22, anchor.y - 264); y <= Math.min(bottomEdge, anchor.y + 264); y += 22) {
-            const distance = Math.hypot(anchor.x - x, anchor.y - y)
-            if (distance < nearest && free({ x, y })) {
-              nearest = distance
-              pos = { x, y }
-            }
-          }
-        }
+        crowded = true
       }
     }
     occupied.push(pos)
-    return { anchor, pos }
+    return { anchor, pos, crowded }
   })
+  // When local offsets run out, place the visible set together. A 44px
+  // grid preserves individual tap targets even for a shared stop.
+  const crowded = markers.some(m => m.crowded)
+  if (crowded) {
+    const fixed = occupied.slice(0, reserved)
+    const cells: (XY & { onDrive: boolean })[] = []
+    for (let x = 22; x <= width - 22; x += 44) {
+      for (let y = 22; y <= bottomEdge; y += 44) {
+        if (visible({ x, y }) && fixed.every(q => Math.hypot(x - q.x, y - q.y) >= 44)) {
+          cells.push({ x, y, onDrive: !clearOfPaths({ x, y }, legs, 20, 20) })
+        }
+      }
+    }
+    const shown = markers.filter(m => onScreen(m.anchor))
+    if (cells.length >= shown.length) {
+      for (const marker of shown) {
+        const distance = (p: XY) => Math.hypot(marker.anchor.x - p.x, marker.anchor.y - p.y)
+        const best = cells.reduce((a, b) => {
+          if (a.onDrive !== b.onDrive) return a.onDrive ? b : a
+          return distance(a) <= distance(b) ? a : b
+        })
+        marker.pos = best
+        cells.splice(cells.indexOf(best), 1)
+      }
+      occupied.length = reserved
+      for (const marker of markers) occupied.push(marker.pos)
+    }
+  }
+  // Reserve the numbers first. Names may use the remaining clear space,
+  // without moving the route, obscuring a stop or covering a bend.
+  const captions: (XY & { half: number; index: number })[] = []
+  for (const [index, { pos }] of markers.entries()) {
+    if (crowded && index !== active) continue
+    if (active !== undefined && index !== active) continue
+    if (pos.x < 0 || pos.x > width || pos.y < 0 || pos.y > height) continue
+    const half = Math.min(78, 10 + [...zones[index]!.name].length * 4)
+    const candidates = [
+      { x: pos.x + half + 22, y: pos.y }, { x: pos.x - half - 22, y: pos.y },
+      { x: pos.x, y: pos.y - 38 }, { x: pos.x, y: pos.y + 38 },
+    ]
+    const label = candidates.find(p =>
+      p.x >= half + 6 && p.x <= width - half - 6 && p.y >= 18 && p.y <= bottomEdge &&
+      clearOfControls(p, half + 4, 18) && (p.x > half + 32 || p.y > 55) &&
+      occupied.every(q => q === pos || Math.abs(q.x - p.x) > half + 24 || Math.abs(q.y - p.y) > 36) &&
+      captions.every(q => Math.abs(q.x - p.x) > half + q.half + 4 || Math.abs(q.y - p.y) > 32) &&
+      clearOfPaths(p, legs, half + 5, 19))
+    if (label) captions.push({ ...label, half, index })
+  }
   // Paint sparse, directional chevrons on the road itself. Start
   // spacing afresh on each leg so snapped gaps never get a connector.
   const arrows: { x: number; y: number; angle: number }[] = []
@@ -285,7 +325,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
           </g>
           {arrows.map(({ x, y, angle }, i) => (
             <path key={i} transform={'translate(' + x + ',' + y + ') rotate(' + angle + ')'}
-              d="M-3 -3L1 0L-3 3" fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              d="M-5 -4L1 0L-5 4" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
           ))}
           {labels.map(({ x, y, label, name }) => (
             <g key={name}>
@@ -300,14 +340,19 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
             const tiny = path.every(p => Math.hypot(screen(p).x - first.x, screen(p).y - first.y) < 20)
             return (
               <g key={i} fill="none" strokeLinejoin="round">
-                <polyline points={points(path)} stroke={current?.selected === i ? '#b45309' : '#291704'} strokeWidth={current?.selected === i ? 19 : 15} />
-                <polyline aria-label={'Private stretch ' + (i + 1)} points={points(path)} stroke={paint} strokeWidth="11" />
-                {tiny && <circle cx={first.x} cy={first.y} r="21" stroke={paint} strokeWidth="6" />}
+                <polyline points={points(path)} stroke={current?.selected === i ? '#b45309' : '#793510'} strokeWidth={current?.selected === i ? 14 : 10} />
+                <polyline aria-label={'Private stretch ' + (i + 1)} points={points(path)} stroke={paint} strokeWidth="8" />
+                {tiny && <circle cx={first.x} cy={first.y} r="21" stroke={paint} strokeWidth="4" />}
               </g>
             )
           })}
+          {pins.map(({ stop, point }, i) => {
+            const at = screen(stop)
+            if (Math.hypot(point.x - stop.x, point.y - stop.y) * view.scale < 22) return null
+            return <circle key={i} cx={at.x} cy={at.y} r="5" stroke="#112337" strokeWidth="3" fill="white" />
+          })}
           {markers.map(({ anchor, pos }, i) => <g key={i}>
-            <line x1={anchor.x} x2={pos.x} y1={anchor.y} y2={pos.y} stroke="#112337" strokeWidth="1.5" />
+            <line x1={anchor.x} x2={pos.x} y1={anchor.y} y2={pos.y} stroke="#112337" strokeOpacity={crowded ? 0.4 : 1} strokeWidth="1.5" />
             <circle cx={anchor.x} cy={anchor.y} r="3" fill="#112337" />
           </g>)}
           {labels.map(({ label, name }) => label && (
@@ -334,10 +379,18 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
             aria-label={'Zone ' + (i + 1) + ', ' + zones[i]!.name}
             style={{ left: pos.x, top: pos.y }}
             className="group absolute grid size-11 -translate-1/2 place-items-center rounded-full aria-pressed:z-10">
-            <span className="grid size-8 place-items-center rounded-full border-[2.5px] border-[#112337] bg-[#a0eccb] font-bold text-[#112337] shadow-md ring-2 ring-white group-aria-pressed:size-10 group-aria-pressed:bg-[#112337] group-aria-pressed:text-white">
+            <span className={'grid place-items-center rounded-full bg-[#007664] font-bold text-white shadow-[0_2px_7px_#092b3c70] ring-white group-aria-pressed:size-10 group-aria-pressed:bg-[#112337] ' +
+              (crowded ? 'size-7 text-sm ring-2' : 'size-9 text-[17px] ring-[3px]')}>
               {i + 1}
             </span>
           </button>
+        ))}
+        {captions.map(({ x, y, half, index }) => (
+          <span key={index} aria-hidden="true"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 truncate rounded-lg bg-white/95 px-2 py-1 text-[13px] font-semibold text-[#073f3b] shadow-sm"
+            style={{ left: x, top: y, maxWidth: half * 2 }}>
+            {zones[index]!.name}
+          </span>
         ))}
         <div className="absolute right-2 top-3 flex flex-col gap-2 text-xl font-medium">
           <button type="button" className={controls} aria-label="Fit route" onClick={() => move(overview)}>
@@ -357,10 +410,10 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
         <span className="flex items-center gap-2"><span className="h-1.5 w-5 rounded-full bg-[#2256dd]" />Route</span>
         {crossings.length > 0 && (
           <span className="flex items-center gap-1">
-            <svg width="78" height="46" aria-hidden="true">
+            <svg width="70" height="40" aria-hidden="true">
               <defs><Stripes id={id + 'key'} /></defs>
-              <rect x="1" y="17" width="26" height="12" fill={'url(#' + id + 'key)'} stroke="#291704" />
-              <g transform="translate(54,23)"><Gate paint={'url(#' + id + 'key)'} /></g>
+              <rect x="1" y="15.5" width="24" height="9" fill={'url(#' + id + 'key)'} stroke="#793510" />
+              <g transform="translate(50,20)"><Gate paint={'url(#' + id + 'key)'} /></g>
             </svg>
             Private property
           </span>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import RecommendedRoute from './RecommendedRoute'
 import { parse } from './StopReview'
@@ -40,8 +40,12 @@ function review() {
       {
         stretch: true, gain: [439], zoneDataStale: false, additionalTimeSeconds: '300',
         map: {
-          legs: [{ shape: [start, hill] }, { shape: [hill, end] }],
-          zones: [{ id: 439, name: 'Summit', ...hill, stop: hill }],
+          // The checked legs snap to opposite sides of the stop. Summit is north of it.
+          legs: [
+            { shape: [start, { ...hill, longitude: 11.014 }] },
+            { shape: [{ ...hill, longitude: 11.016 }, end] },
+          ],
+          zones: [{ id: 439, name: 'Summit', ...hill, latitude: 57.014, stop: hill }],
         },
       },
     ],
@@ -119,6 +123,49 @@ test('switching replaces the route, pins and stale data warning and resets the s
   expect(edit).not.toHaveBeenCalled()
   click('Back to edit')
   expect(edit).toHaveBeenCalledTimes(1)
+})
+
+test('an uncrowded overview shows the zone name on the map before selection', () => {
+  review()
+  choose('1')
+  const map = screen.getByRole('img', { name: /Driving route/ }).parentElement!
+  const label = within(map).getByText('Summit')
+  expect(label.closest('title, desc, [hidden], .sr-only')).toBeNull()
+  expect(getComputedStyle(label).display).not.toBe('none')
+  expect(getComputedStyle(label).visibility).not.toBe('hidden')
+  const pin = within(map).getByRole('button', { name: 'Zone 1, Summit' })
+  const distance = Math.hypot(
+    parseFloat(label.style.left) - parseFloat(pin.style.left),
+    parseFloat(label.style.top) - parseFloat(pin.style.top),
+  )
+  expect(distance).toBeGreaterThan(22)
+  expect(distance).toBeLessThan(80)
+})
+
+test('keeps the gap between checked legs and the stop south of its zone', () => {
+  review()
+  choose('1')
+  const map = screen.getByRole('img', { name: /Driving route/ })
+  const legs = within(map).getAllByLabelText(/^Leg \d+$/).map(leg => leg.getAttribute('points')!)
+  expect(legs.map(leg => leg.split(' ').length)).toEqual([2, 2])
+  // The road casing may repeat a checked shape, but must never bridge the gap.
+  expect(new Set([...map.querySelectorAll('polyline')].map(line => line.getAttribute('points')))).toEqual(new Set(legs))
+  const [left, y] = legs[0]!.split(' ')[1]!.split(',').map(Number) as [number, number]
+  const [right, nextY] = legs[1]!.split(' ')[0]!.split(',').map(Number) as [number, number]
+  expect(left).toBeLessThan(right)
+  expect(y).toBeCloseTo(nextY)
+  for (const line of map.querySelectorAll('line')) {
+    const xs = ['x1', 'x2'].map(key => Number(line.getAttribute(key)))
+    if (Number(line.getAttribute('y1')) === y && Number(line.getAttribute('y2')) === y) {
+      expect(Math.min(...xs) > left || Math.max(...xs) < right).toBe(true)
+    }
+  }
+  const pin = screen.getByRole('button', { name: 'Zone 1, Summit' })
+  expect(parseFloat(pin.style.top)).toBeLessThan(y)
+  // The actual stop is midway between the two snaps, not at either endpoint.
+  const marks = [...map.querySelectorAll('circle')].map(circle =>
+    [Number(circle.getAttribute('cx')), Number(circle.getAttribute('cy'))])
+  expect(marks).toContainEqual([expect.closeTo((left + right) / 2), expect.closeTo(y)])
 })
 
 test('the stretch explanation does not present a database ID as a zone number', () => {

@@ -133,6 +133,8 @@ The Owner’s direction is a modern, spacious interface designed for phones firs
 
 Fit the entire selected, checked route on the map. Show only one route at a time. Number every included zone in visit order and distinguish each stopping position from the zone itself. Never show corridors or routing engine internals. Keep actual private crossings visible and preserve the warning and explicit confirmation below.
 
+The blue line follows the checked drive between stops. Arrows show travel direction. Use high-contrast numbered markers for zones, show their names where space permits and give the full name on selection. A car stop and its zone can be in different places. Show the stop on the drive and the zone at its own coordinates. Never draw a straight shortcut to a zone or fill a gap between checked legs. Keep the private stripes slim and the gate symbol centred, with both still distinguishable without colour.
+
 ### Reviewing a route across private property
 
 The [Owner accepted the map treatment, warning text and controls in #272](https://github.com/Caisesiume/TurfGPS/issues/272#issuecomment-8116567804). The Owner still needs to assess the built mobile screen under FR-135 (#273 AC8).

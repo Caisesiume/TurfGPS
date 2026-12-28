@@ -5,7 +5,8 @@ import RouteMap from './RouteMap'
 
 afterEach(cleanup)
 
-test.each([[1, 262, false], [12, 262, false], [12, 220, false], [12, 240, true]] as const)(
+test.each([[1, 262, false], [12, 262, false], [12, 220, false], [12, 240, true],
+  [19, 262, false], [18, 220, false], [16, 240, true]] as const)(
   'keeps %i zones clear of controls at height %i with tiles %s', (count, height, tiles) => {
     vi.stubEnv('VITE_LOCAL_MAP_TILES', String(tiles))
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))

@@ -2,7 +2,9 @@
 
 Enter coordinates for the start, any intermediate destinations and the finish, then set the extra time in minutes. Choose **Use my attribute order**, review the ranks and select **Plan journey**. Walking limits are optional.
 
-On mobile, an edge-to-edge map fills most of the screen. It shows one route at a time with every included zone numbered in visit order. Tap a marker or choose **Review zones** to step through the stops. Switch routes with the selector when alternatives are available. Legacy reports without map geometry show a stop list. The app never guesses a route from the stop coordinates.
+On mobile, an edge-to-edge map fills most of the screen. The blue line follows the drive, with arrows showing travel direction. Teal numbers identify zones in visit order. Tap a marker or choose **Review zones** to see a zone’s full name and car stop. Several zones can share a stop. A zone away from the road is shown at its own location. The map does not show walking directions.
+
+Switch routes with the selector when alternatives are available. Legacy reports without map geometry show a stop list. The app never guesses a route from the stop coordinates.
 
 **Review driving route** shows the drive alone. If the route crosses private property, inspect the marked crossings and warning. **Use this route** opens a separate confirmation step where you can go back or explicitly confirm the crossing. Confirmation never releases withheld stop recommendations.
 
