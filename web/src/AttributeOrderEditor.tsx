@@ -22,12 +22,13 @@ export default function AttributeOrderEditor({ value, onChange, requiredForStops
     <fieldset className="min-w-0 text-sm">
       <legend className="sr-only">Attribute preferences</legend>
       <label className="flex min-h-12 cursor-pointer items-center gap-3 font-semibold">
-        <input type="checkbox" aria-describedby={hint} className="size-5 accent-[#2256dd]" checked={value !== undefined}
+        <input type="checkbox" aria-required={requiredForStops} aria-describedby={hint} className="size-5 accent-[#2256dd]" checked={value !== undefined}
           onChange={event => onChange(event.target.checked ? [...attributes.keys()] : undefined)} />
         Use my attribute order
       </label>
       <p id={hint} className="ml-8 text-slate-600">
-        Choose which zone types matter most to you.{requiredForStops && ' Required for stops.'}
+        {requiredForStops && <strong className="font-semibold text-[#112337]">Required for stops. </strong>}
+        Choose which zone types matter most to you.
       </p>
       {value && <details open className="group">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between font-semibold text-[#2256dd]">

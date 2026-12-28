@@ -70,6 +70,7 @@ function expectMap(names: string[], legs: number) {
 }
 
 function expectSelection(name: string, notice: string) {
+  expect(screen.getByText('Stop')).toBeTruthy()
   expect(screen.getByRole('heading', { name })).toBeTruthy()
   expect(screen.getByRole('button', { pressed: true }).getAttribute('aria-label')).toContain(', ' + name)
   for (const text of [shared, second, alternative]) {

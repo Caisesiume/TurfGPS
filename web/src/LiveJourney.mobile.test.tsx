@@ -10,6 +10,7 @@ afterEach(() => {
 test('keeps the ranking choice and planning action outside the collapsible settings', () => {
   render(<LiveJourney />)
   const choice = screen.getByRole('checkbox', { name: 'Use my attribute order', description: /zone types/ })
+  expect(choice.getAttribute('aria-required')).toBe('true')
   const plan = screen.getByRole('button', { name: 'Plan journey' })
   const drive = screen.getByRole('button', { name: 'Review driving route' })
   expect(choice.closest('details')).toBeNull()

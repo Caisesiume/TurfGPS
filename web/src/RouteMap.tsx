@@ -218,7 +218,9 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
     return { x, y, label, name: stop.label }
   })
 
-  // Numbered markers use a leader when two captures share a stop.
+  // Keep the stop at its real position and offset nearby zone numbers.
+  // A leader ties each displaced number back to its exact position.
+  if (focus) occupied.push(screen(focus.stop))
   const markers = pins.map(({ point }) => {
     const anchor = screen(point)
     const free = (p: XY) => p.x >= 20 && p.x <= width - 20 && p.y >= 22 && p.y <= height - 22 &&
@@ -331,7 +333,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone }: Pro
             <line x1={anchor.x} x2={pos.x} y1={anchor.y} y2={pos.y} stroke="#112337" strokeWidth="1.5" />
             <circle cx={anchor.x} cy={anchor.y} r="3" fill="#112337" />
           </g>)}
-          {focus && Math.hypot(focus.point.x - focus.stop.x, focus.point.y - focus.stop.y) * view.scale > 46 && (
+          {focus && (
             <g transform={'translate(' + screen(focus.stop).x + ' ' + screen(focus.stop).y + ')'}>
               <rect x="-22" y="-13" width="44" height="26" rx="7" stroke="white" strokeWidth="2" fill="#112337" />
               <text fill="white" textAnchor="middle" y="4" fontSize="12" fontWeight="bold">Stop</text>
