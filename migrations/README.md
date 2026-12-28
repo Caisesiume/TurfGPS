@@ -128,6 +128,9 @@ psql -v ON_ERROR_STOP=1 -f migrations/0006_zone_feed_success.verify.sql
 
 Continue the same sequence for each subsequent migration in numerical order
 through 0012 before running the updated access loader.
+Run the 0012 verifier only in a disposable local or CI database. It isolates
+its fixture inside a transaction, takes exclusive locks and rolls back,
+including on a copy that already has a current load.
 
 The verify script runs second and is not optional. `CREATE INDEX` succeeding
 proves nothing about whether the planner uses the index, and `CREATE TABLE IF

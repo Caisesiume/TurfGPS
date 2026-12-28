@@ -13,6 +13,13 @@ SELECT tgrelid::regclass, pg_get_triggerdef(oid) FROM pg_trigger
 WHERE tgrelid IN ('public.area_run_part'::regclass, 'public.area_run_unknown'::regclass,
                   'public.area_run_publication'::regclass);
 
+-- Isolate the fixture on populated disposable copies too. Rollback restores
+-- the previous graph, features and load selection together.
+TRUNCATE public.access_way_exit, public.access_barrier_way, public.access_area,
+         public.access_way, public.area_run_part, public.area_run_unknown,
+         public.area_run_publication;
+UPDATE public.osm_extract_load SET current=false WHERE current;
+
 -- Two different OSM namespaces share an ID. The permissive area covers the
 -- entire road and must contribute neither a restriction nor an exit.
 INSERT INTO public.access_area(osm_type,osm_id,access,geom) VALUES
