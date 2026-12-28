@@ -67,6 +67,11 @@ var errUnproven = errors.New("whether the marking can be avoided was not shown")
 // warnedLeg produces the warned leg from the answers checkedLeg refused, seen,
 // or returns refusal where it cannot vouch for one.
 func (p *Planner) warnedLeg(ctx context.Context, via provider, seen []answer, refusal *CrossingError) (answer, error) {
+	// A failed detour from a mixed area run cannot establish a warning
+	// for an earlier candidate either.
+	if slices.ContainsFunc(seen, hasAreaHit) {
+		return answer{}, refusal
+	}
 	i := slices.IndexFunc(seen, warnable)
 	if i < 0 {
 		return answer{}, refusal
@@ -222,7 +227,11 @@ func noRouteShown(ctx context.Context, routing RoutingProvider, av avoidance, go
 // crossing refusing it lies beyond an admitted run, and each has a place the
 // provider can be asked to keep off.
 func warnable(a answer) bool {
-	return !a.runRefused && !slices.ContainsFunc(a.refused, func(c Crossing) bool { return c.Kind == "area" })
+	return !a.runRefused && !hasAreaHit(a)
+}
+
+func hasAreaHit(a answer) bool {
+	return slices.ContainsFunc(a.crossings, func(c Crossing) bool { return c.Kind == "area" })
 }
 
 // feature names a marking, whichever edges cross it.
@@ -306,6 +315,9 @@ func (p *Planner) keepingOff(ctx context.Context, via provider, avoid avoidance,
 			return nil, err
 		}
 
+		if len(a.refused) != 0 && hasAreaHit(a) {
+			return nil, errUnproven
+		}
 		if a.runRefused {
 			return nil, fmt.Errorf("%w: an answer's run at a location the user entered was not admitted", errUnproven)
 		}

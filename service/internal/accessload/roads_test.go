@@ -117,7 +117,7 @@ func TestWalkLevelEvidence(t *testing.T) {
 func TestWalkBridgeExtract(t *testing.T) {
 	t.Parallel()
 	b := roadBatch{}
-	_, err := readFile("../valhalla/testdata/goteborg-inom-vallgraven.osm.pbf", nil, func(w osmpbf.Way) error {
+	_, err := readFile("../valhalla/testdata/goteborg-inom-vallgraven.osm.pbf", nil, nil, func(w osmpbf.Way) error {
 		if w.ID == 44500665 {
 			return b.addWalk(w)
 		}
@@ -168,7 +168,7 @@ func TestStoppingEvidenceExtract(t *testing.T) {
 		}
 		return int64(len(rows)), nil
 	}}
-	if _, err := readFile("../valhalla/testdata/goteborg-inom-vallgraven.osm.pbf", nil, b.add); err != nil {
+	if _, err := readFile("../valhalla/testdata/goteborg-inom-vallgraven.osm.pbf", nil, nil, b.add); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.flush(); err != nil || ramps == 0 || roads == 0 {

@@ -308,12 +308,8 @@ var sameFile = accessload.SkipMargin{Count: 0, Origin: "test: the committed extr
 func (fx *fixture) load(t *testing.T) {
 	t.Helper()
 
-	ex, err := accessload.ReadFile(extractPath, nil)
-	if err != nil {
-		t.Fatalf("reading the extract: %v", err)
-	}
-
-	rec, err := accessload.Load(context.WithoutCancel(t.Context()), fx.pool, ex, &sameFile, nil)
+	// Only the file loader stages unmarked roads for the area-run proof.
+	rec, err := accessload.LoadFile(context.WithoutCancel(t.Context()), fx.pool, extractPath, &sameFile, nil)
 	if err != nil {
 		t.Fatalf("loading the extract: %v", err)
 	}
