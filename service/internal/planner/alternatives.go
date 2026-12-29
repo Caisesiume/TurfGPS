@@ -112,11 +112,17 @@ func selectionCopy(j Journey) Journey {
 // Match stops in one forward walk. Several captures may share a place.
 // A geometric match alone never establishes eligibility.
 func checkOnRoute(base Journey, stops []Stop) error {
-	next := 0
+	next, offset := 0, 0
 	for i, leg := range base.Legs {
 		for j, point := range leg.Shape {
 			for next < len(stops) && stops[next].At == point {
-				if s := stops[next].network; s != nil && !s.onRoute(base, i, j) {
+				stop := stops[next]
+				// Discovery counts both copies of a waypoint. A bound stop
+				// needs its driving evidence at that exact occurrence.
+				if stop.routeVertex != nil && (*stop.routeVertex != offset+j || stop.network == nil) {
+					break
+				}
+				if stop.network != nil && !stop.network.onRoute(base, i, j) {
 					break
 				}
 				next++
@@ -125,6 +131,7 @@ func checkOnRoute(base Journey, stops []Stop) error {
 				break
 			}
 		}
+		offset += len(leg.Shape)
 	}
 	if next != len(stops) {
 		return fmt.Errorf("%w at stop %d", ErrStopNotOnRoute, next)
