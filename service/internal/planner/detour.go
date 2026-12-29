@@ -134,6 +134,19 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 	if err := p.checkDetourLoad(ctx, b.load); err != nil {
 		return 0, err
 	}
+	// A warned visit qualifies only on its original leg. Check the same
+	// occurrence as selection before asking for either replacement leg.
+	if verified := stop.verified; verified != nil {
+		if verified.drive == nil || verified.drive != base.ordinary || verified.visit.leg != leg {
+			return 0, fmt.Errorf("%w: warned stop belongs to another drive or leg", ErrNotCorresponding)
+		}
+		if verified.drive.load != b.load {
+			return 0, fmt.Errorf("%w: warned stop publication changed", ErrExtractMismatch)
+		}
+		if stop.access != c.Class() || !stop.network.matchesPosition(pos) || checkOnRoute(base, []Stop{stop}) != nil {
+			return 0, fmt.Errorf("%w: warned stop no longer matches its classified visit", ErrNotCorresponding)
+		}
+	}
 	from := base.LocationEnd(leg)
 	to := base.LocationEnd(leg + 1)
 	at := LegEnd{At: pos.At}
@@ -156,6 +169,11 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 	}
 	if err := p.checkDetourEntrances(ctx, base.Legs[leg], in, out, from, at, to); err != nil {
 		return 0, err
+	}
+	if base.Legs[leg].Warned {
+		if err := b.checkWarnedDetour(ctx, leg, in, out); err != nil {
+			return 0, err
+		}
 	}
 	if err := p.checkDetourLoad(ctx, b.load); err != nil {
 		return 0, err
@@ -181,6 +199,34 @@ func (b DetourBase) DetourCost(ctx context.Context, leg int, classified DetourCa
 		return 0, err
 	}
 	return via - baseline, nil
+}
+
+type warnedTraceSource interface {
+	WarnedTrace(context.Context, AccessLoad, [][]Edge) ([][]SourceSpan, error)
+}
+
+// Two independently admitted legs can take another road. Veto that change
+// without granting either leg a run, warning or parking exception.
+func (b DetourBase) checkWarnedDetour(ctx context.Context, i int, in, out Leg) error {
+	base := b.road.Route
+	source, ok := b.planner.markings.(warnedTraceSource)
+	if !ok || !base.unchangedWarning(i) || base.ordinary.load != b.load {
+		return fmt.Errorf("%w: missing ordinary warned drive or source evidence", ErrCrossesMarking)
+	}
+	original := base.ordinary.route.Legs[i]
+	if original.Shape[0] != in.Shape[0] || in.Shape[len(in.Shape)-1] != out.Shape[0] ||
+		out.Shape[len(out.Shape)-1] != original.Shape[len(original.Shape)-1] {
+		return fmt.Errorf("%w: warned detour endpoints changed", ErrCrossesMarking)
+	}
+	drives := [][]Edge{original.Edges, in.Edges, out.Edges}
+	traces, err := source.WarnedTrace(ctx, b.load, drives)
+	if err != nil {
+		return fmt.Errorf("%w: tracing warned detour: %w", ErrAccessUnchecked, err)
+	}
+	if len(traces) != len(drives) || !sameWarnedDrive(b.load, traces) || !matchesWarnedGates(original, traces[0]) {
+		return fmt.Errorf("%w: detour does not prove the same warned drive", ErrCrossesMarking)
+	}
+	return nil
 }
 
 // PlanLeg searches independently. Bind an entrance to the requested
