@@ -144,6 +144,15 @@ and notices before returning the route. Undo restores one prior selection
 and its exclusions. Uncertain reserves remain unpriced, unscored and
 unavailable for selection. Driver placement stays separate.
 
+`ZoneReview.CheckReserve` tests a possible swap against the selected
+revision. It requires the exact stop and visit, matching traversal evidence
+and publication, fresh access checks and room under the absolute ceiling
+for the configured upper bound (`config.LoadReserveBound`). The bound never
+enters scoring. The current providers produce no independently uncertain
+candidate with a complete traversal proof. The HTTP review therefore
+continues to offer priced replacements only. Accepting a reserve would
+also require explicit consent and a widened time estimate.
+
 **Candidate promotion (#74, #75).** `Planner.Promote` in
 `internal/planner/promotion.go` takes each route's deduplicated corridor set
 from `Planner.Corridors`. A caller supplies the selection rule for sets that
