@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { apiBaseUrl } from './api'
 import type { Point } from './journey'
@@ -109,15 +109,19 @@ function centre() {
 }
 
 async function plan(uncertain = false) {
+  return planRoute(recommendation(uncertain ? [notice] : []), zone)
+}
+
+async function planRoute(response: Response, pin: string) {
   const post = setup()
-  post.mockResolvedValueOnce(recommendation(uncertain ? [notice] : []))
+  post.mockResolvedValueOnce(response)
   fireEvent.click(screen.getByLabelText('Use my attribute order'))
   edit('Rank for Holy', '1')
   edit('Maximum walk (metres)', '300')
   edit('Maximum gain (metres)', '12,5')
   edit('Maximum gradient (ratio)', '0.08')
   click('Plan journey')
-  await screen.findByRole('button', { name: zone })
+  await screen.findByRole('button', { name: pin })
   expect(JSON.parse(String(post.mock.lastCall?.[1]?.body))).toEqual(ranked)
   return post
 }
@@ -139,6 +143,44 @@ function replan(post: ReturnType<typeof setup>, name: string) {
     return refreshed(stops.map(stop => stop.at), name)
   })
 }
+
+test('placement keeps warnings with their zones while previewing a shared stop', async () => {
+  const park = { ...car, longitude: 11.03 }
+  const shared = 'Check signs at the quay.'
+  const second = 'Check signs at the park.'
+  await planRoute(Response.json({
+    candidateLimitNotice: '',
+    routes: [[
+      { zone: 810, additionalZones: [102], notices: [shared, notice] },
+      { zone: 526, notices: [second] },
+    ]],
+    routeInfo: [{
+      stretch: false, zoneDataStale: false, additionalTimeSeconds: '120',
+      map: {
+        legs: [{ shape: [origin, car, park, destination] }],
+        zones: [
+          { id: 810, name: 'Pier', ...car, stop: car },
+          { id: 102, name: 'Beacon', ...car, latitude: 57.0005, stop: car },
+          { id: 526, name: 'Oak', ...park, stop: park },
+        ],
+      },
+    }],
+  }), 'Zone 2, Beacon')
+  click('Place stop')
+
+  function expectWarnings() {
+    const quayLabel = screen.getByText('Stop 1 · Zones 1–2')
+    const parkLabel = screen.getByText('Stop 2 · Zone 3')
+    within(quayLabel.parentElement!).getByText(shared)
+    within(parkLabel.parentElement!).getByText(second)
+    for (const text of [shared, second, notice]) expect(screen.getAllByText(text)).toHaveLength(1)
+  }
+
+  expectWarnings()
+  click('Zone 2, Beacon')
+  expectWarnings()
+  screen.getByRole('button', { name: confirm })
+})
 
 test.each([true, false])('places the car point independently of zone review (uncertain = %s)', async uncertain => {
   const post = await plan(uncertain)

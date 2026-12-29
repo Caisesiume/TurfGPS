@@ -137,7 +137,8 @@ test('groups notices by visit and resets the details scroll on zone changes', ()
   const row = within(details).getByRole('button', { name: /Stop 1 · Zones 1–2/ })
   expect(within(row).getByText(shared)).toBeTruthy()
   expect(screen.getAllByText(unsure)).toHaveLength(1)
-  expect(within(details).getByRole('button', { name: /Stop 2 · Zone 3/ })).toBeTruthy()
+  const parkRow = within(details).getByRole('button', { name: /Stop 2 · Zone 3/ })
+  within(parkRow).getByText(second)
   details.scrollTop = 100
   fireEvent.click(within(row).getByText(unsure))
   expectSelection('Pier', shared)
@@ -164,6 +165,11 @@ test('compares checked values, gain and warnings before switching', () => {
   }
   for (const value of ['1 zone', 'Extra time +5 min', 'Over time limit', 'The extra time adds zone ' + summit + '.', alternative]) {
     expect(choices.getByRole('button', { name: name => name.includes(value) })).toBe(stretch)
+  }
+  for (const [label, warning] of [['Stop 1 · Zones 1–2', shared], ['Stop 2 · Zone 3', second]] as const) {
+    const heading = within(first).getByText(label)
+    within(heading.parentElement!).getByText(warning)
+    expect(within(first).getAllByText(warning)).toHaveLength(1)
   }
   expect(first.textContent).toContain(limit)
   expect(stretch.textContent).toContain(limit)
@@ -203,7 +209,8 @@ test('switching replaces the route, pins and stale data warning and resets the s
   expect(screen.queryByRole('button', { pressed: true })).toBeNull()
   expect(screen.queryByText(/Zone data is stale/i)).toBeNull()
   expect(screen.queryByText(shared)).toBeNull()
-  expect(screen.getByText(alternative)).toBeTruthy()
+  const hillRow = screen.getByRole('button', { name: /Stop 1 · Zone 1/ })
+  within(hillRow).getByText(alternative)
   expect(screen.getByText('1 zone')).toBeTruthy()
   click('Zone 1, Summit')
   expectSelection('Summit', alternative)
@@ -211,6 +218,8 @@ test('switching replaces the route, pins and stale data warning and resets the s
   expectMap(['Pier', 'Beacon', 'Oak'], 3)
   expect(screen.getByText(/Zone data is stale/i)).toBeTruthy()
   expect(screen.queryByText(alternative)).toBeNull()
+  screen.getByRole('button', { name: /Stop 1 · Zones 1–2/ })
+  screen.getByRole('button', { name: /Stop 2 · Zone 3/ })
   expect(screen.getByText('3 zones')).toBeTruthy()
   expect(edit).not.toHaveBeenCalled()
   click('Back to edit')

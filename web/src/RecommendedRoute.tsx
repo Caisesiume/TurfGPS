@@ -20,6 +20,17 @@ function addedTime(seconds?: string) {
   return sign + (parts.join(' ') || '0 min')
 }
 
+function numberedStops(stops: Report['routes'][number]) {
+  let next = 0
+  return stops.map((stop, index) => {
+    const first = next
+    const count = 1 + (stop.additionalZones?.length ?? 0)
+    next += count
+    const zones = count === 1 ? `Zone ${first + 1}` : `Zones ${first + 1}–${next}`
+    return { stop, first, count, label: `Stop ${index + 1} · ${zones}` }
+  })
+}
+
 function RouteChooser({ report, route, disabled, onChoose }: {
   report: Report; route: number; disabled?: boolean; onChoose: (index: number) => void
 }) {
@@ -83,9 +94,9 @@ function RouteChooser({ report, route, disabled, onChoose }: {
                 {report.reasons?.[i] && <span className="block">{report.reasons[i]} </span>}
                 {choice.zoneDataStale && <span className="block text-amber-950">Zone data is stale. Details may have changed. </span>}
                 {report.candidateLimitNotice && <span className="block text-amber-950">{report.candidateLimitNotice} </span>}
-                {report.routes[i]!.map((stop, index) => stop.notices.length > 0 && (
+                {numberedStops(report.routes[i]!).map(({ stop, label }, index) => stop.notices.length > 0 && (
                   <span key={index} className="block border-t border-slate-200 pt-2 text-amber-950">
-                    <strong>Stop {index + 1}</strong>{' '}
+                    <strong>{label}</strong>{' '}
                     {stop.notices.map((text, j) => <span key={j} className="block whitespace-pre-line">{text} </span>)}
                   </span>
                 ))}
@@ -108,11 +119,11 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
     if (details.current) details.current.scrollTop = 0
   }, [active])
   const stops = report.routes[route]!
+  const numbered = numberedStops(stops)
   const { zones } = geometry
   const placed = geometry.placed_stop_indices?.length ?? 0
   const selected = active === undefined ? undefined : zones[active]
-  const visits = stops.flatMap((s, index) => [s.zone, ...s.additionalZones ?? []].map(() => index))
-  const at = active === undefined ? undefined : visits[active]
+  const at = active === undefined ? undefined : numbered.findIndex(({ first, count }) => active < first + count)
   const visit = at === undefined ? undefined : stops[at]
   // Use only the selected alternative's original checked legs, never the
   // general route or a line connecting the centres of the zones.
@@ -128,17 +139,19 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
       <div className={editor?.editing ? 'review-panel contents' : 'review-panel zone-details contents'}>
         {editor?.notices}
         {editor?.editing && <div className="mx-auto max-h-[15dvh] w-full max-w-xl overflow-y-auto px-4 text-sm">
-          {visits.map((index, i) => {
-            if (visits[i - 1] === index) return null
-            const at = zones[i]!.stop
+          {numbered.map(({ stop, first, label }) => {
+            const at = zones[first]!.stop
             // The sheet already carries the notice when this exact point is selected.
             const preview = editor.map.preview
             const previewed = preview && preview.latitude === at.latitude && preview.longitude === at.longitude
-            return stops[index]!.notices.filter(text => !previewed || text !== stoppingNotice).map((text, j) => (
-              <p key={i + '-' + j} className="py-1">
-                <strong>Stop {index + 1} · Zone {i + 1} · </strong><span>{text}</span>
+            const notices = stop.notices.filter(text => !previewed || text !== stoppingNotice)
+            if (!notices.length) return null
+            return (
+              <p key={first} className="py-1 wrap-anywhere">
+                <strong>{label}</strong>{' '}
+                {notices.map((text, j) => <span key={j} className="block whitespace-pre-line">{text}</span>)}
               </p>
-            ))
+            )
           })}
         </div>}
         {editor?.sheet ?? <section ref={details} aria-label="Route details" className="relative max-h-[39dvh] shrink-0 scroll-pb-16 space-y-2 overflow-y-auto bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]">
@@ -175,16 +188,13 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
           {active === undefined && zones.length > 0 && (
             <>
               <div className="divide-y divide-slate-100 text-sm empty:hidden">
-                {visits.map((index, first) => {
-                  if (visits[first - 1] === index) return null
-                  const stop = stops[index]!
+                {numbered.map(({ stop, first, label }) => {
                   if (!stop.notices.length) return null
-                  const count = 1 + (stop.additionalZones?.length ?? 0)
                   return (
-                    <button key={index} type="button" onClick={() => setActive(first)}
+                    <button key={first} type="button" onClick={() => setActive(first)}
                       className="flex min-h-11 w-full items-center justify-between gap-2 py-0.5 text-left active:bg-slate-50">
                       <span className="min-w-0">
-                        <span className="font-semibold">Stop {index + 1} · {count === 1 ? `Zone ${first + 1}` : `Zones ${first + 1}–${first + count}`}</span>
+                        <span className="font-semibold">{label}</span>
                         {stop.notices.map((text, i) => <span key={i} className="block wrap-anywhere whitespace-pre-line text-slate-700">{text}</span>)}
                       </span>
                       <span aria-hidden="true" className="text-xl text-slate-500">›</span>
