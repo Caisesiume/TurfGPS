@@ -197,12 +197,13 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
     return () => resize.disconnect()
   }, [])
   const { legs, stops, crossings, overview, pins, tiled, base, world, project, unproject } = useMemo(() => geometry(journey, zones, size), [journey, zones, size])
-  const [camera, setCamera] = useState<{ journey: Journey; view: View; selected?: number; zone?: number }>()
+  const [camera, setCamera] = useState<{ journey: Journey; view: View | 'overview'; selected?: number; zone?: number }>()
   const current = camera?.journey === journey && camera.zone === active ? camera : undefined
   const focus = active === undefined ? undefined : pins[active]
   const detail = focus && fit([focus.stop, focus.point], 145, size)
-  const view = current?.view ?? (detail && detail.scale > overview.scale ? detail : overview)
-  const move = (next: View) => setCamera({ journey, view: next, zone: active })
+  const automatic = detail && detail.scale > overview.scale ? detail : overview
+  const view = current?.view === 'overview' ? overview : current?.view ?? automatic
+  const move = (next: View | 'overview') => setCamera({ journey, view: next, zone: active })
   function pick(at: XY) {
     // Pixel rounding must not change the identity of an uncertain stop.
     const tap = screen(at)
@@ -546,7 +547,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
           </span>
         ))}
         <div className="absolute right-2 top-3 flex flex-col gap-2 text-xl font-medium">
-          <button type="button" className={controls} aria-label="Fit route" onClick={() => move(overview)}>
+          <button type="button" className={controls} aria-label="Fit route" onClick={() => move('overview')}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M8 13l3-4 3 6 2-3" />
             </svg>

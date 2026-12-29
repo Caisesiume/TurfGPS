@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { Journey } from './journey'
 import RouteMap from './RouteMap'
@@ -335,6 +335,53 @@ test('inspects a tiny stretch and coincident gate, pans, zooms and restores the 
   expect(points('Leg 1')).not.toEqual(zoomed)
   press('Fit route')
   expect(points('Leg 1')).toEqual(initial)
+})
+
+test('Fit route follows panel and rotation resizes until manual movement or a new zone focus', () => {
+  let resize: (width: number, height: number) => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) {
+      resize = (width, height) => act(() => {
+        callback([{ contentRect: { width, height } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+      })
+    }
+    observe() {}
+    disconnect() {}
+  })
+  try {
+    const point = (latitude: number) => ({ longitude: 12, latitude })
+    const shape = [point(60), point(60.1)]
+    const drive = { ...journey, locations: shape, legs: [{ shape, warned: false }] }
+    const zones = [60.005, 60.095].map((latitude, id) => ({
+      id, name: String(id), ...point(latitude), stop: point(latitude),
+    }))
+    const { rerender } = render(<RouteMap journey={drive} zones={zones} active={0} />)
+    resize!(360, 500)
+    press('Fit route')
+    for (const [width, height] of [[360, 224], [500, 174], [320, 480]] as const) {
+      resize!(width, height)
+      for (const pin of screen.getAllByRole('button', { name: /^Zone / })) {
+        expect(parseFloat(pin.style.top)).toBeGreaterThanOrEqual(22)
+        expect(parseFloat(pin.style.top)).toBeLessThanOrEqual(height - 22)
+      }
+      for (const [x, y] of points('Leg 1')) {
+        expect(x).toBeCloseTo(width / 2)
+        expect(y).toBeGreaterThan(0)
+        expect(y).toBeLessThan(height)
+      }
+    }
+    expect(screen.getByLabelText('Zone 1, 0').getAttribute('aria-pressed')).toBe('true')
+    press('Zoom in')
+    fireEvent.keyDown(screen.getByRole('img', { name: /Driving route/ }), { key: 'ArrowRight' })
+    const moved = points('Leg 1')
+    resize!(360, 224)
+    expect(points('Leg 1')).toEqual(moved.map(([x, y]) => [expect.closeTo(x! + 20), expect.closeTo(y! - 128)]))
+    press('Fit route')
+    rerender(<RouteMap journey={drive} zones={zones} active={1} />)
+    expect(points('Leg 1')[0]![1]).toBeGreaterThan(224)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 test('a single point stays finite and labelled without inventing access markings', () => {
