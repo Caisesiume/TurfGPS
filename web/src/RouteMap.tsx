@@ -528,7 +528,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
                 style={style} className={classes + ' pointer-events-none'}>{badge}</span>
         })}
         {markers.map(({ pos }, i) => (
-          <button type="button" key={i} {...(onPick ? touch : {})}
+          <button type="button" key={i} {...touch}
             onClick={() => onPick ? onPick(zones[i]!.stop) : onZone?.(i)} aria-pressed={active === i}
             aria-label={'Zone ' + (i + 1) + ', ' + zones[i]!.name}
             style={{ left: pos.x, top: pos.y }}
