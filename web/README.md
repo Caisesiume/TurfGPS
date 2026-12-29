@@ -30,7 +30,11 @@ Choose **Place stop** on either map. Tap the map to preview a point, or tap a nu
 
 On the zones map, confirming a new or moved stop recalculates the suggested zones and extra time with the same preferences and destinations. Check the refreshed alternatives and look for your pin. If the change cannot be applied, Cancel returns to the previous route. On the driving map, confirming a stop replans the drive. Private crossings still require a separate confirmation. Back to edit clears placed stops.
 
-The client retains the stopping notice at a matching car point. The current report does not include restricted parking outlines or an inventory of optional restricted locations. An unlabelled map point is no assurance that you can stop there.
+On either mobile map, each new preview sends just the selected coordinates to `POST /stopping-notice`. This check runs before confirmation, without routing or changing your plan. The browser omits credentials and the referrer, skips caching and refuses redirects.
+
+If the parking area itself has a restriction, you’ll see **We’re unsure whether you can stop here.** This applies anywhere in the area, even on your first tap away from a marker. If the check times out or the answer can’t be verified, you’ll see the same notice. You can still confirm the stop, and the notice stays visible after confirmation.
+
+Moving checks the new point again. Outside the area, a verified negative answer clears only the area warning. Independent warnings at the new point, including shared parking node warnings, still apply. The check never grants permission to stop or makes a location eligible for automatic selection.
 
 ## Optional street map
 

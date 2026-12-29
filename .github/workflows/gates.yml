@@ -285,7 +285,8 @@ jobs:
                     DELETE FROM public.stopping_way WHERE way_id=276;"
                 continue
               fi
-              if [[ "$f" == migrations/0012_area_run.sql || "$f" == migrations/0013_site_access.sql ]]; then
+              if [[ "$f" == migrations/0012_area_run.sql || "$f" == migrations/0013_site_access.sql ||
+                    "$f" == migrations/0015_parking_notice.sql ]]; then
                 # Inspect the disposable source schema and exercise a second apply.
                 psql -X -v ON_ERROR_STOP=1 -d "$db" -c "
                   SELECT table_name, column_name, udt_name, is_nullable, generation_expression
@@ -298,6 +299,17 @@ jobs:
                   SELECT tgrelid::regclass, pg_get_triggerdef(oid) FROM pg_trigger
                    WHERE tgrelid IN ('public.access_area'::regclass,'public.access_way'::regclass,
                                      'public.osm_extract_load'::regclass,to_regclass('public.access_site_member'));"
+                if [[ "$f" == migrations/0015_parking_notice.sql ]]; then
+                  # Rehearse a legacy upgrade and reapply without certifying a filled footprint.
+                  psql -X -v ON_ERROR_STOP=1 -v notice_upgrade=1 -d "$db" -c "
+                    INSERT INTO public.access_area(osm_type,osm_id,access,geom)
+                    VALUES ('r',278,'customers','SRID=4326;MULTIPOLYGON(((10 60,11 60,11 61,10 60)))');
+                    CREATE TEMP TABLE legacy_area AS
+                      SELECT * FROM public.access_area WHERE osm_type='r' AND osm_id=278;" \
+                    -f "$f" -f "$f" -f migrations/0015_parking_notice.verify.sql \
+                    -c "DELETE FROM public.access_area WHERE osm_type='r' AND osm_id=278;"
+                  continue
+                fi
                 if [[ "$f" == migrations/0013_site_access.sql ]]; then
                   # Keep the pre-0013 snapshot in one psql session across both
                   # commits. Exercise an obsolete revision and a current RD-088

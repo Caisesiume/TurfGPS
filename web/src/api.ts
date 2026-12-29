@@ -1,5 +1,5 @@
 import { completeOrder } from './attributes'
-import { journeyRequest, type Input } from './journey'
+import { journeyRequest, type Input, type Point } from './journey'
 
 // Browser calls to the service.
 //
@@ -29,6 +29,21 @@ export type RecommendationJourney = Input & {
   max_walk_metres?: number
   max_gain_metres?: number
   max_gradient?: number // absolute rise over run
+}
+
+export async function fetchStoppingNotice({ latitude, longitude }: Point, signal: AbortSignal) {
+  const response = await fetch(`${apiBaseUrl}/stopping-notice`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ latitude, longitude }),
+    signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+  })
+  if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return true
+  // Only an explicit false can clear this notice. Reject duplicate keys too.
+  const text = await response.text()
+  const data: unknown = JSON.parse(text)
+  return text.split(':').length !== 2 || !data || typeof data !== 'object'
+    || !('uncertain' in data) || data.uncertain !== false
 }
 
 export async function fetchRecommendations(journey: RecommendationJourney, minutes: string, signal: AbortSignal) {

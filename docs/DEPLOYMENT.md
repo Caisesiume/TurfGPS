@@ -416,6 +416,38 @@ For rollback stop updated readers and writers first.
 **`0014_parking_nodes.down.sql` irreversibly discards parking evidence.**
 Reapply 0014 and repeat the guarded reload to restore it.
 
+**Parking area notices (#278).** Rehearse 0015 after 0014 on a disposable
+local or CI copy following the [migration procedure](guides/migrations.md).
+Drain planning and stop old writers. After approval and explicit Owner
+authorisation, apply `migrations/0015_parking_notice.sql` before updating
+readers and writers. Record zero audit violations and verify the constraint
+and GiST plan on the copy. Existing areas retain NULL evidence.
+Run `migrations/0015_parking_notice.verify.sql` only on the disposable
+copy. It inserts synthetic areas and checks that the coverage query uses
+`access_area_parking_outline_gist`.
+
+Repeat the guarded file build even for an unchanged PBF. Before step 4,
+check that no published `access_area` row has `parking_restricted IS NULL`.
+Step 3 publishes both notice columns with the access areas under the same
+load checks. Require one row matching the new load ID below, alongside
+the 0013 and 0014 checks. Keep planning drained on mismatch.
+
+```sql
+SELECT l.id, l.area_rows
+FROM public.osm_extract_load AS l
+WHERE l.current
+  AND l.area_rows = (SELECT count(*) FROM public.access_area)
+  AND NOT EXISTS (SELECT FROM public.access_area WHERE parking_restricted IS NULL);
+```
+
+A restricted area with NULL `parking_outline` has unsupported geometry.
+Its filled footprint can signal uncertainty but cannot establish coverage.
+Never backfill the outline from `geom` or infer the flag from site membership.
+
+For rollback stop updated readers and writers first.
+**`0015_parking_notice.down.sql` irreversibly discards notice evidence.**
+Reapply and repeat the guarded reload to restore it.
+
 **The act, in order.** Each step starts only once the one before it has succeeded.
 
 1. **Fix the file.** The `.osm.pbf` file is copied once, into a directory of the act's own. The SHA-256 is computed from the copy, not from its source, the copy is renamed to that SHA-256 as 64 lower-case hexadecimal digits followed by `.osm.pbf`, and its write permission is removed. That path is the **act's file**, and it is the only file the act reads from here on: the act derives it here and passes it to steps 2 and 3, and no later step is given a path by hand. From the SHA-256 comes the **tile stamp**: the SHA-256's first 16 hexadecimal digits, read as an unsigned 64-bit integer. A file whose stamp is zero cannot be served, because the engine omits a zero stamp from what it reports ([`serializers.cc:120`](https://github.com/valhalla/valhalla/blob/3.9.1/src/tyr/serializers.cc#L120)).

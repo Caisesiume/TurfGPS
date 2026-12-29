@@ -158,6 +158,10 @@ type Area struct {
 	// partial means the reader already warned and counted this relation.
 	partial bool
 	siteIDs []int64
+
+	// FR-141 notice evidence only. An empty outline cannot prove coverage.
+	parkingRestricted bool
+	parkingWKT        string
 }
 
 // Line is one way of an area's linework, its coordinates in node order.
@@ -473,6 +477,14 @@ func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, 
 			}
 		}
 
+		area.parkingRestricted = r.parkingRestricted
+		if !area.partial && len(r.parkingRoles) > 0 {
+			parts := make([][]int64, len(r.ways))
+			for i, id := range r.ways {
+				parts[i] = first.memberNodes[id]
+			}
+			area.parkingWKT = second.parkingOutline(parts, r.parkingRoles)
+		}
 		sites.addArea(ex, area, skips)
 	}
 
@@ -652,11 +664,13 @@ func oldStyleTags(tags map[string]string) bool {
 
 // areaRelation holds effective values and direct ways in member order.
 type areaRelation struct {
-	id       int64
-	kind     string
-	values   Values
-	ways     []int64
-	siteOnly bool // included through site membership alone
+	id                int64
+	kind              string
+	values            Values
+	ways              []int64
+	siteOnly          bool // included through site membership alone
+	parkingRestricted bool
+	parkingRoles      []string
 }
 
 func (p *relationsPass) Header(osmpbf.Header) error { return nil }
@@ -680,6 +694,7 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 	}
 
 	v, ownKeys := valuesOf(r.Tags)
+	restricted := r.Tags["amenity"] == "parking" && siteMarked(v)
 	// Site evidence can supply an area independently of the old-style
 	// guard. Keep checking raw tags for warnings about its ring ways.
 	oldStyle := !ownKeys && oldStyleTags(r.Tags)
@@ -692,7 +707,7 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 		return nil
 	}
 
-	// The guard reads no member role, as the area reader reads none. A node
+	// The old-style guard and access exclusions ignore member roles. A node
 	// encloses nothing under any reading: it adds no area and carries no
 	// area's marking.
 	var ways []int64
@@ -735,7 +750,13 @@ func (p *relationsPass) Relation(r osmpbf.Relation) error {
 		p.members[w] = true
 	}
 
-	p.areas = append(p.areas, areaRelation{id: r.ID, kind: kind, values: v, ways: ways, siteOnly: !ownKeys})
+	a := areaRelation{id: r.ID, kind: kind, values: v, ways: ways, siteOnly: !ownKeys, parkingRestricted: restricted}
+	if restricted && kind == "multipolygon" && len(ways) == len(r.Members) {
+		for _, m := range r.Members {
+			a.parkingRoles = append(a.parkingRoles, m.Role)
+		}
+	}
+	p.areas = append(p.areas, a)
 
 	return nil
 }
@@ -763,9 +784,10 @@ type waysPass struct {
 
 // areaWay is a closed way that is an area carrying any of the keys.
 type areaWay struct {
-	id     int64
-	values Values
-	nodes  []int64
+	id                int64
+	values            Values
+	nodes             []int64
+	parkingRestricted bool
 }
 
 // areaOnlyHighway are the `highway` values OpenStreetMap documents on areas
@@ -1077,6 +1099,7 @@ func (p *waysPass) Way(w osmpbf.Way) error {
 		return nil
 	}
 	area := isArea(w)
+	restricted := w.Tags["amenity"] == "parking" && siteMarked(v)
 	if f != nil {
 		area = area || (f.perimeterWay && len(w.Nodes) >= 2 && w.Nodes[0] == w.Nodes[len(w.Nodes)-1])
 		f.found, f.own, f.parking = true, v, area && w.Tags["amenity"] == "parking"
@@ -1088,7 +1111,7 @@ func (p *waysPass) Way(w osmpbf.Way) error {
 	p.ways = append(p.ways, Way{ID: w.ID, Values: v, Nodes: slices.Clone(w.Nodes)})
 
 	if area {
-		p.areaWays = append(p.areaWays, areaWay{id: w.ID, values: v, nodes: slices.Clone(w.Nodes)})
+		p.areaWays = append(p.areaWays, areaWay{id: w.ID, values: v, nodes: slices.Clone(w.Nodes), parkingRestricted: restricted})
 
 		return nil
 	}
@@ -1255,14 +1278,22 @@ func (p *nodesPass) wayArea(a areaWay) (Area, error) {
 		return Area{}, err
 	}
 
-	return Area{Type: 'w', ID: a.id, Values: a.values, Lines: []Line{{Way: a.id, Lons: lons, Lats: lats}}}, nil
+	area := Area{
+		Type: 'w', ID: a.id, Values: a.values,
+		Lines:             []Line{{Way: a.id, Lons: lons, Lats: lats}},
+		parkingRestricted: a.parkingRestricted,
+	}
+	if a.parkingRestricted {
+		area.parkingWKT = p.parkingOutline([][]int64{a.nodes}, []string{"outer"})
+	}
+	return area, nil
 }
 
 // relationArea gathers an area relation's linework, and refuses it unless every
 // member way is in the file with all its nodes and the linework closes: each
 // node at which a member way ends must be an end of an even number of them,
 // counting both ends of a way, so every way lies on a closed ring and PostGIS
-// can draw an area from all of it, none left dangling. Roles are not read:
+// can draw an area from all of it, none left dangling. Access exclusions ignore roles:
 // every member way's linework is taken, an inner ring's included (write.go).
 // ReadFile skips an area refused here (ADR-0009).
 func (p *nodesPass) relationArea(r areaRelation, memberNodes map[int64][]int64) (Area, error) {

@@ -85,7 +85,7 @@ const keyColumns = `motorcar, motor_vehicle, vehicle, access,
 	motorcar_backward, motor_vehicle_backward, vehicle_backward, access_backward`
 
 // The staging tables, session-private and dropped at commit. They hold what
-// the file says, and nothing derived from it: the geometry is built, and the
+// the reader supplied. The access geometry is built, and the
 // marking computed, as the rows enter the feature tables.
 var staging = []string{
 	`CREATE TEMP TABLE access_load_way (
@@ -99,7 +99,8 @@ var staging = []string{
 	`CREATE TEMP TABLE access_load_barrier_way (way_id bigint NOT NULL, node_id bigint NOT NULL) ON COMMIT DROP`,
 	`CREATE TEMP TABLE access_load_junction (way_id bigint NOT NULL, node_id bigint NOT NULL) ON COMMIT DROP`,
 	`CREATE TEMP TABLE access_load_area (
-		osm_type char(1) NOT NULL, osm_id bigint NOT NULL, ` + typedKeys() + `
+		osm_type char(1) NOT NULL, osm_id bigint NOT NULL,
+		parking_restricted boolean NOT NULL, parking_wkt text NOT NULL, ` + typedKeys() + `
 	) ON COMMIT DROP`,
 	`CREATE TEMP TABLE access_load_area_line (
 		osm_type char(1) NOT NULL, osm_id bigint NOT NULL, way_id bigint NOT NULL,
@@ -175,7 +176,7 @@ SELECT DISTINCT m.way_id, j.node_id
 	// An area, drawn from its linework: each way a line, the lines noded
 	// together, every face they enclose, and the union of the faces. Every
 	// face is taken, so a ring inside another fills rather than cuts a hole:
-	// an inner ring's interior is inside the area (the reader takes no role,
+	// an inner ring's interior is inside the area (access ignores roles,
 	// read.go), which can only refuse more legs, never fewer, and a leg
 	// reaching a hole crosses the area round it anyway. An area whose
 	// linework encloses nothing yields no row, and Load skips it (ADR-0009).
@@ -186,10 +187,15 @@ SELECT DISTINCT m.way_id, j.node_id
          FROM pg_temp.access_load_area_line l
         WHERE l.osm_type = a.osm_type AND l.osm_id = a.osm_id)])`
 
+	// Keep unsupported parking outlines NULL. The filled access faces cannot prove parking coverage.
 	insertAreas = `
-INSERT INTO public.access_area (osm_type, osm_id, ` + keyColumns + `, geom)
-SELECT a.osm_type, a.osm_id, ` + keyColumns + `, d.geom::geography
+INSERT INTO public.access_area (osm_type, osm_id, ` + keyColumns + `, geom, parking_restricted, parking_outline)
+SELECT a.osm_type, a.osm_id, ` + keyColumns + `, d.geom::geography, a.parking_restricted,
+       CASE WHEN ST_IsValid(p.outline, 0) AND NOT ST_IsEmpty(p.outline) THEN p.outline::geography END
   FROM pg_temp.access_load_area a
+ CROSS JOIN LATERAL (
+       SELECT ST_GeomFromText(NULLIF(a.parking_wkt, ''), 4326) AS outline
+       ) p
  CROSS JOIN LATERAL (
        SELECT ST_Multi(ST_CollectionExtract(ST_Union(f.geom), 3)) AS geom
          FROM ST_Dump(` + areaFaces + `) AS f
@@ -578,13 +584,13 @@ func stage(ctx context.Context, tx pgx.Tx, ex *Extract) error {
 		barriers[i] = append(append([]any{b.ID, b.Barrier}, values(b.Values)...), b.Lon, b.Lat)
 	}
 
-	areaCols := append([]string{"osm_type", "osm_id"}, keyCols...)
+	areaCols := append([]string{"osm_type", "osm_id", "parking_restricted", "parking_wkt"}, keyCols...)
 	areas := make([][]any, len(ex.Areas))
 
 	var lines [][]any
 
 	for i, a := range ex.Areas {
-		areas[i] = append([]any{string(a.Type), a.ID}, values(a.Values)...)
+		areas[i] = append([]any{string(a.Type), a.ID, a.parkingRestricted, a.parkingWKT}, values(a.Values)...)
 
 		for _, l := range a.Lines {
 			lines = append(lines, []any{string(a.Type), a.ID, l.Way, l.Lons, l.Lats})
