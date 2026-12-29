@@ -1146,13 +1146,44 @@ point on the same way cannot borrow the first pass's warning. Visiting
 those vertices in order leaves every road traversal and barrier passage
 unchanged.
 
-**New driving legs.** The exact visits establish no turn into a car park.
-`DetourBase.DetourCost` calls `PlanLeg` separately for arrival and departure.
-Neither call sees all the stops or how often they pass the same gate.
-An end the system chose still gets no run and cannot cause a warning.
+**Pricing one stop without new traversal.** `DetourBase.DetourCost`
+prices the change in driving time for one classified stop on one leg.
+It checks arrival and departure separately with `PlanLeg`. A system stop
+still gets no run and cannot cause a warning. Both calls can succeed
+on a different, clear approach. On an ordinary warned leg, therefore,
+check both drives together against the planner's no-stop choice. This
+additional check cannot rescue a refused leg or replace the stop, gap,
+entrance, publication or time checks. It grants no routing permission.
 
-With explicit graph evidence, `warnedParkingGraph.provesBound` checks
-the combined FR-129 bound. It applies `allowed` separately to each drive
+The optional `WarnedTrace` contract on markings takes the ordinary drive
+first, then the drives through the stop in order, all on one access load.
+Migration 0012's sealed `area_run_part` is sparse. It covers ways touching
+marked areas, independently marked ways and incident highways retained
+for exit checks. A gate alone does not ensure coverage. Withhold the
+insertion if the source is unavailable or any match is missing or ambiguous.
+Neither proximity nor a client-supplied route can supply the proof.
+
+Keep one `SourceSpan` per matched `areaStep`, including repeated visits.
+Use `WayID` and the original pair’s zero-based `Segment` (database
+`seg` minus one). Keep positive node IDs `A,B` in source order and read
+`GateA,GateB` from `access_barrier.marked`. The finite fractions `From,To`
+in [0,1] refer to the full source segment, even within a clipped part.
+Reverse travel decreases the fraction.
+
+`sameWarnedDrive` splits both sides at the union of their exact span
+endpoints on each source segment, without rounding or merging nearby
+cuts. A stop may split a traversal, but the directed intervals must
+still match in order. Even a short extra out-and-back fails.
+Count a marked node shared at a join once per passage, retaining later
+visits. Also reject a mismatch between the barrier IDs on the original
+checked leg and those reached on its source trace. The displayed marks
+cannot establish how many times a gate was crossed.
+Charge every interval and gate to `withinWarnedBound`. The rows
+prove neither public reachability nor legal turns or parking exemptions.
+
+**Proposed routing through parking areas.** With explicit graph evidence,
+`warnedParkingGraph.provesBound` checks the combined FR-129 bound.
+It applies `allowed` separately to each drive
 using only its incident stops, then `withinWarnedBound` compares the
 remaining directed intervals and all gate passages across the drives.
 The tests supply the evidence. Neither the route shape nor the displayed

@@ -5,6 +5,7 @@ package accessstore_test
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -67,6 +68,51 @@ func TestWarnedVisitEndsPartwayBeyondGate(t *testing.T) {
 	if err != nil || len(direct.Legs) != 1 {
 		t.Fatalf("ordinary route: %v", err)
 	}
+	// Marked way 2 brings both neighbours into the sparse run graph.
+	// The longer request crosses the same gate on the same unsplit way.
+	ordinary, overrun := direct.Legs[0], longer.Promotion().Route.Legs[0]
+	if !slices.ContainsFunc(ordinary.Marked, func(m planner.Marked) bool { return m.Kind == "way" && m.OSMID == way(2) }) ||
+		overrun.Shape[0] != from || overrun.Shape[len(overrun.Shape)-1] != beyond ||
+		!slices.ContainsFunc(overrun.Marked, func(m planner.Marked) bool { return m.Kind == "barrier" && m.OSMID == gate }) {
+		t.Fatalf("expected marked approach and same gate: %v, %v", ordinary.Marked, overrun.Marked)
+	}
+	load, err := fx.store.CurrentLoad(t.Context())
+	if err != nil || load.SHA256 != fx.tiles {
+		t.Fatalf("expected current tile publication: %+v, %v", load, err)
+	}
+	traces, err := fx.store.WarnedTrace(t.Context(), load, [][]planner.Edge{ordinary.Edges, overrun.Edges})
+	if err != nil || len(traces) != 2 {
+		t.Fatalf("ordinary and longer traces: %+v, %v", traces, err)
+	}
+	start, junction := fx.opl.nodes[node(1)], fx.opl.nodes[node(2)]
+	if !(start.lat == from.Latitude && junction.lat == from.Latitude && start.lon < from.Longitude && from.Longitude < junction.lon) {
+		t.Fatal("origin must be inside the first source segment")
+	}
+	wantStart := (from.Longitude - start.lon) / (junction.lon - start.lon)
+	for i, dest := range []planner.Point{to, beyond} {
+		trace := traces[i]
+		if len(trace) != 4 {
+			t.Fatalf("drive %d: expected four source steps, got %+v", i, trace)
+		}
+		// Allow floating-point roundoff only at the two interior endpoints.
+		wantEnd := (dest.Longitude - g.lon) / (end.lon - g.lon)
+		if !(math.Abs(trace[0].From-wantStart) < 1e-10 && math.Abs(trace[3].To-wantEnd) < 1e-10) {
+			t.Fatalf("drive %d: expected offsets %g and %g, got %+v", i, wantStart, wantEnd, trace)
+		}
+		want := []planner.SourceSpan{
+			{WayID: way(1), A: node(1), B: node(2), From: trace[0].From, To: 1},
+			{WayID: way(2), A: node(2), B: node(3), To: 1},
+			{WayID: way(3), A: node(3), B: gate, GateB: true, To: 1},
+			{WayID: way(3), Segment: 1, A: gate, B: node(5), GateA: true, To: trace[3].To},
+		}
+		if !slices.Equal(trace, want) {
+			t.Fatalf("drive %d: got %+v, want %+v", i, trace, want)
+		}
+	}
+	if !(traces[0][3].To < traces[1][3].To) {
+		t.Fatalf("lost strict overrun past gate %d: %+v", gate, traces)
+	}
+
 	for _, pos := range []planner.StoppingPosition{outside, inside} {
 		car, err := fx.routing.ResolveDrivingStop(t.Context(), pos)
 		if err != nil || car == nil || car.At != pos.At || car.WayID != pos.DrivingWayID {
