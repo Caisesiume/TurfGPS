@@ -756,6 +756,10 @@ Confirmation turns the optimizer from a batch process into an interactive one, w
 * **The route must stay stable.** Replacing one zone must not reshuffle the others. The user is progressively approving a plan, and accepted parts need to stay put or the review never converges.
 * **The time budget is re-checked after every change.** A replacement may cost more than what it replaced, and the target and ceiling continue to apply throughout.
 
+### Lifetime of an unconfirmed route
+
+Browser review is enabled by default. The service keeps the unconfirmed route and its exclusions only in memory. The review expires after 30 minutes of inactivity by default. Each successful edit, including Undo, starts a new idle period. After expiry or a service restart, the driver must plan again. There is no saved draft. Without an editable session the driver can still view the report. The [Owner decision on #276](https://github.com/Caisesiume/TurfGPS/issues/276#issuecomment-8188101023) leaves confirmed plans unchanged.
+
 ### A note on rejection history
 
 Over time, a record of which zones a user rejected would approximate the zone history the API withholds. This is worth noting as a possible future extension, with the caveat that a rejection is ambiguous — it may mean *already taken*, but it may equally mean *inconvenient today* — so it is a weak signal that should not be treated as fact. It is not part of the first release.
@@ -1188,10 +1192,6 @@ Traffic conditions are a further source of uncertainty and belong among the fact
 The following are known gaps. They are recorded rather than resolved, so that they are decided deliberately instead of being settled by accident during implementation.
 
 Questions about a formula or constant belong to `CalculationSpecification.md`, questions about how the system is built to `Architecture.md`, and questions about the interface to `DESIGN.md`. Each carries its own *Open questions* section. What follows is the product's own list.
-
-### Awaiting a decision
-
-* **The lifetime of an unconfirmed route.** Persistence is specified for confirmed plans. A route that has been solved and partly reviewed — carrying accepted zones and accumulated exclusions, and representing the most expensive computation in the product — has no defined lifetime. Either it becomes a draft plan listed alongside confirmed ones, or unconfirmed work is discarded at session end and the session length is defined. The architectural half of this question is open too — the solve-session lifetime and residency entry under *Open questions owned by this document* in `Architecture.md` — and the two must be answered together.
 
 ### Requiring evidence from real use
 

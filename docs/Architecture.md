@@ -149,7 +149,9 @@ flowchart TD
 
 Three properties of this shape are requirements rather than preferences:
 
-**The service is stateful and long-lived.** Solve sessions live in it. This is not a scale-out-behind-a-load-balancer design without deliberate session affinity, and `DEPLOYMENT.md` must account for that.
+**The service is stateful and long-lived.** Solve sessions live in it. Multiple instances would need session affinity so that edits reach the process holding the review. See [What a restart costs](DEPLOYMENT.md#what-a-restart-costs).
+
+**Unconfirmed browser reviews** live only in service process memory ([Owner decision on #276](https://github.com/Caisesiume/TurfGPS/issues/276#issuecomment-8188101023)). The service enables reviews by default. The idle period starts at creation and defaults to 30 minutes. Only successful edits, including Undo, restart it. Expiry or a service restart requires replanning. The service saves no persistent draft. Confirmed plans retain their separate storage and expiry rules.
 
 **The zone sync is never on a request path.** *Retrieving zones* below records `GET /v7/zones/all` as **rate-limited to one request per 30 minutes**, which holds regardless of how quickly the response transfers, and records the schedule: new zones from the zone feed every 20 minutes, every zone refreshed once a month. It is a scheduled worker writing to PostGIS, and the pipeline must tolerate the sync being mid-refresh or stale by up to the bound that section records.
 
@@ -830,7 +832,7 @@ Ten things. The first is the one that matters most, and it disqualifies this sec
 
 **OSM-derived features have their own design and review.** See *The access-marking tables* below for access restrictions and stopping road evidence. Later spatial tables share the same convention of `geography`, SRID 4326 written explicitly, and the same three-assertion coordinate guard.
 
-Elevation observations have their own block store under D6. Solve-session residency, connection pooling, roles beyond `app_role` and database backup, restore and retention remain outside this schema discussion.
+Elevation observations have their own block store under D6. Connection pooling, roles beyond `app_role` and database backup, restore and retention remain outside this schema discussion.
 
 And finally, this is a design and not a migration. **The DDL is written next, and it is its own reviewable item** — idempotent, with a documented rollback, applied by nobody without explicit human authorisation, against a database that does not yet exist.
 
@@ -1193,6 +1195,5 @@ The **access markings** were designed in *§ The access-marking tables* on ADR-0
 
 * **Self-hosting versus metered APIs at global scope.** The largest cost risk in the project, stated under *The cost consequence*. D5 defers it; the adapter pattern makes it replaceable. It is not answered.
 * **Elevation coverage and capacity** — evaluate the D6 adapter on the intended footprint under realistic load before deployment.
-* **Solve-session lifetime and residency.** Tied to the lifetime-of-an-unconfirmed-route entry under *Open questions owned by this document* in `SPECIFICATION.md`: whether sessions are in-memory only, and therefore lost on restart, or persisted. The product question and the architectural one must be answered together.
 * **Concrete per-journey call and latency figures**, per *The call budget*.
 * **Cross-device transfer** — anonymous server-side storage keyed by a short code, per *Persistence and cross-device transfer*. Proposed, and open to revision.
