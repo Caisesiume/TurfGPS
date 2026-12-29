@@ -31,7 +31,10 @@ func TestTerrainReport(t *testing.T) {
 		}
 		return in, nil
 	}
-	env := map[string]string{config.EnvGradient: "0.1", config.EnvGradientOrigin: "test"}
+	env := map[string]string{
+		config.EnvGradient: "0.1", config.EnvGradientOrigin: "test",
+		config.EnvUncertainBound: "1s", config.EnvUncertainBoundOrigin: "test",
+	}
 	pin := func(key, stringData string) {
 		t.Helper()
 		data := []byte(stringData)

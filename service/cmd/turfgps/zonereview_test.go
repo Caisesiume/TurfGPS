@@ -107,6 +107,7 @@ func zoneReviewHandler(t *testing.T, m *zoneReviewMap) http.Handler {
 		config.EnvPromotionCap: "3", config.EnvPromotionCapOrigin: "fixture",
 		config.EnvCorridorFloor: "25", config.EnvCorridorCap: "50", config.EnvCorridorGrowth: "1", config.EnvCorridorOrigin: "fixture",
 		config.EnvGradient: "0.1", config.EnvGradientOrigin: "fixture",
+		config.EnvUncertainBound: "1s", config.EnvUncertainBoundOrigin: "reserve-bound-fixture",
 		config.EnvStoppingMaximum: "5", config.EnvStoppingOrigin: "fixture",
 		"TURFGPS_EXIT_AND_LOCK": "3s", "TURFGPS_UNLOCK_AND_ENTER": "5s", "TURFGPS_CAR_TIMING_ORIGIN": "fixture",
 		"TURFGPS_WALKING_MPS": "1", "TURFGPS_WALKING_CALIBRATION": "stone:0:1:1", "TURFGPS_WALKING_ORIGIN": "fixture",
@@ -172,6 +173,9 @@ func testLiveZoneReview(t *testing.T) {
 		}
 		var got liveReviewReport
 		if status == http.StatusOK {
+			if strings.Contains(w.Body.String(), "reserve-bound-fixture") {
+				t.Fatal("review disclosed reserve bound provenance")
+			}
 			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}

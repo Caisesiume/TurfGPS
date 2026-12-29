@@ -25,12 +25,19 @@ type ZoneReview struct {
 	index              *reviewIndex
 	selected           reviewSelection
 	previous           *reviewSelection
+	bound              ReserveBound
+	reserve            int32 // Proposal ID only. Never part of the selection.
 	removed, suggested int32
 }
 
 // NewZoneReview accepts only the original presentation of independently
 // priced stops. Keep IDs in visit order, never the view's mutable slices.
 func NewZoneReview(a PresentedAlternative) *ZoneReview {
+	return NewZoneReviewWithBound(a, ReserveBound{})
+}
+
+// NewZoneReviewWithBound enables server-only reserve checks after priced options run out.
+func NewZoneReviewWithBound(a PresentedAlternative, bound ReserveBound) *ZoneReview {
 	r := a.review
 	if r == nil || r.terms == nil || r.base.road == nil || len(a.Stops) == 0 || len(a.Stops) != len(r.shown) {
 		return nil
@@ -56,7 +63,7 @@ func NewZoneReview(a PresentedAlternative) *ZoneReview {
 	if len(ids) != len(r.shown) {
 		return nil
 	}
-	return &ZoneReview{index: r, selected: reviewSelection{ids: ids, excluded: make(map[int32]bool)}}
+	return &ZoneReview{index: r, bound: bound, selected: reviewSelection{ids: ids, excluded: make(map[int32]bool)}}
 }
 
 // Change reports the latest rejection and optional replacement.
@@ -132,7 +139,8 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 	if !ok {
 		return nil, PresentedAlternative{}, ErrReviewStale
 	}
-	suggested, err := z.replacement(ctx, order, shown.JourneyTotal-removed.Time)
+	retained := shown.JourneyTotal - removed.Time
+	suggested, err := z.replacement(ctx, order, retained)
 	if err != nil {
 		return nil, PresentedAlternative{}, err
 	}
@@ -142,8 +150,14 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 	}
 	previous := z.selected
 	next := &ZoneReview{
-		index: z.index, selected: reviewSelection{ids: kept, excluded: excluded},
+		index: z.index, bound: z.bound, selected: reviewSelection{ids: kept, excluded: excluded},
 		previous: &previous, removed: zoneID, suggested: suggested,
+	}
+	if suggested == 0 {
+		next.reserve, err = z.firstReserve(ctx, current, retained)
+		if err != nil {
+			return nil, PresentedAlternative{}, err
+		}
 	}
 	// Verify the entire result, including a drop to zero stops, before
 	// releasing the successor. A static ranking grants no access.
@@ -188,7 +202,7 @@ func (z *ZoneReview) Undo(ctx context.Context) (*ZoneReview, PresentedAlternativ
 	if _, err := z.report(ctx, checked); err != nil {
 		return nil, PresentedAlternative{}, err
 	}
-	restored := &ZoneReview{index: z.index, selected: *z.previous}
+	restored := &ZoneReview{index: z.index, bound: z.bound, selected: *z.previous}
 	return restored.verified(ctx, checked)
 }
 

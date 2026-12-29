@@ -87,13 +87,13 @@ var ErrOrderRequired = errors.New("attribute_order is required")
 
 var errWarning = errors.New("stop reports cannot convey private route warnings")
 
-func (s RecommendationSession) report(ctx context.Context, req planner.Request, header http.Header, reviews *reviewStore) ([]byte, error) {
+func (s RecommendationSession) report(ctx context.Context, req planner.Request, header http.Header, reviews *reviewStore, bound planner.ReserveBound) ([]byte, error) {
 	var out bytes.Buffer
 	view := s.Notices
 	placed := len(req.PlacedStops)
 	view.Show = recommendationReport(&out, header, placed)
 	if acceptsReview(header) {
-		view.Show = startReview(&out, placed, reviews)
+		view.Show = startReview(&out, placed, reviews, bound)
 	}
 	if err := s.Planner.PresentRankedRecommendations(ctx, req, s.Choose, s.Evaluate, s.Ranking, view); err != nil {
 		return nil, err
@@ -249,7 +249,7 @@ func buildMappedReport(ctx context.Context, offers []planner.PresentedAlternativ
 	return report, nil
 }
 
-func recommendations(open OpenRecommendations, timeout time.Duration, reviews *reviewStore) http.HandlerFunc {
+func recommendations(open OpenRecommendations, timeout time.Duration, reviews *reviewStore, bound planner.ReserveBound) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		const unavailable = "recommendations are unavailable"
@@ -288,7 +288,7 @@ func recommendations(open OpenRecommendations, timeout time.Duration, reviews *r
 		var body []byte
 		ready := err == nil && session.Planner != nil && session.Evaluate != nil && session.Ranking.Valid()
 		if ready && ctx.Err() == nil {
-			body, err = session.report(ctx, req, r.Header, reviews)
+			body, err = session.report(ctx, req, r.Header, reviews, bound)
 		}
 		switch {
 		case ctx.Err() != nil:

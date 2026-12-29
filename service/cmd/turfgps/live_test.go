@@ -100,6 +100,20 @@ func TestLiveRecommendations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireBoundError := func() {
+		t.Helper()
+		if _, err := newRuntime(lookup, unreachedPool()); err == nil || !strings.Contains(err.Error(), config.EnvUncertainBound) {
+			t.Fatalf("expected reserve bound configuration error, got %v", err)
+		}
+	}
+	requireBoundError()
+	env[config.EnvUncertainBound] = "0s"
+	env[config.EnvUncertainBoundOrigin] = "fixture"
+	requireBoundError()
+	env[config.EnvUncertainBound] = "1s"
+	env[config.EnvUncertainBoundOrigin] = " "
+	requireBoundError()
+	env[config.EnvUncertainBoundOrigin] = "fixture"
 	if _, err := newRuntime(lookup, unreachedPool()); err != nil {
 		t.Fatal(err)
 	}
