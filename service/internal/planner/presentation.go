@@ -31,6 +31,7 @@ type PresentedAlternative struct {
 	Journey      Journey
 	Stops        []PresentedStop
 	Base         Journey
+	review       *reviewIndex
 }
 
 // RecommendationView supplies design-owned text and displays one result.
@@ -82,6 +83,7 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 			}
 		}
 	}
+	pools := make([]reviewPool, len(batch))
 	originals := make([][]DetourCandidate, len(batch))
 	alternatives, err := p.buildAlternatives(ctx, load, bases, func(ctx context.Context, i int, _ Journey) ([]Stop, error) {
 		base := DetourBase{planner: p, load: load, road: &batch[i], selecting: true}
@@ -92,6 +94,10 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 		stops, err := base.admittedStops(candidates)
 		if err == nil {
 			originals[i] = independentCandidates(candidates)
+			if originals[i] != nil {
+				candidates = originals[i]
+			}
+			pools[i] = newReviewPool(base, candidates)
 		}
 		return stops, err
 	})
@@ -106,12 +112,16 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	if err != nil {
 		return err
 	}
-	return view.showOffers(ctx, result, notice, batch...)
+	return view.showWithReview(ctx, result, notice, batch, pools)
 }
 
 // Only surviving visits need copy. Even the same zone on another road
 // can have a different approach. Prepare every notice before calling Show.
 func (view RecommendationView) showOffers(ctx context.Context, result []Alternative, notice string, roads ...Promotion) error {
+	return view.showWithReview(ctx, result, notice, roads, nil)
+}
+
+func (view RecommendationView) showWithReview(ctx context.Context, result []Alternative, notice string, roads []Promotion, pools []reviewPool) error {
 	presented := make([]PresentedAlternative, len(result))
 	for i, a := range result {
 		stops := make([]PresentedStop, len(a.Stops))
@@ -138,6 +148,7 @@ func (view RecommendationView) showOffers(ctx context.Context, result []Alternat
 		presented[i] = PresentedAlternative{
 			JourneyTotal: a.JourneyTotal, Stretch: a.Stretch, Gain: a.Gain,
 			Journey: a.Journey, Stops: stops, Base: a.Base,
+			review: indexReview(a, pools),
 		}
 	}
 	if err := ctx.Err(); err != nil {

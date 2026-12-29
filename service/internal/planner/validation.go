@@ -143,20 +143,10 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		c.class = AccessExcluded
 		return nil
 	}
-	if err := checks.network.checkJunction(ctx, c.Zone(), pos, checks, walking); err != nil {
-		return err
-	}
-	if checks.selectOffer != nil {
-		offer, err := checks.selectOffer(ctx, pos, checks.network)
-		if err != nil {
+	if !checks.routeServices {
+		if err := c.checkStopOffer(ctx, checks, pos, walking); err != nil || c.class == AccessExcluded {
 			return err
 		}
-		if offer != OfferEligible {
-			c.class = AccessExcluded
-			return nil
-		}
-	} else if checks.routeServices {
-		return ErrAccessUnchecked
 	}
 	walk := c.walk.RoundTrip
 	if checks.Manoeuvre != nil {
@@ -202,4 +192,23 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 
 func (v AccessValidation) directOn(way int64) bool {
 	return v.DirectWayID == way && v.LevelsCompatible && v.BarrierFree
+}
+
+func (c *ClassifiedCandidate) checkStopOffer(ctx context.Context, checks AccessChecks, pos StoppingPosition, walking bool) error {
+	if err := checks.network.checkJunction(ctx, c.Zone(), pos, checks, walking); err != nil {
+		return err
+	}
+	if checks.selectOffer != nil {
+		offer, err := checks.selectOffer(ctx, pos, checks.network)
+		if err != nil {
+			return err
+		}
+		if offer != OfferEligible {
+			c.class = AccessExcluded
+			return nil
+		}
+	} else if checks.routeServices {
+		return ErrAccessUnchecked
+	}
+	return nil
 }
