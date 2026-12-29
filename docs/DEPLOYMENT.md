@@ -245,15 +245,15 @@ source metadata and attribution separately. This does not select a
 collection for routing or qualify a terrain profile. No automatic download,
 scheduled refresh, production database apply or garbage collection occurs.
 
-**Optional zone review (#276).** Leave `TURFGPS_REVIEW_IDLE_TIMEOUT` unset
-pending the Owner's choice of idle period. This disables review sessions
-by default. To enable them with live recommendations, set a positive Go
-duration. Empty, invalid or nonpositive values fail startup.
+**Browser zone review (#276).** With live recommendations, review is enabled
+by default. Leave `TURFGPS_REVIEW_IDLE_TIMEOUT` unset for 30 minutes of
+inactivity or set a positive Go duration to override it. Empty, invalid or
+nonpositive values fail startup.
 
-Each process holds up to 32 reviews in memory. Creation and each successful
-edit (including undo) start a fresh idle period. Restarting loses sessions.
-When disabled or full, the service still returns mapped reports without
-a review token. See the [client contract](CODEBASE_MAP.md#zone-review-276).
+Each process holds up to 32 unconfirmed reviews in memory only. Creation
+and each successful edit, including Undo, start a fresh idle period. When
+the store is full, the mapped report remains read-only without a review
+token. See the [client contract](CODEBASE_MAP.md#zone-review-276).
 
 **Live recommendations (#461).** Leave the stop reviews, timing settings
 and ranking weights unset to keep `POST /recommendations` disabled (503).
@@ -547,13 +547,9 @@ Four things must run on a schedule. Three exist because a section elsewhere requ
 
 ## What a restart costs
 
-**Restarting the service may discard every in-flight solve session, and whether it does is not yet decided.**
+**Restarting the service discards all unconfirmed browser reviews in that process.** A deploy that replaces the process has the same effect. Drivers must plan again, just as they must after idle expiry. There are no persistent drafts to recover ([Owner decision on #276](https://github.com/Caisesiume/TurfGPS/issues/276#issuecomment-8188101023)).
 
-`Architecture.md § Open questions owned by this document` carries solve-session lifetime and residency as an open question — whether sessions are in-memory only, and therefore lost on restart, or persisted — and ties it to the product question about the lifetime of an unconfirmed route in `SPECIFICATION.md`. **This document does not answer it**, because the answer is architectural and product-facing rather than operational.
-
-What this document can state is the consequence, and it is the reason the question matters to whoever deploys. If sessions are in-memory, then every deploy of the service is a user-visible event: anyone mid-plan loses their unconfirmed work and pays the expensive half of the pipeline again to get it back. That makes deploy timing an operational concern and it makes zero-downtime deployment genuinely hard, because a second instance cannot take over state the first one holds in memory. If sessions are persisted, a deploy is unremarkable. **The difference between those two futures is a deployment property, and it is decided somewhere else.**
-
-Stored plans are unaffected either way. `Architecture.md § Runtime topology` establishes that nothing in a stored plan depends on the Turf API, and plans live in PostgreSQL rather than in the process.
+Confirmed plans in PostgreSQL keep their existing retention and remain available across restarts.
 
 ---
 
@@ -564,7 +560,6 @@ Naming these is the point: a reader who expects one of them here should learn it
 * **What the host must carry for the service to start, beyond the kernel.** `Architecture.md § D6` is an open proposal whose resolution changes that answer, and closing it from the deployment side would be the same error, in the opposite direction, that `docs/Requirements/runtime-and-deployment-shape.md § NFR-003` refuses to commit from the build side — that record is deliberately silent on the point and says why. **The model above holds either way**, which is what makes leaving it open cost nothing here: host provisioning is a named seam, `deploy/provisioning/` is where it is written, and nothing above describes the executable as anything other than the file the build produces. Whoever settles D6 writes that seam; a deployment document that pre-empted it would be settling a measurement by prose.
 * **Failure handling, observability, and the security architecture.** All three are owed by `Architecture.md § Still owed by this document`, and a deployment document that invented them would be writing architecture sections in the wrong file.
 * **The OSM-derived feature tables**, owed by the same section, and deliberately a safety surface with its own design and its own review.
-* **Solve-session residency**, and with it the true cost of a restart, per `§ What a restart costs` above.
 
 ---
 
@@ -577,7 +572,7 @@ The deployment model above is written. These are not, and each is owed by `docs/
 - **Pipeline and CI detail.** Two checks are already specified elsewhere and must be run by whatever pipeline is built — the set-equality test over the live catalogue in `Architecture.md § The two absences, and the test that keeps them absent`, and the three-assertion coordinate guard in `Architecture.md § Geometry, SRID, and the coordinate guard`, both against a migrated copy. `local-gates § When these activate` records the root `Makefile` as the canonical gate runner, and that `Makefile` now exists, so whatever pipeline is built invokes its targets rather than composing command lines of its own. `Architecture.md § D8` binds every CI job reaching the Go toolchain to set its working directory explicitly; **that section is where the obligation is argued, and `local-gates § Backend (Go)` is where what each gate actually reports from the wrong directory was measured.** This document restates neither, and the two are not interchangeable: the obligation would bind even if every gate were loud about a missing module. **The pipeline that runs all of this is not designed here.**
 - **Backup, restore, and database retention**, left open by `Architecture.md § What this section does not cover`. **That design carries the plan-retention obligation with it, and this is the constraint it must be written against**: a backup is a second copy of the plan table, so a backup set held longer than the plans themselves voids the retention guarantees `Architecture.md § The plan table` states. Deleting a row while a restorable copy of it survives is not deletion. Either backup retention is bounded by those same two clocks, or the restore path re-applies the sweep before the restored data is reachable.
 - **Secrets handling** — the database credential, any provider key, and the reverse proxy's TLS private key. Caddy stores that key with the certificates it obtains in its data directory, which is therefore not a cache and must persist ([Automatic HTTPS § Storage](https://caddyserver.com/docs/automatic-https#storage), [Conventions § Data directory](https://caddyserver.com/docs/conventions#data-directory)); nothing in the repository states where the other two come from, and the model above deliberately does not invent an answer. What it does settle is the boundary: `§ Where the deployment configuration lives` puts none of them in this repository, and that binds whatever mechanism this work chooses.
-- **The upgrade and rollback procedure**, which cannot be finished before the restart question above is settled.
+- **The upgrade and rollback procedure**, including the loss of unconfirmed reviews described in `§ What a restart costs`.
 
 ---
 
@@ -585,5 +580,5 @@ The deployment model above is written. These are not, and each is owed by `docs/
 
 * **How the zone sync is packaged.** `Architecture.md § Runtime topology` shows the sync as a component distinct from the service, and `Architecture.md § D1` writes both in Go, but nothing states whether it ships as a second executable driven by a timer or as a scheduled goroutine inside the service process. Both satisfy the topology; they differ in what `deploy/` contains and in whether the sync survives the service being stopped. The rate-limit trap above applies to either.
 * **How the plan retention sweep is packaged**, which is the same question with a consequence the zone sync's does not carry. The two options are the same — an independent timer, or a scheduled goroutine inside the service — but `§ Operational duties` records that a sweep which silently stops running is a privacy failure rather than a housekeeping one. **As a goroutine the sweep does not survive the service dying**, so a service crash-looping under its `Restart=` policy stops enforcing retention while every signal a reader would check reports a process being restarted as designed. As an independent timer it keeps running against the database, and fails where it can be seen. That asymmetry is the argument that should decide it. **It is registered rather than decided here because the asymmetry's whole force is contingent on a design this document does not own.** What makes the goroutine option bad is that it fails *invisibly*, and `§ Operational duties` above already records this sweep as the first thing observability should cover. Observability is owed by `Architecture.md § Still owed by this document`; an answer there that alarms on a sweep which has not run removes the invisibility, and with it most of the gap between the two options. So the asymmetry decides this question only once that design is known, and until then it is what a decider must weigh rather than a decision available here. What is settled, and does not wait on observability: **the two need not be packaged alike, and symmetry with the sync must not decide this one.**
-* **Whether the first release is single-host permanently or provisionally.** The model above is single-host because the service holds session state and nothing requires a second instance. What would change that is load nobody has measured, and the answer is coupled to the residency question `Architecture.md § Open questions owned by this document` owns.
+* **Whether the first release is single-host permanently or provisionally.** No measured load requires a second instance. Multiple instances would need session affinity for browser reviews per `Architecture.md § Runtime topology`.
 * **The target host distribution and its PostGIS version.** Proposed above as a recent Debian or Ubuntu LTS; the PostGIS version this implies is one that `Architecture.md § What is unproven` says Q2's correctness depends on, and it should be confirmed against that requirement rather than inherited from a package default.

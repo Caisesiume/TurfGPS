@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
@@ -28,9 +29,11 @@ func TestReviewIdleTimeout(t *testing.T) {
 		want    time.Duration
 		invalid bool
 	}{
-		{"", false, 0, false},
-		{" 30m ", true, 30 * time.Minute, false},
+		{"", false, 30 * time.Minute, false},
+		{" 45m ", true, 45 * time.Minute, false},
+		{"1s", true, time.Second, false},
 		{"", true, 0, true},
+		{"  ", true, 0, true},
 		{"60", true, 0, true},
 		{"0s", true, 0, true},
 		{"-1s", true, 0, true},
@@ -95,8 +98,7 @@ func zoneReviewHandler(t *testing.T, m *zoneReviewMap) http.Handler {
 		t.Fatal(err)
 	}
 	lookup := lookupOnly(map[string]string{
-		"TURFGPS_REVIEW_IDLE_TIMEOUT": "30m",
-		config.EnvValhallaURL:         "http://127.0.0.1:8002", config.EnvTileIdentityFile: "unused-in-startup",
+		config.EnvValhallaURL: "http://127.0.0.1:8002", config.EnvTileIdentityFile: "unused-in-startup",
 		config.EnvZoneFeedMaxAge: "7m", config.EnvZoneFullSyncMaxAge: "31h",
 		config.EnvAccessBarrierTolerance: "1", config.EnvAccessBarrierToleranceOrigin: "fixture",
 		config.EnvEndTolerance: "1", config.EnvEndToleranceOrigin: "fixture",
@@ -152,6 +154,10 @@ type liveReviewReport struct {
 }
 
 func TestLiveZoneReview(t *testing.T) {
+	synctest.Test(t, testLiveZoneReview)
+}
+
+func testLiveZoneReview(t *testing.T) {
 	m := &zoneReviewMap{sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1}
 	h := zoneReviewHandler(t, m)
 	post := func(path, body string, status int) liveReviewReport {
@@ -223,27 +229,40 @@ func TestLiveZoneReview(t *testing.T) {
 	const reject8 = `"action":"reject","zone":8`
 	const undo = `"action":"undo"`
 	check(first, 0, 0, 0, 7)
+	const almostIdle = 30*time.Minute - time.Nanosecond
+	time.Sleep(almostIdle)
 	replacement := edit(0, reject7, 200)
 	check(replacement, 1, 7, 8, 8)
+	time.Sleep(almostIdle)
 	edit(0, reject7, 409)
 	edit(1, reject7, 400)
 	check(edit(1, reject8, 200), 2, 8, 0, 0)
+	time.Sleep(almostIdle)
 	restored := edit(2, undo, 200)
 	check(restored, 3, 0, 0, 8)
 	if !reflect.DeepEqual(restored.RouteInfo, replacement.RouteInfo) || !reflect.DeepEqual(restored.Routes, replacement.Routes) {
 		t.Fatal("undo changed the preceding proposal")
 	}
+	time.Sleep(almostIdle)
 	edit(3, undo, 400)
 	check(edit(3, reject8, 200), 4, 8, 0, 0)
 	if m.searches != searches || searches == 0 {
 		t.Fatal("review must reuse the original corridor search")
 	}
+	// A conflicting edit must not extend the idle deadline.
+	time.Sleep(almostIdle)
+	edit(3, reject8, 409)
+	time.Sleep(time.Nanosecond)
+	edit(4, undo, 410)
+
 	fresh := post("/recommendations", search, 200)
 	if fresh.Review.Token == token || fresh.Review.Token == "" {
 		t.Fatal("new solve did not start a separate review")
 	}
+	token = post("/recommendations", search, 200).Review.Token
+	check(edit(0, reject7, 200), 1, 7, 8, 8)
 	m.load++
-	edit(4, undo, 410)
+	edit(1, undo, 410)
 	token = fresh.Review.Token
 	check(fresh, 0, 0, 0, 7)
 	edit(0, reject7, 410)

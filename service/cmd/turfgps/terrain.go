@@ -98,7 +98,7 @@ func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, stops *
 func reviewIdleTimeout(lookup config.LookupFunc) (time.Duration, error) {
 	raw, configured := lookup("TURFGPS_REVIEW_IDLE_TIMEOUT")
 	if !configured {
-		return 0, nil
+		return 30 * time.Minute, nil
 	}
 	d, err := time.ParseDuration(strings.TrimSpace(raw))
 	if err != nil || d <= 0 {

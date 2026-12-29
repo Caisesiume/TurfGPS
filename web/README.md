@@ -18,9 +18,11 @@ Before you confirm a warned route, the map shows the crossings alongside this wa
 
 On an editable route, select a zone and choose **Suggest another**. This removes the zone and tries to add a checked replacement within the time ceiling. If none fits, the route has one fewer zone. The drive and other visits stay fixed. Compare routes first, as the first change keeps only the selected route.
 
-Rejected zones stay excluded during review. **Undo** restores the last selection and its exclusions. If the review expires, plan again. Uncertain reserves are unavailable. A suggestion never confirms access or places a stop for you.
+Rejected zones stay excluded during review. **Undo** restores the last selection and its exclusions. Uncertain reserves are unavailable. A suggestion never confirms access or places a stop for you.
 
-The browser requests review automatically. [Server sessions](../docs/DEPLOYMENT.md) are disabled by default. Routes without review support still show the report.
+The browser requests review automatically. If a route has no editable session, you can still view the report.
+
+The server keeps unconfirmed reviews in memory only. By default, you have 30 minutes from the start of review or your last successful edit, including **Undo**. If the review expires or the service restarts, plan again. There is no saved draft.
 
 ## Place or move your own stop
 

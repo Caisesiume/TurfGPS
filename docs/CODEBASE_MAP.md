@@ -339,7 +339,12 @@ roads and access evidence are synthetic. No external services are used.
 both `application/vnd.turfgps.route+json` and `application/vnd.turfgps.review+json`
 in `Accept`. The optional `review` object supplies a token, revision and a
 `routes` array of editability flags in report order.
-Without a session the map remains viewable.
+Without a session or for a noneditable route, the report remains read-only.
+
+`service/cmd/turfgps/terrain.go` supplies the default 30-minute idle period
+or a positive `TURFGPS_REVIEW_IDLE_TIMEOUT` override. The in-memory store
+starts the period at creation and renews it only on successful edits,
+including undo. A service restart loses unconfirmed reviews.
 
 `web/src/zoneReview.ts` posts JSON to `/recommendations/review` with the same
 `Accept`, the current `token` and `revision`, zero-based `route`, and either
