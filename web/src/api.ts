@@ -8,6 +8,10 @@ import { journeyRequest, type Input } from './journey'
 // fails a Vercel build and otherwise falls back to the local service. So the
 // output stays static files and nothing is looked up at runtime.
 export const apiBaseUrl: string = import.meta.env.VITE_API_BASE_URL
+export const recommendationHeaders = {
+  'Content-Type': 'application/json',
+  Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json',
+}
 
 // Convert decimal minutes without rounding through a JS floating-point number.
 export function seconds(minutes: string) {
@@ -44,10 +48,7 @@ export async function fetchRecommendations(journey: RecommendationJourney, minut
   })
   const response = await fetch(`${apiBaseUrl}/recommendations`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/vnd.turfgps.route+json, application/json',
-    },
+    headers: recommendationHeaders,
     body: `${fields.slice(0, -1)},"additional_time_seconds":${budget}}`,
     signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
   })

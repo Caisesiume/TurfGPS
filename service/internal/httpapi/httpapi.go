@@ -47,9 +47,16 @@ type Option func(*options)
 
 type options struct {
 	recommendations OpenRecommendations
+	reviewLifetime  time.Duration
 	planner         *planner.Planner
 	planTimeout     time.Duration
 	logger          *slog.Logger
+}
+
+// WithReviewLifetime enables in-memory review for clients requesting it.
+// Without a positive idle timeout the service only returns read-only reports.
+func WithReviewLifetime(d time.Duration) Option {
+	return func(o *options) { o.reviewLifetime = d }
 }
 
 // WithPlanner has `POST /journeys` plan through p. Without it, or with a nil
@@ -102,7 +109,9 @@ func NewMux(opts ...Option) *http.ServeMux {
 
 	mux.HandleFunc("GET /{$}", root)
 	mux.HandleFunc("POST /journeys", planJourney(o.planner, o.planTimeout, o.logger))
-	mux.HandleFunc("POST /recommendations", recommendations(o.recommendations, o.planTimeout))
+	reviews := newReviewStore(o.reviewLifetime)
+	mux.HandleFunc("POST /recommendations", recommendations(o.recommendations, o.planTimeout, reviews))
+	mux.HandleFunc("POST /recommendations/review", reviewHandler(reviews, o.planTimeout))
 
 	return mux
 }

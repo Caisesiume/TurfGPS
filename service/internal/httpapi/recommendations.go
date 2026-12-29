@@ -87,10 +87,14 @@ var ErrOrderRequired = errors.New("attribute_order is required")
 
 var errWarning = errors.New("stop reports cannot convey private route warnings")
 
-func (s RecommendationSession) report(ctx context.Context, req planner.Request, header http.Header) ([]byte, error) {
+func (s RecommendationSession) report(ctx context.Context, req planner.Request, header http.Header, reviews *reviewStore) ([]byte, error) {
 	var out bytes.Buffer
 	view := s.Notices
-	view.Show = recommendationReport(&out, header, len(req.PlacedStops))
+	placed := len(req.PlacedStops)
+	view.Show = recommendationReport(&out, header, placed)
+	if acceptsReview(header) {
+		view.Show = startReview(&out, placed, reviews)
+	}
 	if err := s.Planner.PresentRankedRecommendations(ctx, req, s.Choose, s.Evaluate, s.Ranking, view); err != nil {
 		return nil, err
 	}
@@ -114,18 +118,27 @@ func safeReport(out *bytes.Buffer) func(context.Context, []planner.PresentedAlte
 // Require an explicit media range. Wildcards and ordinary JSON clients
 // must continue to receive the location-free report.
 func recommendationReport(out *bytes.Buffer, header http.Header, placed int) func(context.Context, []planner.PresentedAlternative, string) error {
+	if explicitlyAccepts(header, routeMedia) {
+		return mappedReport(out, placed)
+	}
+	return safeReport(out)
+}
+
+const routeMedia = "application/vnd.turfgps.route+json"
+
+func explicitlyAccepts(header http.Header, media string) bool {
 	for _, line := range header.Values("Accept") {
 		// A quoted parameter can contain commas, so do not split it.
 		if strings.ContainsRune(line, '"') {
 			continue
 		}
 		for item := range strings.SplitSeq(line, ",") {
-			if strings.EqualFold(strings.TrimSpace(item), "application/vnd.turfgps.route+json") {
-				return mappedReport(out, placed)
+			if strings.EqualFold(strings.TrimSpace(item), media) {
+				return true
 			}
 		}
 	}
-	return safeReport(out)
+	return false
 }
 
 type recommendationLeg struct {
@@ -193,42 +206,50 @@ func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone, placed 
 // attaching geometry. Keep every notice field, including exact time strings.
 func mappedReport(out *bytes.Buffer, placed int) func(context.Context, []planner.PresentedAlternative, string) error {
 	return func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
-		var plain bytes.Buffer
-		if err := safeReport(&plain)(ctx, offers, notice); err != nil {
-			return err
-		}
-		var report map[string]any
-		dec := json.NewDecoder(&plain)
-		dec.UseNumber()
-		if err := dec.Decode(&report); err != nil {
-			return err
-		}
-		info, ok := report["routeInfo"].([]any)
-		if !ok || len(info) != len(offers) {
-			return errRouteMap
-		}
-		for i, offer := range offers {
-			zones, err := offer.MapZones()
-			if err != nil {
-				return err
-			}
-			route, ok := info[i].(map[string]any)
-			if !ok {
-				return errRouteMap
-			}
-			route["map"], err = encodeRecommendationMap(offer.Journey, zones, placed)
-			if err != nil {
-				return err
-			}
-		}
-		if err := ctx.Err(); err != nil {
+		report, err := buildMappedReport(ctx, offers, notice, placed)
+		if err != nil {
 			return err
 		}
 		return json.NewEncoder(out).Encode(report)
 	}
 }
 
-func recommendations(open OpenRecommendations, timeout time.Duration) http.HandlerFunc {
+func buildMappedReport(ctx context.Context, offers []planner.PresentedAlternative, notice string, placed int) (map[string]any, error) {
+	var plain bytes.Buffer
+	if err := safeReport(&plain)(ctx, offers, notice); err != nil {
+		return nil, err
+	}
+	var report map[string]any
+	dec := json.NewDecoder(&plain)
+	dec.UseNumber()
+	if err := dec.Decode(&report); err != nil {
+		return nil, err
+	}
+	info, ok := report["routeInfo"].([]any)
+	if !ok || len(info) != len(offers) {
+		return nil, errRouteMap
+	}
+	for i, offer := range offers {
+		zones, err := offer.MapZones()
+		if err != nil {
+			return nil, err
+		}
+		route, ok := info[i].(map[string]any)
+		if !ok {
+			return nil, errRouteMap
+		}
+		route["map"], err = encodeRecommendationMap(offer.Journey, zones, placed)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return report, nil
+}
+
+func recommendations(open OpenRecommendations, timeout time.Duration, reviews *reviewStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		const unavailable = "recommendations are unavailable"
@@ -267,7 +288,7 @@ func recommendations(open OpenRecommendations, timeout time.Duration) http.Handl
 		var body []byte
 		ready := err == nil && session.Planner != nil && session.Evaluate != nil && session.Ranking.Valid()
 		if ready && ctx.Err() == nil {
-			body, err = session.report(ctx, req, r.Header)
+			body, err = session.report(ctx, req, r.Header, reviews)
 		}
 		switch {
 		case ctx.Err() != nil:

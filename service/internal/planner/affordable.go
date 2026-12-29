@@ -24,7 +24,7 @@ func independentCandidates(candidates []DetourCandidate) []DetourCandidate {
 
 // FR-042. A single stop leaves its checked drive unchanged. Find the
 // cheapest whole-journey addition, retaining road and visit order on ties.
-func (b timeBudget) assessWithFallback(ctx context.Context, all []Alternative, roads []Promotion, originals [][]DetourCandidate, value ZoneValue) ([]TimeAssessment, error) {
+func (b timeBudget) assessWithFallback(ctx context.Context, all []Alternative, pools []reviewPool, originals [][]DetourCandidate, value ZoneValue) ([]TimeAssessment, error) {
 	full, err := b.assess(ctx, all)
 	if err != nil {
 		return nil, err
@@ -48,7 +48,7 @@ func (b timeBudget) assessWithFallback(ctx context.Context, all []Alternative, r
 		}
 		stops := a.Alternative.Stops
 		if originals[i] != nil {
-			base := DetourBase{road: &roads[i]}
+			base := DetourBase{road: pools[i].base.road}
 			singles, err := base.admittedStops(originals[i])
 			if err != nil {
 				return nil, err

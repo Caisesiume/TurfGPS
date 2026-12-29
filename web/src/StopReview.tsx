@@ -11,7 +11,15 @@ export type RouteGeometry = {
 
 type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
 type RouteInfo = { stretch: boolean; gain?: number[]; zoneDataStale?: boolean; additionalTimeSeconds?: string; map?: RouteGeometry }
-export type Report = { routes: StopNotice[][]; routeInfo?: RouteInfo[]; candidateLimitNotice: string }
+export type Review = {
+  token: string
+  revision: number
+  routes: boolean[]
+  removed: number
+  suggested: number
+  canUndo: boolean
+}
+export type Report = { routes: StopNotice[][]; routeInfo?: RouteInfo[]; candidateLimitNotice: string; review?: Review }
 
 function validSeconds(value: unknown) {
   if (typeof value !== 'string' || value === '-0') return false
@@ -84,12 +92,21 @@ function validPoint(value: unknown): value is Point {
   return exactFields(value, 'latitude', 'longitude') && coordinates(value)
 }
 
-function validMap(value: unknown, visits: StopNotice[], request?: ReturnType<typeof journeyRequest>) {
-  if (!exactFields(value, 'legs', 'zones', ...(request ? ['locations', 'placed_stop_indices'] : []))) return false
-  request?.checkEcho(value.locations, value.placed_stop_indices)
+type PlacementEcho = Pick<ReturnType<typeof journeyRequest>, 'locations' | 'indices'>
+
+function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho) {
+  if (!exactFields(value, 'legs', 'zones', ...(placed ? ['locations', 'placed_stop_indices'] : []))) return false
   const { legs, zones } = value
   if (!Array.isArray(zones) || !Array.isArray(legs) || !legs.length) return false
-  if (request && legs.length !== request.locations.length - 1) return false
+  if (placed) {
+    const { locations, placed_stop_indices: indices } = value
+    if (legs.length !== placed.locations.length - 1 ||
+      !Array.isArray(locations) || locations.length !== placed.locations.length ||
+      !locations.every((p, i) => validPoint(p) && p.latitude === placed.locations[i]!.latitude &&
+        p.longitude === placed.locations[i]!.longitude) ||
+      !Array.isArray(indices) || indices.length !== placed.indices.length ||
+      !indices.every((n, i) => n === placed.indices[i])) return false
+  }
   if (!legs.every((leg: unknown) => exactFields(leg, 'shape') && Array.isArray(leg.shape) &&
     leg.shape.length >= 2 && leg.shape.every(validPoint))) return false
 
@@ -111,28 +128,54 @@ function validMap(value: unknown, visits: StopNotice[], request?: ReturnType<typ
 
 // Count members outside JSON strings so escaped duplicate keys cannot hide a
 // conflicting echo. Unlike journey data, notices and zone names may contain colons.
-function decodePlacedReport(text: string) {
+function decodeServiceReport(text: string, placed: boolean) {
   let members = 0
-  const nonInteger = new WeakSet<unknown[]>()
+  let invalidInteger = false
   const report = JSON.parse(text, function (this: unknown, key, value: unknown, context?: { source?: string }) {
     if (value && typeof value === 'object' && !Array.isArray(value)) members += Object.keys(value).length
-    if (Array.isArray(this) && typeof value === 'number' && !/^\d+$/.test(context?.source ?? '')) {
-      nonInteger.add(this)
-    }
-    if (key === 'placed_stop_indices' && Array.isArray(value) && nonInteger.has(value)) {
-      throw new Error('Invalid placement index')
+    if (typeof value === 'number' && (Array.isArray(this) || ['revision', 'removed', 'suggested', 'id', 'zone'].includes(key)) &&
+      !/^\d+$/.test(context?.source ?? '')) {
+      invalidInteger = true
     }
     return value
   })
   if (members !== text.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length - 1) throw new Error('Duplicate field')
+  if (invalidInteger && (placed || report?.review !== undefined)) throw new Error('Invalid report integer')
   return report
+}
+
+function validReview(report: Report, edit: boolean) {
+  const review = report.review
+  if (!exactFields(review, 'token', 'revision', 'routes', 'removed', 'suggested', 'canUndo')) return false
+  const { token, revision, routes, removed, suggested, canUndo } = review
+  // The final base64url digit of a 32-byte token has two zero padding bits.
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(token) ||
+    !Number.isSafeInteger(revision) || !Array.isArray(routes) || !routes.length ||
+    routes.length !== report.routes.length || !routes.every(flag => typeof flag === 'boolean') ||
+    ![removed, suggested].every(id => Number.isInteger(id) && id >= 0 && id <= 2147483647) ||
+    canUndo !== (removed > 0) || (!canUndo && suggested !== 0)) return false
+  if (edit ? revision <= 0 || routes.length !== 1 || !routes[0] : revision !== 0 || canUndo) return false
+  return report.routeInfo?.every(info => {
+    if (!info.map || info.additionalTimeSeconds === undefined) return false
+    const ids = new Set(info.map.zones.map(zone => zone.id))
+    return ids.size === info.map.zones.length && info.map.zones.every(zone => zone.id <= 2147483647) &&
+      !ids.has(removed) && (!suggested || ids.has(suggested))
+  })
 }
 
 export function parse(text: string, source: 'file' | 'service' = 'file', input?: Input) {
   const request = source === 'service' && input && input.placements !== undefined
     ? journeyRequest(input) : undefined
-  const placed = request?.indices.length ? request : undefined
-  const report: Partial<Report> | null = placed ? decodePlacedReport(text) : JSON.parse(text)
+  return readReport(text, source, request?.indices.length ? request : undefined)
+}
+
+export function parseReviewEdit(text: string, previous: RouteGeometry) {
+  const placed = previous.locations && { locations: previous.locations, indices: previous.placed_stop_indices! }
+  return readReport(text, 'service', placed, true)
+}
+
+function readReport(text: string, source: 'file' | 'service', placed?: PlacementEcho, edit = false) {
+  const report: Partial<Report> | null = source === 'service' ? decodeServiceReport(text, !!placed) : JSON.parse(text)
   if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
     (report.candidateLimitNotice !== '' && (!report.candidateLimitNotice.trim() || /\p{Number}/u.test(report.candidateLimitNotice))) ||
     !report.routes.every(route => Array.isArray(route) && route.every(validVisit)) ||
@@ -145,12 +188,14 @@ export function parse(text: string, source: 'file' | 'service' = 'file', input?:
     throw new Error('Unsupported report')
   }
   const data = report as Report
+  if (source === 'file') delete data.review
   if (placed && !data.routeInfo?.length) throw new Error('Missing route map')
   if (source === 'service' && data.routeInfo && (placed || data.routeInfo.some(info => info.map !== undefined))) {
     if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed))) {
       throw new Error('Invalid route map')
     }
   }
+  if ((edit || data.review !== undefined) && !validReview(data, edit)) throw new Error('Invalid review')
   return { ...data, source, reasons: explanations(data, source) }
 }
 

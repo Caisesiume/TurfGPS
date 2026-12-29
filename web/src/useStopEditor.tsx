@@ -52,12 +52,13 @@ export type StopEditor = ReturnType<typeof useStopEditor>
 
 export default function useStopEditor(trip: Trip, report?: Report) {
   const [result, setResult] = useState<Result>()
+  const [reviewPoints, setReviewPoints] = useState<Point[]>([])
   const [draft, setDraft] = useState<Draft>()
   const [status, setStatus] = useState<'idle' | 'pending' | 'private' | 'failed'>('idle')
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
   const stops = result?.placements ?? []
-  const uncertain = result?.evidence ?? uncertainPoints(report)
+  const uncertain = [...(result?.evidence ?? uncertainPoints(report)), ...reviewPoints]
   const unsure = (p: Point) => uncertain.some(q => q.latitude === p.latitude && q.longitude === p.longitude)
   const moving = draft?.moving
   const choices = slots(trip, stops, moving)
@@ -95,6 +96,7 @@ export default function useStopEditor(trip: Trip, report?: Report) {
         if (!fresh.routeInfo?.length || fresh.routeInfo.some(info => !info.map)) throw new Error('Missing map')
         const evidence = [...uncertain, ...uncertainPoints(fresh).filter(p => !unsure(p))]
         setResult({ report: fresh, placements, evidence, revision })
+        setReviewPoints([])
       } else {
         const journey = await fetchJourney(input, controller.signal, trip.minutes)
         if (controller.signal.aborted) return
@@ -110,6 +112,12 @@ export default function useStopEditor(trip: Trip, report?: Report) {
   const uncertainStops = stops.flatMap((s, i) => unsure(s.at) ? ['Your stop ' + (i + 1)] : [])
   return {
     result,
+    // Keep the original warning even after another suggestion or undo.
+    // A warning is evidence about a car point, never a request to stop.
+    rememberReview(next: Report) {
+      const added = uncertainPoints(next).filter(p => !unsure(p))
+      if (added.length) setReviewPoints(points => [...points, ...added])
+    },
     revision: result?.revision ?? 0,
     cancel,
     editing: !!draft,

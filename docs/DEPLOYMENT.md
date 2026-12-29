@@ -245,6 +245,16 @@ source metadata and attribution separately. This does not select a
 collection for routing or qualify a terrain profile. No automatic download,
 scheduled refresh, production database apply or garbage collection occurs.
 
+**Optional zone review (#276).** Leave `TURFGPS_REVIEW_IDLE_TIMEOUT` unset
+pending the Owner's choice of idle period. This disables review sessions
+by default. To enable them with live recommendations, set a positive Go
+duration. Empty, invalid or nonpositive values fail startup.
+
+Each process holds up to 32 reviews in memory. Creation and each successful
+edit (including undo) start a fresh idle period. Restarting loses sessions.
+When disabled or full, the service still returns mapped reports without
+a review token. See the [client contract](CODEBASE_MAP.md#zone-review-276).
+
 **Live recommendations (#461).** Leave the stop reviews, timing settings
 and ranking weights unset to keep `POST /recommendations` disabled (503).
 To enable reports, configure the job store, Valhalla and tile identity,

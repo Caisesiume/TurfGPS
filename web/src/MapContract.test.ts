@@ -24,7 +24,7 @@ test('requests route JSON and never retries a private crossing as notice-only', 
   expect(request).toHaveBeenCalledTimes(1)
   const [url, init] = request.mock.calls[0]!
   expect(url).toBe(apiBaseUrl + '/recommendations')
-  expect(new Headers(init.headers).get('Accept')).toBe('application/vnd.turfgps.route+json, application/json')
+  expect(new Headers(init.headers).get('Accept')).toBe('application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json')
 })
 
 test('keeps ordered shared walks, empty routes and notice-only fallbacks', () => {
@@ -110,4 +110,24 @@ test('rejects missing maps, duplicate fields and non-integer wire tokens for pla
     body.replace('"placed_stop_indices"', '"placed_stop_indices":[],"placed_stop_indices"'),
     ...['1.0', '1e0', '1.00000000000000001'].map(n => body.replace('[1,3]', '[' + n + ',3]')),
   ]) expect(() => parse(text, 'service', input)).toThrow()
+})
+
+test('only initial mapped service reports admit unambiguous review metadata', () => {
+  const review = { token: 'A'.repeat(43), revision: 0, routes: [true], removed: 0, suggested: 0, canUndo: false }
+  const body = (value: unknown, map: unknown = { legs, zones }) =>
+    JSON.stringify({ ...JSON.parse(report(map)), review: value })
+  expect(parse(body(review), 'service').review).toEqual(review)
+  expect(parse(body(review)).review).toBeUndefined()
+  for (const change of [
+    { token: 'A'.repeat(42) }, { token: 'A'.repeat(42) + '=' }, { revision: 1 }, { revision: undefined },
+    { routes: [] }, { routes: [1] }, { routes: [true, false] }, { canUndo: true }, { removed: 7 },
+    { suggested: 3 }, { extra: 1 },
+  ]) expect(() => parse(body({ ...review, ...change }), 'service')).toThrow()
+  for (const text of [
+    body(null), body(review, null), body(review).replace('"review"', '"rev\\u0069ew":null,"review"'),
+    body(review).replace('"revision"', '"revis\\u0069on":1,"revision"'),
+    body(review).replace('"revision":0', '"revision":0.0'),
+    body(review).replace('"zone":7', '"zone":7.0000000000000001'),
+    body(review).replaceAll('"id":5', '"id":7').replace('"zone":5', '"zone":7'),
+  ]) expect(() => parse(text, 'service')).toThrow()
 })

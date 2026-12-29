@@ -86,7 +86,10 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	pools := make([]reviewPool, len(batch))
 	originals := make([][]DetourCandidate, len(batch))
 	alternatives, err := p.buildAlternatives(ctx, load, bases, func(ctx context.Context, i int, _ Journey) ([]Stop, error) {
-		base := DetourBase{planner: p, load: load, road: &batch[i], selecting: true}
+		// A review can outlive the solve. Keep only this promotion, without
+		// pinning the backing array and every other road until expiry.
+		road := batch[i]
+		base := DetourBase{planner: p, load: load, road: &road, selecting: true}
 		candidates, err := evaluate(ctx, base)
 		if err != nil {
 			return nil, err
@@ -104,7 +107,8 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	if err != nil {
 		return err
 	}
-	assessed, err := budget.assessWithFallback(ctx, alternatives, batch, originals, value)
+	value = rememberReviewValues(value)
+	assessed, err := budget.assessWithFallback(ctx, alternatives, pools, originals, value)
 	if err != nil {
 		return err
 	}
@@ -112,49 +116,70 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 	if err != nil {
 		return err
 	}
-	return view.showWithReview(ctx, result, notice, batch, pools)
+	return view.showWithReview(ctx, result, notice, batch, pools, budget, value)
 }
 
 // Only surviving visits need copy. Even the same zone on another road
 // can have a different approach. Prepare every notice before calling Show.
 func (view RecommendationView) showOffers(ctx context.Context, result []Alternative, notice string, roads ...Promotion) error {
-	return view.showWithReview(ctx, result, notice, roads, nil)
+	return view.showWithReview(ctx, result, notice, roads, nil, timeBudget{}, nil)
 }
 
-func (view RecommendationView) showWithReview(ctx context.Context, result []Alternative, notice string, roads []Promotion, pools []reviewPool) error {
+func (view RecommendationView) showWithReview(ctx context.Context, result []Alternative, notice string, roads []Promotion, pools []reviewPool, budget timeBudget, value ZoneValue) error {
 	presented := make([]PresentedAlternative, len(result))
+	var review *reviewIndex
 	for i, a := range result {
-		stops := make([]PresentedStop, len(a.Stops))
 		promoted := promotedMapZones(a.Base, roads)
-		for j, s := range a.Stops {
-			var notices []string
-			if s.Uncertainty.StoppingUnverified {
-				notices = append(notices, "We’re unsure whether you can stop here.")
-			}
-			if s.Uncertainty.UnmappedApproach {
-				if strings.TrimSpace(view.UnmappedApproachNotice) == "" {
-					return errors.New("missing unmapped approach notice")
-				}
-				notices = append(notices, view.UnmappedApproachNotice)
-			}
-			if s.Uncertainty.IncompleteProfile {
-				if strings.TrimSpace(view.IncompleteProfileNotice) == "" {
-					return errors.New("missing incomplete profile notice")
-				}
-				notices = append(notices, view.IncompleteProfileNotice)
-			}
-			stops[j] = PresentedStop{Stop: s, AccessNotices: notices, mapZones: promoted.forStop(s)}
+		report, err := view.present(a, promoted)
+		if err != nil {
+			return err
 		}
-		presented[i] = PresentedAlternative{
-			JourneyTotal: a.JourneyTotal, Stretch: a.Stretch, Gain: a.Gain,
-			Journey: a.Journey, Stops: stops, Base: a.Base,
-			review: indexReview(a, pools),
+		report.review = indexReview(a, pools)
+		if r := report.review; r != nil {
+			review = r
+			r.bindTerms(ctx, a, roads, budget, value, promoted, view)
+		}
+		presented[i] = report
+	}
+	// Binding may have looked up additional singleton values on this load.
+	if review != nil {
+		b := review.base
+		if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
+			return err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return view.Show(ctx, presented, notice)
+}
+
+func (view RecommendationView) present(a Alternative, promoted promotedZones) (PresentedAlternative, error) {
+	stops := make([]PresentedStop, len(a.Stops))
+
+	for j, s := range a.Stops {
+		var notices []string
+		if s.Uncertainty.StoppingUnverified {
+			notices = append(notices, "We’re unsure whether you can stop here.")
+		}
+		if s.Uncertainty.UnmappedApproach {
+			if strings.TrimSpace(view.UnmappedApproachNotice) == "" {
+				return PresentedAlternative{}, errors.New("missing unmapped approach notice")
+			}
+			notices = append(notices, view.UnmappedApproachNotice)
+		}
+		if s.Uncertainty.IncompleteProfile {
+			if strings.TrimSpace(view.IncompleteProfileNotice) == "" {
+				return PresentedAlternative{}, errors.New("missing incomplete profile notice")
+			}
+			notices = append(notices, view.IncompleteProfileNotice)
+		}
+		stops[j] = PresentedStop{Stop: s, AccessNotices: notices, mapZones: promoted.forStop(s)}
+	}
+	return PresentedAlternative{
+		JourneyTotal: a.JourneyTotal, Stretch: a.Stretch, Gain: a.Gain,
+		Journey: a.Journey, Stops: stops, Base: a.Base,
+	}, nil
 }
 
 // FR-084. Only positive access classifications from this exact road

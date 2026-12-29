@@ -1,0 +1,141 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/planner"
+)
+
+var (
+	errReviewCapacity = errors.New("review store full")
+	errReviewExpired  = errors.New("review expired")
+	errReviewConflict = errors.New("review revision conflict")
+)
+
+// Bound retained plans and their expiry timers together.
+const maxReviewSessions = 32
+
+type reviewState struct {
+	routes []*planner.ZoneReview
+	notice string
+	placed int
+}
+
+func (state reviewState) clone() reviewState {
+	// ZoneReview is immutable. Only the slice belongs to the caller.
+	state.routes = slices.Clone(state.routes)
+	return state
+}
+
+type reviewSession struct {
+	state    reviewState
+	revision int
+	expires  time.Time
+	timer    *time.Timer
+}
+
+type reviewStore struct {
+	mu       sync.Mutex
+	sessions map[string]*reviewSession
+	ttl      time.Duration
+}
+
+func newReviewStore(ttl time.Duration) *reviewStore {
+	return &reviewStore{sessions: make(map[string]*reviewSession), ttl: ttl}
+}
+
+func (s *reviewStore) start(ctx context.Context, state reviewState) (string, error) {
+	var raw [32]byte
+	rand.Read(raw[:])
+	token := base64.RawURLEncoding.EncodeToString(raw[:])
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if s.ttl <= 0 {
+		return "", errReviewExpired
+	}
+	if len(s.sessions) >= maxReviewSessions {
+		now := time.Now()
+		for key, session := range s.sessions {
+			if !now.Before(session.expires) {
+				session.timer.Stop()
+				delete(s.sessions, key)
+			}
+		}
+		if len(s.sessions) >= maxReviewSessions {
+			return "", errReviewCapacity
+		}
+	}
+	s.store(token, 0, state)
+	return token, nil
+}
+
+// Caller holds mu. Each committed revision owns a fresh idle deadline.
+func (s *reviewStore) store(token string, revision int, state reviewState) {
+	session := &reviewSession{state: state.clone(), revision: revision, expires: time.Now().Add(s.ttl)}
+	s.sessions[token] = session
+	session.timer = time.AfterFunc(s.ttl, func() { s.expire(token, session) })
+}
+
+func (s *reviewStore) expire(token string, session *reviewSession) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Stop cannot recall an old callback already waiting for mu.
+	if s.sessions[token] == session {
+		delete(s.sessions, token)
+	}
+}
+
+// Caller holds mu. Check the deadline even if the timer hasn't run yet.
+func (s *reviewStore) current(ctx context.Context, token string, revision int) (*reviewSession, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	session := s.sessions[token]
+	if session == nil || !time.Now().Before(session.expires) {
+		return nil, errReviewExpired
+	}
+	if session.revision != revision {
+		return nil, errReviewConflict
+	}
+	return session, nil
+}
+
+func (s *reviewStore) update(ctx context.Context, token string, revision int, edit func(reviewState) (reviewState, []byte, error)) ([]byte, error) {
+	s.mu.Lock()
+	session, err := s.current(ctx, token, revision)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	snapshot := session.state.clone()
+	s.mu.Unlock()
+
+	// Planner checks may block. Only publish if the same revision is still current.
+	next, data, err := edit(snapshot)
+	if err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, err := s.current(ctx, token, revision)
+	if err != nil {
+		return nil, err
+	}
+	if current != session {
+		return nil, errReviewExpired
+	}
+	session.timer.Stop()
+	s.store(token, revision+1, next)
+	return data, nil
+}
