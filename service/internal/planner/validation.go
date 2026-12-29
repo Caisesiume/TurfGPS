@@ -187,6 +187,18 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	}
 	stop.Time += walk
 	stop.network = checks.network
+	stop.verified = nil
+	if s := checks.routeOffers; s != nil && s.route.ordinary != nil {
+		if visits := s.visits[stop.At]; len(visits) == 1 && s.route.Legs[visits[0].leg].Warned {
+			v := visits[0]
+			index := v.vertex
+			for _, leg := range s.route.Legs[:v.leg] {
+				index += len(leg.Shape)
+			}
+			stop.routeVertex = &index
+			stop.verified = &warnedVisit{drive: s.route.ordinary, visit: v, zone: stop.Zone, network: stop.network}
+		}
+	}
 	stop.access = required
 	stop.walk = c.walk
 	estimate, err := NewAccessEstimate(stop, level)

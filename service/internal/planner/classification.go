@@ -154,7 +154,8 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks,
 			return err
 		}
 		if checks.routeOffers != nil {
-			checks.selectOffer = checks.routeOffers.atVisit(pos.At, index).selectOffer
+			checks.routeOffers = checks.routeOffers.atVisit(pos.At, index)
+			checks.selectOffer = checks.routeOffers.selectOffer
 		}
 		if err := c.checkPosition(ctx, checks, *pos, nil); err != nil {
 			return err

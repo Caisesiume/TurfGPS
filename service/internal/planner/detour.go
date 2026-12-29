@@ -86,10 +86,11 @@ func (b DetourBase) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]
 		checks.Walk = b.routedWalk(checks.walkTerrain, checks.approaches)
 		checks.routeWalks = false
 	}
-	if checks.routeServices {
+	if checks.routeServices || b.selecting {
 		checks.routeOffers = b.roadOffers()
-	} else if b.selecting {
-		checks.selectOffer = b.roadOffers().selectOffer
+		if !checks.routeServices {
+			checks.selectOffer = checks.routeOffers.selectOffer
+		}
 	}
 	candidates, err := b.Promotion().ClassifyAccess(ctx, checks)
 	if err != nil {

@@ -1134,14 +1134,32 @@ Every car leg, before the planner accepts it:
 
 ### Proving stops along a warned leg (#300)
 
-**Today.** #271 proves a warning between user locations. In
-`planner/stopoffer.go`, `selectOffer` can verify a visit already on that
-checked road, with no extra traversal. That does not prove a new route.
+**Visits on the exact leg.** #271 proves a warning between user locations.
+For a stop relying on that warning, first establish that the drive is the
+leg the planner chose between those locations without stops. Two promoted
+routes can reach the same vertex on the same exit way through different
+gates. Only the no-stop choice supports this proof (AC12).
+
+Within that leg, classification, selection and review bind a discovered
+stop to the exact visit in drive order (#517). A second pass over the same
+point on the same way cannot borrow the first pass's warning. Visiting
+those vertices in order leaves every road traversal and barrier passage
+unchanged.
+
+**New driving legs.** The exact visits establish no turn into a car park.
 `DetourBase.DetourCost` calls `PlanLeg` separately for arrival and departure.
 Neither call sees all the stops or how often they pass the same gate.
 An end the system chose still gets no run and cannot cause a warning.
-The following design for FR-129 is proposed. It grants no new offer,
-placement, discovery or routing permission.
+
+With explicit graph evidence, `warnedParkingGraph.provesBound` checks
+the combined FR-129 bound. It applies `allowed` separately to each drive
+using only its incident stops, then `withinWarnedBound` compares the
+remaining directed intervals and all gate passages across the drives.
+The tests supply the evidence. Neither the route shape nor the displayed
+warning stretches establish source segments, legal transitions or parking
+containment. The design below describes how to obtain that evidence and
+apply the check. It grants no new offer, placement, discovery or routing
+permission.
 
 **One decision per pair (RD-079, RD-080).** Give the planner an internal
 operation taking two consecutive user-entered occurrences, the checked
