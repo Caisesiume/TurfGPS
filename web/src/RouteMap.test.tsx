@@ -125,6 +125,80 @@ test('placed stop buttons never share a target with each other or a zone when sp
   expect(targets.length).toBeLessThan(21)
 })
 
+function markerMap(placing: boolean) {
+  const review = vi.fn(), pick = vi.fn()
+  const zones = [{ id: 8, name: 'Quay', ...end, stop: via }]
+  const props = { journey, zones, onZone: review }
+  const { rerender } = render(<RouteMap {...props} onPick={placing ? pick : undefined} />)
+  const marker = screen.getByRole('button', { name: 'Zone 1, Quay' })
+  const map = screen.getByRole('img', { name: /^Driving route/ })
+  const finger = { pointerType: 'touch', pointerId: 1, clientX: parseFloat(marker.style.left), clientY: parseFloat(marker.style.top) }
+  const switchMode = () => rerender(<RouteMap {...props} onPick={placing ? undefined : pick} />)
+  return { marker, map, finger, review, pick, switchMode }
+}
+
+test.each([false, true])('marker drag pans without activating and the next tap works (placing %s)', placing => {
+  const { marker, finger, review, pick } = markerMap(placing)
+  const x = () => points('Leg 1')[0]![0]!
+  const before = x()
+  const moved = { ...finger, clientX: finger.clientX - 40 }
+  fireEvent.pointerDown(marker, finger)
+  fireEvent.pointerMove(marker, moved)
+  fireEvent.pointerUp(marker, moved)
+  fireEvent.click(marker, { detail: 1 })
+  expect(x()).toBeCloseTo(before - 40)
+  expect(review).not.toHaveBeenCalled()
+  expect(pick).not.toHaveBeenCalled()
+
+  fireEvent.pointerDown(marker, moved)
+  fireEvent.pointerUp(marker, moved)
+  fireEvent.click(marker, { detail: 1 })
+  expect(review.mock.calls).toEqual(placing ? [] : [[0]])
+  expect(pick.mock.calls).toEqual(placing ? [[via]] : [])
+})
+
+test.each([false, true])('pinching from a marker to the map zooms without activating (placing %s)', placing => {
+  const { marker, map, finger, review, pick } = markerMap(placing)
+  const span = () => {
+    const leg = points('Leg 1')
+    return leg[2]![0]! - leg[0]![0]!
+  }
+  const before = span()
+  const second = { ...finger, pointerId: 2, clientX: finger.clientX - 60 }
+  const moved = { ...second, clientX: finger.clientX - 120 }
+  fireEvent.pointerDown(marker, finger)
+  fireEvent.pointerDown(map, second)
+  fireEvent.pointerMove(map, moved)
+  fireEvent.pointerUp(marker, finger)
+  fireEvent.click(marker, { detail: 1 })
+  fireEvent.pointerUp(map, moved)
+  expect(span()).toBeCloseTo(before * 2)
+  expect(review).not.toHaveBeenCalled()
+  expect(pick).not.toHaveBeenCalled()
+})
+
+test.each([false, true])('a cancelled marker touch suppresses the follow-up click (placing %s)', placing => {
+  const { marker, finger, review, pick } = markerMap(placing)
+  fireEvent.pointerDown(marker, finger)
+  fireEvent.pointerCancel(marker, finger)
+  fireEvent.click(marker, { detail: 1 })
+  expect(review).not.toHaveBeenCalled()
+  expect(pick).not.toHaveBeenCalled()
+})
+
+test.each([false, true])('changing placement cancels a held marker but allows keyboard activation (placing %s)', placing => {
+  const { marker, finger, review, pick, switchMode } = markerMap(placing)
+  fireEvent.pointerDown(marker, finger)
+  switchMode()
+  fireEvent.pointerUp(marker, finger)
+  fireEvent.click(marker, { detail: 1 })
+  expect(review).not.toHaveBeenCalled()
+  expect(pick).not.toHaveBeenCalled()
+  fireEvent.click(marker, { detail: 0 })
+  expect(review.mock.calls).toEqual(placing ? [[0]] : [])
+  expect(pick.mock.calls).toEqual(placing ? [] : [[via]])
+})
+
 test('separates placed stops, vias and a zone with a shared car stop', () => {
   const locations = [start, via, end, via, start]
   const drive = { ...journey, locations, placed_stop_indices: [1, 3],
