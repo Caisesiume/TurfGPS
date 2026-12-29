@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
 	"github.com/Caisesiume/TurfGPS/service/internal/elevation"
@@ -86,7 +88,23 @@ func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, stops *
 		in.Checks.Walking.Threshold = threshold
 		return in, nil
 	})
-	return newHandler(lookup, httpapi.WithPlanner(plans), httpapi.WithRecommendations(open))
+	idle, err := reviewIdleTimeout(lookup)
+	if err != nil {
+		return nil, err
+	}
+	return newHandler(lookup, httpapi.WithPlanner(plans), httpapi.WithRecommendations(open), httpapi.WithReviewLifetime(idle))
+}
+
+func reviewIdleTimeout(lookup config.LookupFunc) (time.Duration, error) {
+	raw, configured := lookup("TURFGPS_REVIEW_IDLE_TIMEOUT")
+	if !configured {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || d <= 0 {
+		return 0, errors.New("TURFGPS_REVIEW_IDLE_TIMEOUT requires a positive duration")
+	}
+	return d, nil
 }
 
 // Cache one immutable publication. Only file loading and the subsequent

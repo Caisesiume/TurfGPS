@@ -1,0 +1,201 @@
+package planner
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"math/big"
+	"slices"
+	"time"
+)
+
+var (
+	ErrReviewChange = errors.New("invalid zone review change")
+	ErrReviewStale  = errors.New("zone review can no longer be verified")
+)
+
+type reviewSelection struct {
+	ids      []int32
+	excluded map[int32]bool
+}
+
+// ZoneReview is an immutable selection on one checked road. Only the
+// preceding selection survives an edit, so undo cannot expose a history.
+type ZoneReview struct {
+	index              *reviewIndex
+	selected           reviewSelection
+	previous           *reviewSelection
+	removed, suggested int32
+}
+
+// NewZoneReview accepts only the original presentation of independently
+// priced stops. Keep IDs in visit order, never the view's mutable slices.
+func NewZoneReview(a PresentedAlternative) *ZoneReview {
+	r := a.review
+	if r == nil || r.terms == nil || r.base.road == nil || len(a.Stops) == 0 || len(a.Stops) != len(r.shown) {
+		return nil
+	}
+	road := r.base.road.Route
+	warned := func(l Leg) bool { return l.Warned || len(l.Marked) != 0 }
+	if !road.same(a.Base) || !road.same(a.Journey) || slices.ContainsFunc(road.Legs, warned) ||
+		slices.ContainsFunc(a.Base.Legs, warned) || slices.ContainsFunc(a.Journey.Legs, warned) {
+		return nil
+	}
+	ids := make([]int32, 0, len(r.shown))
+	for _, id := range r.order {
+		if r.shown[id] == 0 {
+			continue
+		}
+		s, priced := r.priced(id)
+		_, eligible := r.terms.options[id]
+		if !priced || !eligible || r.shown[id] != 1 || len(ids) >= len(a.Stops) || a.Stops[len(ids)].Stop != s {
+			return nil
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) != len(r.shown) {
+		return nil
+	}
+	return &ZoneReview{index: r, selected: reviewSelection{ids: ids, excluded: make(map[int32]bool)}}
+}
+
+// Change reports the latest rejection and optional replacement.
+func (z *ZoneReview) Change() (removed, suggested int32, canUndo bool) {
+	if z == nil || z.previous == nil {
+		return 0, 0, false
+	}
+	return z.removed, z.suggested, true
+}
+
+func (z *ZoneReview) check(ctx context.Context) error {
+	if ctx == nil || z == nil || z.index == nil {
+		return ErrReviewStale
+	}
+	return ctx.Err()
+}
+
+func reviewFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return ErrReviewStale
+}
+
+// Report rebuilds just this selection, without comparisons to other roads.
+func (z *ZoneReview) Report(ctx context.Context) (PresentedAlternative, error) {
+	return z.report(ctx, nil)
+}
+
+func (z *ZoneReview) report(ctx context.Context, checked reviewChecks) (PresentedAlternative, error) {
+	if err := z.check(ctx); err != nil {
+		return PresentedAlternative{}, err
+	}
+	a, err := z.index.reviewReport(ctx, z.selected.ids, checked)
+	if err != nil || ctx.Err() != nil {
+		return PresentedAlternative{}, reviewFailure(ctx, err)
+	}
+	a.Gain, a.review = nil, nil
+	return a, nil
+}
+
+// Reject keeps every other visit and tries the ranked replacements in
+// order. If none fits the ceiling, the rejected stop alone is dropped.
+func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, PresentedAlternative, error) {
+	if err := z.check(ctx); err != nil {
+		return nil, PresentedAlternative{}, err
+	}
+	pos := slices.Index(z.selected.ids, zoneID)
+	if pos < 0 {
+		return nil, PresentedAlternative{}, ErrReviewChange
+	}
+	// The outgoing stop also has to be verifiable on this publication.
+	checked := make(reviewChecks, len(z.selected.ids))
+	shown, err := z.report(ctx, checked)
+	if err != nil {
+		return nil, PresentedAlternative{}, err
+	}
+	current := make(map[int32]bool, len(z.selected.ids))
+	for _, id := range z.selected.ids {
+		current[id] = true
+	}
+	excluded := maps.Clone(z.selected.excluded)
+	excluded[zoneID] = true
+	order, err := z.index.reviewOrder(ctx, zoneID, current, excluded)
+	if err != nil {
+		return nil, PresentedAlternative{}, reviewFailure(ctx, err)
+	}
+	kept := slices.Delete(slices.Clone(z.selected.ids), pos, pos+1)
+	removed, ok := z.index.priced(zoneID)
+	if !ok {
+		return nil, PresentedAlternative{}, ErrReviewStale
+	}
+	suggested, err := z.replacement(ctx, order, shown.JourneyTotal-removed.Time)
+	if err != nil {
+		return nil, PresentedAlternative{}, err
+	}
+	if suggested != 0 {
+		// reviewReport orders by exact visit, preserving ties.
+		kept = append(kept, suggested)
+	}
+	previous := z.selected
+	next := &ZoneReview{
+		index: z.index, selected: reviewSelection{ids: kept, excluded: excluded},
+		previous: &previous, removed: zoneID, suggested: suggested,
+	}
+	// Verify the entire result, including a drop to zero stops, before
+	// releasing the successor. A static ranking grants no access.
+	return next.verified(ctx, checked)
+}
+
+// The drive and other visits are fixed. Subtract their checked total
+// once, so only the chosen candidate needs fresh access checks.
+func (z *ZoneReview) replacement(ctx context.Context, order []int32, retained time.Duration) (int32, error) {
+	budget := z.index.terms.budget
+	target := budget.visitAllowance(retained)
+	ceiling := new(big.Rat).Sub(budget.ceiling, big.NewRat(int64(retained), 1))
+	var stretch int32
+	for _, id := range order {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		s, ok := z.index.priced(id)
+		if !ok {
+			return 0, ErrReviewStale
+		}
+		price := big.NewRat(int64(s.Time), 1)
+		if price.Cmp(target) <= 0 {
+			return id, nil
+		}
+		if stretch == 0 && price.Cmp(ceiling) <= 0 {
+			stretch = id
+		}
+	}
+	return stretch, nil
+}
+
+// Undo restores both the previous visits and their exclusion set.
+func (z *ZoneReview) Undo(ctx context.Context) (*ZoneReview, PresentedAlternative, error) {
+	if err := z.check(ctx); err != nil {
+		return nil, PresentedAlternative{}, err
+	}
+	if z.previous == nil {
+		return nil, PresentedAlternative{}, ErrReviewChange
+	}
+	checked := make(reviewChecks, len(z.selected.ids))
+	if _, err := z.report(ctx, checked); err != nil {
+		return nil, PresentedAlternative{}, err
+	}
+	restored := &ZoneReview{index: z.index, selected: *z.previous}
+	return restored.verified(ctx, checked)
+}
+
+func (z *ZoneReview) verified(ctx context.Context, checked reviewChecks) (*ZoneReview, PresentedAlternative, error) {
+	report, err := z.report(ctx, checked)
+	if err != nil {
+		return nil, PresentedAlternative{}, err
+	}
+	return z, report, nil
+}

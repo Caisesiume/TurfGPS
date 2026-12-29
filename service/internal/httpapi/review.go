@@ -1,0 +1,183 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/planner"
+)
+
+func acceptsReview(h http.Header) bool {
+	return explicitlyAccepts(h, routeMedia) && explicitlyAccepts(h, "application/vnd.turfgps.review+json")
+}
+
+type wireReview struct {
+	Token     string `json:"token"`
+	Revision  int    `json:"revision"`
+	Routes    []bool `json:"routes"`
+	Removed   int32  `json:"removed"`
+	Suggested int32  `json:"suggested"`
+	CanUndo   bool   `json:"canUndo"`
+}
+
+// Validate every mapped route before retaining any of them. Unsupported
+// alternatives keep their indices but cannot be selected for editing.
+func startReview(out *bytes.Buffer, placed int, store *reviewStore) func(context.Context, []planner.PresentedAlternative, string) error {
+	return func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
+		report, err := buildMappedReport(ctx, offers, notice, placed)
+		if err != nil {
+			return err
+		}
+		state := reviewState{routes: make([]*planner.ZoneReview, len(offers)), notice: notice, placed: placed}
+		meta := wireReview{Routes: make([]bool, len(offers))}
+		supported := false
+		for i, a := range offers {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if z := planner.NewZoneReview(a); z != nil {
+				state.routes[i] = z
+				meta.Routes[i] = true
+				supported = true
+			}
+		}
+		if supported {
+			// Session storage is optional. A full or disabled store must still
+			// deliver the checked map without a token.
+			token, err := store.start(ctx, state)
+			switch {
+			case err == nil:
+				meta.Token = token
+				report["review"] = meta
+			case errors.Is(err, errReviewCapacity), errors.Is(err, errReviewExpired):
+			// Return the stateless report.
+			default:
+				return err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(report)
+	}
+}
+
+type reviewRequest struct {
+	token, action   string
+	revision, route int
+	zone            int32
+}
+
+func parseReview(data []byte) (reviewRequest, error) {
+	q := reviewRequest{revision: -1, route: -1}
+	fields := map[string]any{"token": &q.token, "revision": &q.revision, "route": &q.route, "action": &q.action, "zone": &q.zone}
+	// The object decoder consumes exact keys once. Validate the entire
+	// document as well so trailing data never reaches the store.
+	if !json.Valid(data) || decodeJourneyObject(data, fields) != nil || q.revision < 0 || q.route < 0 || len(q.token) != 43 {
+		return reviewRequest{}, planner.ErrReviewChange
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(q.token)
+	if err != nil || len(raw) != 32 {
+		return reviewRequest{}, planner.ErrReviewChange
+	}
+	_, zoneAbsent := fields["zone"]
+	if (q.action == "reject" && q.zone > 0) || (q.action == "undo" && zoneAbsent) {
+		return q, nil
+	}
+	return reviewRequest{}, planner.ErrReviewChange
+}
+
+func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewState, []byte, error) {
+	if q.route >= len(state.routes) || state.routes[q.route] == nil {
+		return reviewState{}, nil, planner.ErrReviewChange
+	}
+	selected := state.routes[q.route]
+	var next *planner.ZoneReview
+	var offer planner.PresentedAlternative
+	var err error
+	if q.action == "undo" {
+		next, offer, err = selected.Undo(ctx)
+	} else {
+		next, offer, err = selected.Reject(ctx, q.zone)
+	}
+	if err != nil {
+		return reviewState{}, nil, err
+	}
+	report, err := buildMappedReport(ctx, []planner.PresentedAlternative{offer}, state.notice, state.placed)
+	if err != nil {
+		return reviewState{}, nil, err
+	}
+	// Even the last removal leaves an editable route for Undo.
+	meta := wireReview{Token: q.token, Revision: q.revision + 1, Routes: []bool{true}}
+	meta.Removed, meta.Suggested, meta.CanUndo = next.Change()
+	report["review"] = meta
+	state.routes = []*planner.ZoneReview{next}
+	body, err := json.Marshal(report)
+	return state, body, err
+}
+
+func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if timeout <= 0 {
+			http.Error(w, "review unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		deadline, _ := ctx.Deadline()
+		_ = http.NewResponseController(w).SetReadDeadline(deadline)
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+			http.Error(w, "expected JSON", http.StatusUnsupportedMediaType)
+			return
+		}
+		if !acceptsReview(r.Header) || r.URL.RawQuery != "" {
+			http.Error(w, "invalid review request", http.StatusBadRequest)
+			return
+		}
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJourneyRequestBytes))
+		var tooLarge *http.MaxBytesError
+		switch {
+		case ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
+			http.Error(w, "review upload expired", http.StatusGatewayTimeout)
+			return
+		case errors.As(err, &tooLarge):
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		case err != nil:
+			http.Error(w, "invalid review request", http.StatusBadRequest)
+			return
+		}
+		q, err := parseReview(data)
+		var body []byte
+		if err == nil {
+			body, err = store.update(ctx, q.token, q.revision, func(state reviewState) (reviewState, []byte, error) {
+				return q.apply(ctx, state)
+			})
+		}
+		switch {
+		case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrDeadlineExceeded):
+			http.Error(w, "review request expired", http.StatusGatewayTimeout)
+		case errors.Is(err, errReviewConflict):
+			http.Error(w, "review revision changed", http.StatusConflict)
+		case errors.Is(err, errReviewExpired) || errors.Is(err, planner.ErrReviewStale):
+			http.Error(w, "review expired; plan again", http.StatusGone)
+		case errors.Is(err, planner.ErrReviewChange):
+			http.Error(w, "invalid review change", http.StatusBadRequest)
+		case err != nil:
+			http.Error(w, "could not verify review", http.StatusUnprocessableEntity)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(body)
+		}
+	}
+}

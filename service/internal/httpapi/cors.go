@@ -8,7 +8,7 @@ import (
 
 // The grant a preflight may carry, held here as explicit lists rather than
 // echoed from what the preflight asks for (#224 AC2). The greeting uses
-// GET with no custom headers. Only /recommendations needs a JSON POST.
+// GET with no custom headers. Only recommendation endpoints need a JSON POST.
 var (
 	corsMethods        = []string{http.MethodGet}
 	corsRequestHeaders = []string{}
@@ -103,7 +103,7 @@ func (c *cors) preflight(w http.ResponseWriter, r *http.Request, origin string, 
 	h.Add("Vary", "Access-Control-Request-Headers")
 
 	methods, headers := corsMethods, corsRequestHeaders
-	if r.URL.Path == "/recommendations" {
+	if r.URL.Path == "/recommendations" || r.URL.Path == "/recommendations/review" {
 		methods, headers = []string{http.MethodPost}, []string{"Content-Type"}
 	}
 	if !granted || len(r.Header.Values("Access-Control-Request-Method")) != 1 ||

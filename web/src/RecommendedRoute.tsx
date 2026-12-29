@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { stoppingNotice, type StopEditor } from './useStopEditor'
+import useZoneReview from './useZoneReview'
 import RouteMap from './RouteMap'
 import type { parse, RouteGeometry } from './StopReview'
 
@@ -109,16 +110,50 @@ function RouteChooser({ report, route, disabled, onChoose }: {
   )
 }
 
-function SelectedRoute({ report, route, geometry, info, editor }: {
+type Session = ReturnType<typeof useZoneReview>
+
+function reviewMessage({ report, route, pending, active }: Session) {
+  if (pending === 'undo') return 'Restoring zone…'
+  if (pending) return 'Checking alternatives…'
+  const review = report.review
+  if (!review?.revision) return
+  if (!review.removed) return 'Zone restored.'
+  if (!review.suggested) return 'Zone removed. No replacement fits. Zones with uncertain timing are unavailable.'
+  const info = report.routeInfo![route]!
+  const zones = info.map!.zones
+  if (active !== undefined && zones[active]!.id === review.suggested) {
+    return 'Suggested replacement · Route extra time ' + addedTime(info.additionalTimeSeconds)
+  }
+  return 'Suggested zone · ' + zones.find(zone => zone.id === review.suggested)!.name
+}
+
+function ReviewUpdate({ session }: { session: Session }) {
+  const { pending, error, canUndo, edit } = session
+  const message = error ? undefined : reviewMessage(session)
+  if (!message && !error) return null
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 pl-3 text-sm wrap-anywhere">
+      <div className="py-2">
+        {error && <p role="alert" className="font-medium text-red-800">{error}</p>}
+        {message && <p role="status">{message}</p>}
+      </div>
+      {canUndo && <button type="button" disabled={!!pending} onClick={() => edit({ action: 'undo' })}
+        className="min-h-11 shrink-0 rounded-full px-3 font-semibold text-[#2256dd] active:bg-blue-100 disabled:opacity-50">Undo</button>}
+    </div>
+  )
+}
+
+function SelectedRoute({ session, geometry, info, editor }: {
   editor?: StopEditor
-  report: Report; route: number; geometry: RouteGeometry; info: Info
+  session: Session; geometry: RouteGeometry; info: Info
 }) {
-  const [active, setActive] = useState<number>()
+  const { report, route, active, setActive, editable, edit, pending, error, revision } = session
   const details = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const review = useRef<HTMLButtonElement>(null)
   const notice = useRef<{ first: number; scrollTop: number } | undefined>(undefined)
   const moveFocus = useRef(false)
+  const lastRevision = useRef(0)
 
   function openDetails(first?: number) {
     notice.current = first === undefined ? undefined : { first, scrollTop: details.current?.scrollTop ?? 0 }
@@ -139,7 +174,12 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
 
   useLayoutEffect(() => {
     const panel = details.current
-    if (panel && active !== undefined) panel.scrollTop = 0
+    if (revision !== lastRevision.current) {
+      lastRevision.current = revision
+      notice.current = undefined
+      moveFocus.current = true
+    }
+    if (panel && (active !== undefined || pending || error)) panel.scrollTop = 0
     if (!moveFocus.current) return
     moveFocus.current = false
     if (active !== undefined) {
@@ -159,9 +199,9 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
       if (rect.top < top || rect.height > bottom - top) panel.scrollTop += rect.top - top
       else if (rect.bottom > bottom) panel.scrollTop += rect.bottom - bottom
     }
-    const launcher = row ?? review.current
+    const launcher = row ?? review.current ?? heading.current
     launcher?.focus({ preventScroll: true })
-  }, [active])
+  }, [active, revision, pending, error])
   const stops = report.routes[route]!
   const numbered = numberedStops(stops)
   const { zones } = geometry
@@ -179,10 +219,11 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
   }), [geometry, info])
   return (
     <>
-      <RouteMap journey={journey} zones={zones} active={active} onZone={editor?.editing ? undefined : setActive} {...editor?.map} />
+      <RouteMap journey={journey} zones={zones} active={active} onZone={editor?.editing || pending ? undefined : setActive} {...(pending ? {} : editor?.map)} />
       <div className={editor?.editing ? 'review-panel contents' : 'review-panel zone-details contents'}>
         {editor?.notices}
         {editor?.editing && <div className="mx-auto max-h-[15dvh] w-full max-w-xl overflow-y-auto px-4 text-sm">
+          {(editable || revision > 0) && <p className="py-1 font-medium">Confirming a stop replans the route and resets your zone choices.</p>}
           {numbered.map(({ stop, first, label }) => {
             const at = zones[first]!.stop
             // The sheet already carries the notice when this exact point is selected.
@@ -207,17 +248,18 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
               </div>
             ) : (
               <div>
-                <h3 className="text-2xl font-semibold tracking-tight">{zones.length ? zones.length + (zones.length === 1 ? ' zone' : ' zones') : editor?.result ? 'No suggested zones' : 'No stops'}</h3>
+                <h3 ref={heading} tabIndex={revision ? -1 : undefined} className="text-2xl font-semibold tracking-tight">{zones.length ? zones.length + (zones.length === 1 ? ' zone' : ' zones') : editor?.result || revision ? 'No suggested zones' : 'No stops'}</h3>
                 <p className="text-sm text-slate-600">{placed ? placed + (placed === 1 ? ' placed stop' : ' placed stops') + ' · ' : stops.length ? stops.length + (stops.length === 1 ? ' stop' : ' stops') + ' · ' : ''}{info.stretch ? 'Over time limit' : 'Within time limit'}</p>
               </div>
             )}
-            {selected ? <button className={secondary + ' px-4 text-sm'} onClick={returnToRoute}>Overview</button> : (
+            {selected ? <button disabled={!!pending} className={secondary + ' px-4 text-sm'} onClick={returnToRoute}>Overview</button> : (
               <div className="shrink-0 text-right">
                 <p className="text-lg font-semibold tabular-nums">{addedTime(info.additionalTimeSeconds)}</p>
                 <p className="text-sm text-slate-600">Extra time</p>
               </div>
             )}
           </div>
+          {report.review && <ReviewUpdate session={session} />}
           <div className="space-y-1.5 text-sm text-slate-700 empty:hidden">
             {info.stretch && <p className="font-medium text-amber-900">Stretch route exceeds your additional-time limit. {report.reasons?.[route]}</p>}
             {info.zoneDataStale && <p>Zone data is stale. Details may have changed.</p>}
@@ -235,7 +277,7 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
                 {numbered.map(({ stop, first, label }) => {
                   if (!stop.notices.length) return null
                   return (
-                    <button key={first} data-notice={first} type="button" onClick={() => openDetails(first)}
+                    <button key={first} data-notice={first} disabled={!!pending} type="button" onClick={() => openDetails(first)}
                       className="flex min-h-11 w-full items-center justify-between gap-2 py-0.5 text-left active:bg-slate-50">
                       <span className="min-w-0">
                         <span className="font-semibold">{label}</span>
@@ -247,11 +289,25 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
                 })}
               </div>
               <div className="sticky bottom-0 bg-white py-1">
-                <button ref={review} type="button" className={action + ' w-full'} onClick={() => openDetails()}>Review zones</button>
+                <button ref={review} disabled={!!pending} type="button" className={action + ' w-full'} onClick={() => openDetails()}>Review zones</button>
               </div>
-      </>
+            </>
           )}
-          {active !== undefined && (
+          {active !== undefined && selected && editable && (
+            <div className="[@media(min-height:40rem)]:sticky bottom-0 flex items-stretch gap-2 bg-white py-1 text-sm">
+              <button type="button" aria-label="Previous" className={secondary + ' disabled:opacity-40'}
+                disabled={!!pending || active === 0} onClick={() => stepTo(active - 1)}>
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="m12 4-6 6 6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              <button type="button" className={secondary + ' flex-[1.3] px-2 text-[#2256dd] active:bg-blue-100 disabled:opacity-50'}
+                disabled={!!pending} onClick={() => edit({ action: 'reject', zone: selected.id })}>Suggest another</button>
+              <button type="button" className="min-h-12 flex-1 rounded-full bg-[#2256dd] px-2 font-semibold text-white active:bg-blue-800 disabled:opacity-50"
+                disabled={!!pending} onClick={() => active + 1 < zones.length ? stepTo(active + 1) : returnToRoute()}>Keep zone</button>
+            </div>
+          )}
+          {active !== undefined && !editable && (
             <div className="flex gap-3">
               <button type="button" className={secondary + ' flex-1 disabled:opacity-40'} disabled={active === 0} onClick={() => stepTo(active - 1)}>Previous</button>
               {active + 1 < zones.length ?
@@ -266,8 +322,20 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
   )
 }
 
-export default function RecommendedRoute({ report, onEdit, editor }: { report: Report; onEdit: () => void; editor?: StopEditor }) {
-  const [route, setRoute] = useState(0)
+type Props = { report: Report; onEdit: () => void; editor?: StopEditor }
+
+export default function RecommendedRoute(props: Props) {
+  // A new solve can arrive without a placement revision. Reset all selection
+  // and pending work together without putting the session token in a React key.
+  const token = props.report.review?.token
+  const [solve, setSolve] = useState({ token, index: 0 })
+  if (solve.token !== token) setSolve({ token, index: solve.index + 1 })
+  return <RouteSession key={solve.index} {...props} />
+}
+
+function RouteSession({ report: initial, onEdit, editor }: Props) {
+  const session = useZoneReview(initial, editor)
+  const { report, route, pending } = session
   const info = report.routeInfo![route]!
   return (
     <section aria-label="Route with zones" className="route-review fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
@@ -298,11 +366,11 @@ export default function RecommendedRoute({ report, onEdit, editor }: { report: R
           </div>
         )}
         {report.routes.length > 1 && (
-          <RouteChooser report={report} route={route} disabled={editor?.editing} onChoose={setRoute} />
+          <RouteChooser report={report} route={route} disabled={editor?.editing || !!pending} onChoose={session.choose} />
         )}
-        {editor?.start}
+        {pending && editor ? <fieldset disabled className="ml-auto opacity-50">{editor.start}</fieldset> : editor?.start}
       </header>
-      <SelectedRoute key={route} report={report} route={route} geometry={info.map!} info={info} editor={editor} />
+      <SelectedRoute key={route} session={session} geometry={info.map!} info={info} editor={editor} />
     </section>
   )
 }

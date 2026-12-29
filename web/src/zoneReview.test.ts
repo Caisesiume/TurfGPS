@@ -1,0 +1,152 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { apiBaseUrl } from './api'
+import { parse } from './StopReview'
+import { editReview } from './zoneReview'
+
+const origin = { latitude: 57, longitude: 11 }
+const destination = { latitude: 58, longitude: 12 }
+const via = { latitude: 57.5, longitude: 11.5 }
+const input = { origin, destination, placements: [{ after: 0, at: via, accessConfirmedAt: via }] }
+const token = 'A'.repeat(43)
+const signal = new AbortController().signal
+const reject = { action: 'reject', zone: 2 } as const
+const undo = { action: 'undo' } as const
+const notice = 'We’re unsure whether you can stop here.'
+function body(ids = [1, 2, 3], revision = 0, removed = 0, suggested = 0) {
+  const map = {
+    legs: [{ shape: [origin, via] }, { shape: [via, destination] }],
+    locations: [origin, via, destination], placed_stop_indices: [1],
+    zones: ids.map(id => ({ id, name: String(id), ...via, stop: via })),
+  }
+  return {
+    routes: [ids.map(zone => ({ zone, notices: [notice] }))],
+    candidateLimitNotice: 'Limited',
+    routeInfo: [{ map, stretch: false, zoneDataStale: false, additionalTimeSeconds: String(ids.length) }],
+    review: { token, revision, removed, suggested, canUndo: !!removed, routes: [true] },
+  }
+}
+function initial() {
+  const start = body()
+  start.routes.unshift(body([1]).routes[0]!)
+  start.routeInfo.unshift(body([1]).routeInfo[0]!)
+  start.review.routes.unshift(false)
+  return parse(JSON.stringify(start), 'service', input)
+}
+function reply(data: unknown, status = 200) {
+  const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => Response.json(data, { status }))
+  vi.stubGlobal('fetch', request)
+  return request
+}
+afterEach(() => { vi.unstubAllGlobals() })
+
+test('rejects on selected route, then sends undo for route zero and verifies the snapshot', async () => {
+  const report = initial()
+  const request = reply(body([4, 1, 3], 1, 2, 4))
+  const next = await editReview(report, 1, reject, signal)
+  expect(next.review?.suggested).toBe(4)
+  expect(request).toHaveBeenCalledWith(apiBaseUrl + '/recommendations/review', {
+    method: 'POST', signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json',
+    },
+    body: JSON.stringify({ token, revision: 0, route: 1, action: 'reject', zone: 2 }),
+  })
+  const restored = reply(body(undefined, 2))
+  expect((await editReview(next, 0, undo, signal, { report, route: 1 })).routes).toEqual([report.routes[1]])
+  expect(JSON.parse(String(restored.mock.calls[0]![1].body))).toEqual({ token, revision: 1, route: 0, action: 'undo' })
+})
+
+test('no suggestion still supports one exact undo', async () => {
+  const report = initial()
+  reply(body([1, 3], 1, 2))
+  const next = await editReview(report, 1, reject, signal)
+  const snapshot = { report, route: 1 }
+  const changedEcho = initial()
+  changedEcho.routeInfo![1]!.map!.locations![1] = origin
+  const badSnapshot = reply(body(undefined, 2))
+  await expect(editReview(next, 0, undo, signal, { report: changedEcho, route: 1 })).rejects.toThrow(/plan/i)
+  expect(badSnapshot).not.toHaveBeenCalled()
+  const changed = body(undefined, 2)
+  changed.routeInfo[0]!.map.zones[1]!.name = 'Wrong'
+  for (const invalid of [changed, body([1, 3, 2], 2), body([1, 4, 3], 2), body(undefined, 2, 1)]) {
+    reply(invalid)
+    await expect(editReview(next, 0, undo, signal, snapshot)).rejects.toThrow(/plan/i)
+  }
+  const request = reply(body(undefined, 2))
+  await expect(editReview(next, 0, undo, signal)).rejects.toThrow()
+  expect(request).not.toHaveBeenCalled()
+  const restored = await editReview(next, 0, undo, signal, snapshot)
+  expect(restored.review?.canUndo).toBe(false)
+})
+
+test('undo restores the selected unplaced stretch route without its comparison gain', async () => {
+  function unplaced(ids: number[], revision = 0, removed = 0) {
+    const data = body(ids, revision, removed)
+    const { zones } = data.routeInfo[0]!.map
+    const map = { zones, legs: [{ shape: [origin, destination] }] }
+    return { ...data, routeInfo: [{ ...data.routeInfo[0]!, stretch: ids.length > 1, map }] }
+  }
+  const first = unplaced([1])
+  const stretch = unplaced([1, 2])
+  const report = parse(JSON.stringify({
+    ...first, routes: [...first.routes, ...stretch.routes],
+    routeInfo: [...first.routeInfo, { ...stretch.routeInfo[0], gain: [2] }],
+    review: { ...first.review, routes: [true, true] },
+  }), 'service')
+  reply(unplaced([1], 1, 2))
+  const next = await editReview(report, 1, reject, signal)
+  expect(next.routeInfo?.[0]?.stretch).toBe(false)
+  reply(unplaced([1, 2], 2))
+  const restored = await editReview(next, 0, undo, signal, { report, route: 1 })
+  expect(restored.routeInfo).toEqual(stretch.routeInfo)
+})
+
+test('invalid edits cannot alter checked drive, placement, notices, cap, status or other zones', async () => {
+  const report = initial()
+  const valid = body([1, 4, 3], 1, 2, 4)
+  const { review, routes, routeInfo } = valid
+  const info = routeInfo[0]!
+  const { map } = info
+  for (const invalid of [
+    body([3, 4, 1], 1, 2, 4), body([1, 2, 3], 1, 2, 2), body([1, 3], 1, 2, 3),
+    body([1, 4, 3], 1, 3, 4), body([1, 3], 1, 2, 4), body([1, 4, 3], 2, 2, 4),
+    { ...valid, review: { ...review, token: 'B'.repeat(43) } }, { ...valid, review: undefined },
+    { ...valid, review: { ...review, routes: [false] } },
+    { ...valid, candidateLimitNotice: '' }, { ...valid, routes: [routes[0]!.map(s => ({ ...s, notices: [] }))] },
+    ...[{ zoneDataStale: true }, { gain: [4] }, { additionalTimeSeconds: undefined },
+      ...[{ placed_stop_indices: [2] }, { locations: [origin, origin, destination] },
+        { legs: [...map.legs].reverse() }, { zones: [{ ...map.zones[0], stop: origin }, ...map.zones.slice(1)] },
+      ].map(change => ({ map: { ...map, ...change } })),
+    ].map(change => ({ ...valid, routeInfo: [{ ...info, ...change }] })),
+  ]) {
+    reply(invalid)
+    await expect(editReview(report, 1, reject, signal)).rejects.toThrow(/plan/i)
+  }
+  expect(report).toEqual(initial())
+})
+
+test('invalid route, zone and undo never leave the browser', async () => {
+  const request = reply({})
+  const report = initial()
+  await expect(editReview(report, 0, { ...reject, zone: 1 }, signal)).rejects.toThrow()
+  await expect(editReview(report, 1, { ...reject, zone: 99 }, signal)).rejects.toThrow()
+  await expect(editReview(report, 1, undo, signal)).rejects.toThrow()
+  expect(request).not.toHaveBeenCalled()
+})
+
+test.each([400, 409, 410, 422, 504, 500, 201])('safe failure for HTTP %i', async status => {
+  reply({ token }, status)
+  await expect(editReview(initial(), 1, reject, signal)).rejects.toThrow(
+    status === 422 ? /safe/i : status === 504 ? /timed out/i : /plan/i)
+})
+
+test('never surfaces tokens from transport errors, invalid JSON or duplicate keys', async () => {
+  const raw = JSON.stringify(body([1, 3], 1, 2))
+  for (const text of [token, raw.replace('"removed"', '"removed":0,"removed"'), raw.replace('[1]', '[1.0]')]) {
+    vi.stubGlobal('fetch', async () => new Response(text, { headers: { 'Content-Type': 'application/json' } }))
+    await expect(editReview(initial(), 1, reject, signal)).rejects.toThrow(/^Could not verify this change\. Replan your journey to review zones again\.$/)
+  }
+  vi.stubGlobal('fetch', async () => { throw new Error(token) })
+  await expect(editReview(initial(), 1, reject, signal)).rejects.toThrow(/plan/i)
+})

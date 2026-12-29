@@ -10,6 +10,7 @@ import (
 type reviewPool struct {
 	base       DetourBase
 	candidates map[int32]DetourCandidate
+	order      []int32
 }
 
 func newReviewPool(base DetourBase, singles []DetourCandidate) reviewPool {
@@ -30,6 +31,7 @@ func newReviewPool(base DetourBase, singles []DetourCandidate) reviewPool {
 			pool.candidates = make(map[int32]DetourCandidate)
 		}
 		pool.candidates[id] = c
+		pool.order = append(pool.order, id)
 	}
 	return pool
 }
@@ -37,6 +39,7 @@ func newReviewPool(base DetourBase, singles []DetourCandidate) reviewPool {
 type reviewIndex struct {
 	reviewPool
 	shown map[int32]int
+	terms *reviewTerms
 }
 
 // Match after curation, before any public slice reaches the view.

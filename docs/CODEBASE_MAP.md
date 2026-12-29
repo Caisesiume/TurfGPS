@@ -136,13 +136,13 @@ presentation layer grants no eligibility.
 **Replacement and reserve access (#276).** Live classification checks the
 car position before uncertain terrain or walking evidence can end evaluation.
 `internal/planner/reviewpresentation.go` retains independent candidates on
-the server for the selected road. After a rejection, use
-`PresentedAlternative.CheckReviewAccess` with the rejected and proposed zone
-IDs. It checks original membership and delegates to `reviewoffer.go` to
-revalidate the exact visit, car position, site and map publication. This
-answer covers position access only. Reserves remain unpriced. The HTTP
-report omits this state. A review session must still enforce exclusions,
-the time ceiling and disclosure before showing any replacement or reserve.
+the server for the selected road. `reviewoffer.go` checks the exact visit,
+car position, site and map publication. `reviewterms.go` and `zonereview.go`
+support unwarned roads with independently priced stops. Rejection preserves
+other visits, accumulates exclusions and rechecks access, the time ceiling
+and notices before returning the route. Undo restores one prior selection
+and its exclusions. Uncertain reserves remain unpriced, unscored and
+unavailable for selection. Driver placement stays separate.
 
 **Candidate promotion (#74, #75).** `Planner.Promote` in
 `internal/planner/promotion.go` takes each route's deduplicated corridor set
@@ -309,7 +309,7 @@ The live service requires this order. Optional nonnegative `max_walk_metres`,
 request only. Zero is a limit. Omitting a limit leaves it unset.
 With a deadline and a request-scoped
 `httpapi.WithRecommendations` provider, the handler calls
-`Planner.PresentRankedRecommendations` and returns the read-only stop report.
+`Planner.PresentRankedRecommendations` and returns a stop report.
 The session binds the player's complete attribute order to the server's
 weight curve and its documented origin (#391). A per-search reader observes
 zone types before the union across legs. Only promoted, admitted captures
@@ -333,10 +333,25 @@ for a foreground sample at `127.0.0.1:8080`. Stop it with Ctrl+C.
 Only the fixture from (57, 11) to (57, 11.1) is accepted. All zones,
 roads and access evidence are synthetic. No external services are used.
 
+### Zone review (#276)
+
+`web/src/api.ts` opts in on `POST /recommendations` by explicitly listing
+both `application/vnd.turfgps.route+json` and `application/vnd.turfgps.review+json`
+in `Accept`. The optional `review` object supplies a token, revision and a
+`routes` array of editability flags in report order.
+Without a session the map remains viewable.
+
+`web/src/zoneReview.ts` posts JSON to `/recommendations/review` with the same
+`Accept`, the current `token` and `revision`, zero-based `route`, and either
+`action: "reject"` with a `zone` ID or `action: "undo"` without `zone`.
+`internal/httpapi/review.go` and `reviewstore.go` return only the selected
+route (now index 0), increment the revision and report `removed`, `suggested`
+(zero if absent) and `canUndo`. Replan on conflict (409) or expiry (410).
+
 **Live browser.** The real journey form sends manually entered endpoints,
 additional time, attribute order and optional walking limits only on submit.
 Use the configured API origin. Editing clears the report and cancels pending
-work. The response is a stop report, with no navigation geometry.
+work. Mapped reports include the drive line and zone markers.
 
 **Local browser comparison (#389).** With the sample running, leave
 `VITE_API_BASE_URL` unset and run

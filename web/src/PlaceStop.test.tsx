@@ -144,6 +144,46 @@ function replan(post: ReturnType<typeof setup>, name: string) {
   })
 }
 
+test('a replacement keeps its stop warning through explicit placement and starts a fresh search', async () => {
+  const replacement = { ...car, longitude: 11.024 }
+  const response = (changed: boolean) => {
+    const stop = changed ? replacement : car
+    const id = changed ? 208 : 102
+    return Response.json({
+      candidateLimitNotice: '',
+      routes: [[{ zone: id, notices: [notice] }]],
+      routeInfo: [{
+        stretch: false, zoneDataStale: false, additionalTimeSeconds: changed ? '90' : '120',
+        map: {
+          legs: [{ shape: [origin, car, replacement, destination] }],
+          zones: [{ id, name: changed ? 'Wharf' : 'Beacon', ...stop, stop }],
+        },
+      }],
+      review: {
+        token: 'A'.repeat(43), revision: changed ? 1 : 0, routes: [true],
+        removed: changed ? 102 : 0, suggested: changed ? 208 : 0, canUndo: changed,
+      },
+    })
+  }
+  const post = await planRoute(response(false), zone)
+  post.mockResolvedValueOnce(response(true))
+  click('Review zones')
+  click('Suggest another')
+  const pin = 'Zone 1, Wharf'
+  await screen.findByRole('button', { name: pin })
+  click('Place stop')
+  click(pin)
+  expect(screen.getAllByText(notice)).toHaveLength(1)
+  click('Cancel')
+  click('Place stop')
+  click(pin)
+  replan(post, 'Pier')
+  confirmRanked(post, 3, [replacement])
+  await screen.findByRole('button', { name: 'Zone 1, Pier' })
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  expect(screen.getByText(notice)).toBeTruthy()
+})
+
 test('placement keeps warnings with their zones while previewing a shared stop', async () => {
   const park = { ...car, longitude: 11.03 }
   const shared = 'Check signs at the quay.'

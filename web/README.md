@@ -14,6 +14,14 @@ Before you confirm a warned route, the map shows the crossings alongside this wa
 
 **Use this route** opens a separate confirmation step where you can go back or explicitly confirm the crossing. Confirmation never releases withheld stop recommendations.
 
+## Ask for another zone
+
+On an editable route, select a zone and choose **Suggest another**. This removes the zone and tries to add a checked replacement within the time ceiling. If none fits, the route has one fewer zone. The drive and other visits stay fixed. Compare routes first, as the first change keeps only the selected route.
+
+Rejected zones stay excluded during review. **Undo** restores the last selection and its exclusions. If the review expires, plan again. Uncertain reserves are unavailable. A suggestion never confirms access or places a stop for you.
+
+The browser requests review automatically. [Server sessions](../docs/DEPLOYMENT.md) are disabled by default. Routes without review support still show the report.
+
 ## Place or move your own stop
 
 Choose **Place stop** on either map. Tap the map to preview a point, or tap a numbered zone to use its car stop. With a keyboard, pan the focused map and press Enter to preview its centre. Choose the visit order if there are other stops. **Confirm access and add stop** sends the point for a new driving route. **Cancel** keeps your previous route. Select **Your stop** and **Move stop** to change the point and confirm it again.
