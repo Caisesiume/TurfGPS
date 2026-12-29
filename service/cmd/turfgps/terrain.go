@@ -92,7 +92,12 @@ func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, stops *
 	if err != nil {
 		return nil, err
 	}
-	return newHandler(lookup, httpapi.WithPlanner(plans), httpapi.WithRecommendations(open), httpapi.WithReviewLifetime(idle))
+	bound, err := config.LoadReserveBound(lookup)
+	if err != nil {
+		return nil, err
+	}
+	return newHandler(lookup, httpapi.WithPlanner(plans), httpapi.WithRecommendations(open),
+		httpapi.WithReviewLifetime(idle), httpapi.WithReserveBound(bound))
 }
 
 func reviewIdleTimeout(lookup config.LookupFunc) (time.Duration, error) {

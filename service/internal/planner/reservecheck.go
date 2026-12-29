@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"slices"
+	"time"
 )
 
 // CheckReserve preflights a hypothetical one-for-one swap on this revision.
@@ -17,18 +18,11 @@ func (z *ZoneReview) CheckReserve(ctx context.Context, rejectedZone, candidateZo
 	if candidateZone <= 0 || z.selected.excluded[candidateZone] || slices.Contains(z.selected.ids, candidateZone) {
 		return OfferWithheld, nil
 	}
+	d, err := z.index.reserveCandidate(candidateZone)
+	if err != nil || d.road == nil {
+		return OfferWithheld, err
+	}
 	r := z.index
-	d := r.candidates[candidateZone]
-	c := d.candidate
-	if d.road == nil || d.road != r.base.road || d.individuals != nil || c.zone.ID != candidateZone ||
-		!c.reserveTraversalOK() {
-		return OfferWithheld, nil
-	}
-
-	if c.traversal.site.Load != r.base.load {
-		return OfferWithheld, ErrReviewStale
-	}
-
 	// Recheck even the outgoing visit. The total includes road deviation
 	// and every retained visit, including replacements from earlier edits.
 	shown, err := z.Report(ctx)
@@ -43,9 +37,76 @@ func (z *ZoneReview) CheckReserve(ctx context.Context, rejectedZone, candidateZo
 	if !bound.fits(r.terms.budget, shown.JourneyTotal-removed.Time, 1) {
 		return OfferWithheld, nil
 	}
+	return r.reserveAccess(ctx, d)
+}
+
+func (r *reviewIndex) reserveCandidate(candidateZone int32) (DetourCandidate, error) {
+	d := r.candidates[candidateZone]
+	c := d.candidate
+	if d.road == nil || d.road != r.base.road || d.individuals != nil || c.zone.ID != candidateZone ||
+		!c.reserveTraversalOK() {
+		return DetourCandidate{}, nil
+	}
+
+	if c.traversal.site.Load != r.base.load {
+		return DetourCandidate{}, ErrReviewStale
+	}
+
+	return d, nil
+}
+
+func (r *reviewIndex) reserveAccess(ctx context.Context, d DetourCandidate) (StopOffer, error) {
 	offer, err := r.base.CheckReviewAccess(ctx, d, ReviewReserve)
 	if err != nil || ctx.Err() != nil {
 		return OfferWithheld, reviewFailure(ctx, err)
 	}
 	return offer, nil
+}
+
+// Reject has already verified the outgoing and retained visits. Reserves
+// share one bound and have no ranking, so keep discovery order.
+func (z *ZoneReview) firstReserve(ctx context.Context, current map[int32]bool, retained time.Duration) (int32, error) {
+	if !z.bound.fits(z.index.terms.budget, retained, 1) {
+		return 0, nil
+	}
+	for _, id := range z.index.order {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if id <= 0 || current[id] || z.selected.excluded[id] {
+			continue
+		}
+		d, err := z.index.reserveCandidate(id)
+		if err != nil {
+			return 0, err
+		}
+		if d.road == nil {
+			continue
+		}
+		offer, err := z.index.reserveAccess(ctx, d)
+		if err != nil {
+			return 0, err
+		}
+		if offer == OfferEligible {
+			return id, nil
+		}
+	}
+	return 0, nil
+}
+
+// RecheckReserve verifies the pending proposal against the pre-rejection
+// selection again. A successful check grants no display or acceptance rights.
+func (z *ZoneReview) RecheckReserve(ctx context.Context) (int32, error) {
+	if err := z.check(ctx); err != nil {
+		return 0, err
+	}
+	if z.reserve == 0 || z.previous == nil {
+		return 0, nil
+	}
+	before := ZoneReview{index: z.index, selected: *z.previous}
+	offer, err := before.CheckReserve(ctx, z.removed, z.reserve, z.bound)
+	if err != nil || offer != OfferEligible {
+		return 0, err
+	}
+	return z.reserve, nil
 }

@@ -97,7 +97,7 @@ func TestUnsupportedReviewReturnsOriginalMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A nil store catches any attempted allocation for unsupported routes.
-	if err := startReview(&got, 0, nil)(t.Context(), offers, "limit"); err != nil {
+	if err := startReview(&got, 0, nil, planner.ReserveBound{})(t.Context(), offers, "limit"); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got.Bytes(), want.Bytes()) {

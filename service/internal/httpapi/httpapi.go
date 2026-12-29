@@ -48,9 +48,16 @@ type Option func(*options)
 type options struct {
 	recommendations OpenRecommendations
 	reviewLifetime  time.Duration
+	reserveBound    planner.ReserveBound
 	planner         *planner.Planner
 	planTimeout     time.Duration
 	logger          *slog.Logger
+}
+
+// WithReserveBound supplies the server-side limit for reserve preflight.
+// Without it, reviews can only check priced replacements.
+func WithReserveBound(bound planner.ReserveBound) Option {
+	return func(o *options) { o.reserveBound = bound }
 }
 
 // WithReviewLifetime enables in-memory review for clients requesting it.
@@ -110,7 +117,7 @@ func NewMux(opts ...Option) *http.ServeMux {
 	mux.HandleFunc("GET /{$}", root)
 	mux.HandleFunc("POST /journeys", planJourney(o.planner, o.planTimeout, o.logger))
 	reviews := newReviewStore(o.reviewLifetime)
-	mux.HandleFunc("POST /recommendations", recommendations(o.recommendations, o.planTimeout, reviews))
+	mux.HandleFunc("POST /recommendations", recommendations(o.recommendations, o.planTimeout, reviews, o.reserveBound))
 	mux.HandleFunc("POST /recommendations/review", reviewHandler(reviews, o.planTimeout))
 
 	return mux

@@ -30,7 +30,7 @@ type wireReview struct {
 
 // Validate every mapped route before retaining any of them. Unsupported
 // alternatives keep their indices but cannot be selected for editing.
-func startReview(out *bytes.Buffer, placed int, store *reviewStore) func(context.Context, []planner.PresentedAlternative, string) error {
+func startReview(out *bytes.Buffer, placed int, store *reviewStore, bound planner.ReserveBound) func(context.Context, []planner.PresentedAlternative, string) error {
 	return func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
 		report, err := buildMappedReport(ctx, offers, notice, placed)
 		if err != nil {
@@ -43,7 +43,7 @@ func startReview(out *bytes.Buffer, placed int, store *reviewStore) func(context
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if z := planner.NewZoneReview(a); z != nil {
+			if z := planner.NewZoneReviewWithBound(a, bound); z != nil {
 				state.routes[i] = z
 				meta.Routes[i] = true
 				supported = true
