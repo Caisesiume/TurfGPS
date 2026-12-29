@@ -86,14 +86,5 @@ func (b DetourBase) reviewPositionOffer(ctx context.Context, c ClassifiedCandida
 		return OfferWithheld, err
 	}
 
-	// Do not borrow a warned visit at the same coordinate elsewhere.
-	selection := b.roadOffers()
-	for i, leg := range selection.route.Legs {
-		if index < len(leg.Shape) {
-			selection.visits = map[Point][]offerVisit{pos.At: {{leg: i, vertex: index}}}
-			return selection.selectOffer(ctx, *pos, car)
-		}
-		index -= len(leg.Shape)
-	}
-	return OfferWithheld, nil
+	return b.roadOffers().atVisit(pos.At, index).selectOffer(ctx, *pos, car)
 }

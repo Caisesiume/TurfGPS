@@ -87,6 +87,7 @@ type AccessChecks struct {
 	approaches    MappedWalkProvider
 	routeServices bool
 	routeWays     map[Point][]int64
+	routeOffers   *offerSelection
 	selectOffer   func(context.Context, StoppingPosition, *DrivingStop) (StopOffer, error)
 	ground        CheckGround
 	load          AccessLoad
@@ -150,6 +151,9 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks,
 		pos, index, err := p.serviceStop(ctx, c.Zone(), checks)
 		if err != nil || pos == nil {
 			return err
+		}
+		if checks.routeOffers != nil {
+			checks.selectOffer = checks.routeOffers.atVisit(pos.At, index).selectOffer
 		}
 		if err := c.checkPosition(ctx, checks, *pos, nil); err != nil {
 			return err

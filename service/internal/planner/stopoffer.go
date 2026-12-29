@@ -200,6 +200,20 @@ func (b DetourBase) roadOffers() *offerSelection {
 	return &offerSelection{planner: b.planner, load: b.load, route: b.road.Route, runs: make(map[int]map[int][]feature)}
 }
 
+// atVisit narrows a copy to the discovered vertex, sharing the run
+// cache across picks. Discovery counts both copies of a waypoint.
+func (s offerSelection) atVisit(at Point, index int) *offerSelection {
+	s.visits = make(map[Point][]offerVisit)
+	for i, leg := range s.route.Legs {
+		if index < len(leg.Shape) {
+			s.visits[at] = []offerVisit{{leg: i, vertex: index}}
+			break
+		}
+		index -= len(leg.Shape)
+	}
+	return &s
+}
+
 func (s *offerSelection) indexLeg(i int) {
 	for v, at := range s.route.Legs[i].Shape {
 		s.visits[at] = append(s.visits[at], offerVisit{i, v})

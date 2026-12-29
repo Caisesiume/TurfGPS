@@ -1124,11 +1124,128 @@ Every car leg, before the planner accepts it:
 3. **The markings it crosses, in one statement.** The planner passes the edges to the `AccessMarkings` port, whose PostGIS implementation takes them as rows of `(seq, way_id, shape)`. An edge is marked where its `way_id` is a marked `access_way`; where a marked `access_barrier` on that way, by `access_barrier_way`, lies within the barrier tolerance of its stretch of shape; or where its stretch of shape intersects a marked `access_area`, with no length or offsets returned for the area hit. A leg whose shape reaches a marked barrier counts as passing it, including a leg ending at one, which is `FR-127`'s case.
 4. **The run.** `planner.checkRuns` reads outward from each location the user entered. For an area hit on the first edge, on the initial marked ways or on the first edge after them, it asks `AreaRun` to check the whole leg oriented from that end (*§ Runs at a marked area boundary (#293)*). At arrival it reverses the traversal and renumbers the hits. The planner checks placement, way order, crossing indexes and the length bound before mapping admitted hits back to the original leg. The restricted length must be positive and no greater than the least run, without tolerance. Two ends cannot split an edge or claim the same hit. A run of marked ways alone requires a following unmarked edge. A stop the system chose gets no run. Every crossing left outside the admitted runs counts as transit.
 5. **The gap, at both ends.** A leg meets a stopping position at either end of its shape: its last point at the stop it arrives at, its first at the stop it leaves. It is short of that stop where that end of its shape lies farther from the position than the end tolerance (*§ What is not decided*), and `FR-127` makes the gap part of what is checked: the drivable connection joining the position to the leg's shape, since the driver closes the gap by driving it. That check is not yet designed, so until one is built and passes `FR-127`'s criteria, **a leg ending short of the stop it arrives at, or starting short of the stop it leaves, serves no stop**: that stop is not served, whoever chose it, and step 1 refuses the leg outright. A leg within the end tolerance at a stop has the segment between that end of its shape and the position checked by position, at each end where it serves one, since the segment has no way id: a marked barrier within the barrier tolerance of it, a marked `access_way` within the barrier tolerance of it, or a marked `access_area` it intersects refuses the leg.
-6. **The ruling.** A leg with a crossing in transit is refused, and so is one whose run fails a bound or whose gap fails step 5. Refused means not produced, with one exception, **the warned leg** (`FR-129` to `FR-131`, `RD-067`, `RD-068`; #271): where both ends of the leg are locations the user entered and avoidance ends in the engine's answer that no route keeps off the places (*§ Avoiding, not only refusing*), the leg is produced, identified as warned, carrying no marking that a connection crossing nothing else avoids (`FR-130`), and naming every marked way and barrier on it, the run's included, as a stretch of its own shape (`FR-131`). Nothing else produces one: a leg one end of which is a stopping position the system chose is refused as before (`RD-068`'s first edge), and so is a leg whose run at an end the user entered is not admitted. Any area hit on a refused answer, even within an admitted run, rules out a warning from that search. For an area crossing in transit, the planner asks for a detour away from a point on each crossing edge and checks the full answer again (#292). That point can lie outside the polygon, so a failed search using it never justifies a warned leg. `FR-129`'s bound on the legs to a stop the system chose along a warned leg (`RD-079` to `RD-083`) is not designed, so until it is such a leg is refused, the stricter state. Otherwise there is no least-bad crossing (`FR-125`'s third criterion, as `RD-067` amends it): a leg is checked clean, or warned and named, or not produced.
+6. **The ruling.** A leg with a crossing in transit is refused, and so is one whose run fails a bound or whose gap fails step 5. Refused means not produced, with one exception, **the warned leg** (`FR-129` to `FR-131`, `RD-067`, `RD-068`; #271): where both ends of the leg are locations the user entered and avoidance ends in the engine's answer that no route keeps off the places (*§ Avoiding, not only refusing*), the leg is produced, identified as warned, carrying no marking that a connection crossing nothing else avoids (`FR-130`), and naming every marked way and barrier on it, the run's included, as a stretch of its own shape (`FR-131`). Nothing else produces one: a leg one end of which is a stopping position the system chose is refused as before (`RD-068`'s first edge), and so is a leg whose run at an end the user entered is not admitted. Any area hit on a refused answer, even within an admitted run, rules out a warning from that search. For an area crossing in transit, the planner asks for a detour away from a point on each crossing edge and checks the full answer again (#292). That point can lie outside the polygon, so a failed search using it never justifies a warned leg. `FR-129`'s bound on the legs to a stop the system chose along a warned leg (`RD-079` to `RD-083`) is proposed in *§ Proving stops along a warned leg (#300)*. Until implemented, a crossing to such a stop remains refused. Otherwise there is no least-bad crossing (`FR-125`'s third criterion, as `RD-067` amends it): a leg is checked clean, or warned and named, or not produced.
 
 **Only a built, checked leg's figures count.** A stop's cost, its ranking, the journey's stated time and the check against `CalculationSpecification.md § The absolute additional-time ceiling` read the time and distance of the leg that passed this check, and nothing else: never a `sources_to_targets` figure, which carries no path to check and may be for a connection through a marking, and never the figure of a leg before it was avoided. A matrix figure may propose which legs to build; it decides nothing a user is shown or held to.
 
 **Why node ids are not the barrier check.** `trace_attributes` can return `edge.begin_osm_node_id` and `edge.end_osm_node_id`, but only "if available in the underlying graph data" (§ Edge items, line 249; § End node items, line 275). The tiles keep them only when built with `keep_osm_node_ids`, which defaults to false (`scripts/valhalla_build_config` at 3.9.1, lines 158 and 499), and only at graph nodes. A node becomes a graph node for being a barrier only where `lua/graph.lua` names its value, though one at a junction is a graph node regardless: as a gate `barrier=gate`, `yes`, `lift_gate`, `swing_gate` and `sliding_beam`, and as a bollard `bollard`, `block`, `kissing_gate`, `motorcycle_barrier`, `cycle_barrier`, `chain` and `bar`, and any node tagged `bollard=removable` (lines 2170–2182, the last at line 2180), with `sump_buster` (line 2185) and `toll_booth` and `border_control` (lines 2265–2268), each of which `src/mjolnir/pbfgraphparser.cc` makes a node of its own type (lines 2190–2218). Every other value — `height_restrictor`, `cattle_grid`, the walls `graph.lua` names at lines 2188–2190 — and a node with an access key and no `barrier` key, which counts as a barrier (*§ What the tables hold*), make none. The check is therefore by way and position, which holds for every barrier; node ids, where the tiles keep them, may corroborate it and never replace it.
+
+### Proving stops along a warned leg (#300)
+
+**Today.** #271 proves a warning between user locations. In
+`planner/stopoffer.go`, `selectOffer` can verify a visit already on that
+checked road, with no extra traversal. That does not prove a new route.
+`DetourBase.DetourCost` calls `PlanLeg` separately for arrival and departure.
+Neither call sees all the stops or how often they pass the same gate.
+An end the system chose still gets no run and cannot cause a warning.
+The following design for FR-129 is proposed. It grants no new offer,
+placement, discovery or routing permission.
+
+**One decision per pair (RD-079, RD-080).** Give the planner an internal
+operation taking two consecutive user-entered occurrences, the checked
+no-stop leg between them and an ordered list of proposed visits. Retain
+these inputs in planner-owned state. Compute the comparison leg by the
+ordinary #271 search with the two locations alone, before considering zones.
+Keep its actual choice even when two gates tie. A promoted alternative,
+a client shape or a previous insertion cannot replace it. Without a proved
+warning there is no exception. Ordinary clean routing still applies.
+
+Carry who chose each occurrence from request through review and replanning
+(#256, #275). Resolve an accepted offer back to its original system choice,
+zone, establishing feature, driving position and road occurrence. Keep
+distinct offers at identical coordinates distinct. A coordinate match or
+acceptance cannot create a user endpoint, even at an intermediate destination.
+The coordinate fields in `httpapi/journeys.go` alone cannot establish that
+history. Withhold an unbound insertion. Keep explicit placement separate.
+
+**Evidence from one publication.** Bind the comparison, candidate routes,
+car profile, tiles, access load and the following proposed indexes to the
+same build. Reject mixed or changed evidence. Retain ordered OSM node
+references for drivable ways, including unmarked ones, and legal directed
+car transitions with turn restriction history. Link routed edges to source
+way, consecutive node occurrence and offsets along that occurrence, retaining
+direction. Repeated nodes and parallel roads make proximity insufficient.
+Keep step 3's barrier check even for nodes absent from tile edge endpoints.
+
+Overlay the comparison and all proposed drives on one partition. Cut at
+junctions, barriers, changes of marking, parking outline crossings and every
+traversal endpoint, including stops and partial edge snaps. A cut inside an
+edge permits continuation, never a new turn. Use a common source offset for
+each cut on both orientations. Reject ambiguous matching or gaps that could
+hide travel. A gate and a destination halfway along one unsplit way now leave
+a distinct part beyond the destination with zero comparison uses (AC10).
+
+**Which parts lie behind a marking?** On the directed car graph search from
+verified public approaches twice, once normally and once removing marked
+parts and transitions passing marked barriers. Carry turn state through
+both searches. An unmarked part with a legal clear approach has a witness
+against “only across”. To establish “only across”, show reachability in the
+first search and exhaust the second from all relevant approaches, considering
+both legal directions of entry. A failed route request is insufficient.
+An unmarked road beyond a gate, either trip endpoint and the extract edge
+are not by themselves public approaches.
+
+FR-129 does not supply a public approach inventory. Establishing those
+origins and completeness of the relevant graph is an open evidence dependency.
+Where unresolved, charge the part against the comparison as potentially
+behind a marking, but keep uncertain parts out of the parking seed input.
+This conservative check can prove unchanged travel without deciding which
+side of a gate is public. Withhold any insertion needing a missing proof.
+
+**Parking sets (RD-081, RD-082, RD-083).** Supply complete parking way and
+multipolygon outlines keyed by OSM type and ID, preserving holes, components
+and overlaps. Membership flags, parking nodes and access polygons alone do
+not supply them. Use whole-part containment after cutting, and actual car
+connections at the correct level. A geometric intersection gives no turn.
+Unresolved containment supplies no exception.
+
+1. For each stop take every parking area establishing it, including nested
+   and overlapping areas. Work independently in each. Seed only unmarked
+   parts inside it onto which a car can turn directly, past no marked barrier,
+   from a comparison part actually driven and marked or proved behind a
+   marking. A public approach before the gate, an intervening outside
+   connector or a marked entrance cannot seed the set.
+2. Follow legal car transitions from those seeds through unmarked parts
+   within that same outline, crossing no marked barrier. Track visited
+   transition states. A gate inside the outline stops that path. Never
+   continue the search through a neighbouring lot and back. One enclosing
+   mapped area still gets its own search (RD-083, N25).
+3. Exempt a traversal only on a leg incident to that stop and only for a
+   part reached in one of its own searches. On a stop-to-stop leg test
+   each endpoint's sets independently. Never pool outlines before searching
+   or carry an exemption to another leg. No barrier or marked part is exempt.
+
+**Compare before returning any leg.** Build tentative drives with the usual
+route, run, gap, entrance and stop checks. Keep refusals other than the
+crossings under consideration, including the area limits in step 6. Check
+the actual joined drive at each stop against its resolved arrival and
+departure. Count each marked barrier passage by node identity and each
+non-exempt traversal subject to the bound by directed source interval.
+As a conservative proof, compare each orientation separately. A reverse
+traversal cannot spend a forward count. Sweep ordered cuts per directed
+node pair and way occurrence, adding comparison starts and subtracting
+candidate starts, with opposite changes at ends. Combine all changes at
+each cut before testing the balance over the next interval. A negative
+balance fails. Coalesce duplicate reports of one gate passage
+at a shared edge or leg boundary, never separate visits to the same node.
+If continuity or passage count cannot be proved, withhold the candidate.
+
+Sum across **all** legs, including those with no warning. For each key the
+sum must be at most the no-stop count, absent keys counting as zero.
+Thus outside–inside–outside–inside fails against one gate passage even
+when each leg alone passes. Try the outside stop first or omit an unproved
+stop. Recheck the whole pair after any insertion, removal, reorder or reroute.
+Return only a complete checked sequence. Identify each leg crossing a marked
+way or barrier as warned with its own FR-131 stretches. Preserve FR-130,
+confirmation, the independent #293, #275 and #276 checks and the ceiling
+using the accepted drives' own figures.
+
+**Verification owed.** In #300's Valhalla fixtures establish each premise
+from the same extract before testing AC8–AC12 (both allowed stops, extra
+gate, unsplit way, repeated passage and tied routes) and AC13–AC17 (linked
+lots, unrelated shortcut, false entrances, overlapping outlines and interior
+gate). Include repeated partial intervals, a gate at a leg join, stale
+publication and same-coordinate offers with different provenance.
 
 ### Avoiding, not only refusing
 
@@ -1185,7 +1302,7 @@ The **deployment model** left this list on 14 August 2026, having been handed to
 
 The **schema** left this list on 6 August 2026, and only for the two tables *§ The schema* proposes — the synced zone table and the plan store behind `PlanStore`. The **OSM-derived feature tables** of *§ D4* are still owed and sit deliberately outside that section: they carry the enforceable exclusions in access classification, which makes them a safety surface owed its own design and its own review rather than an appendix to this one. What else that section leaves open is listed in *§ What this section does not cover*.
 
-The **access markings** were designed in *§ The access-marking tables* on ADR-0008 (#248). Road class and speed evidence are covered under *Stopping ways* (#399). Barriers as obstacles to access, `layer`/`bridge`/`tunnel` relationships and parking features beyond shared nodes still need their own design and review.
+The **access markings** were designed in *§ The access-marking tables* on ADR-0008 (#248). Road class and speed evidence are covered under *Stopping ways* (#399). Barriers as obstacles to access, `layer`/`bridge`/`tunnel` relationships and parking discovery beyond shared nodes still need their own design and review. *§ Proving stops along a warned leg (#300)* describes the outline evidence needed for routing only.
 
 ---
 
