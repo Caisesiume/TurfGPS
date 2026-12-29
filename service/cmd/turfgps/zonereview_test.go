@@ -79,9 +79,8 @@ func (*zoneReviewMap) Route(_ context.Context, from, to planner.Point, _ []plann
 	return planner.Route{Duration: 30 * time.Second, Edges: []planner.Edge{{WayID: 1, Shape: shape}}}, nil
 }
 
-func zoneReviewHandler(t *testing.T, m *zoneReviewMap) http.Handler {
+func zoneReviewHandler(t *testing.T, plans *planner.Planner, parking bool) http.Handler {
 	t.Helper()
-	plans := reportInputsWithMap(t, m).Planner
 	if err := planner.WithPromotionCap(3, "fixture")(plans); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +90,10 @@ func zoneReviewHandler(t *testing.T, m *zoneReviewMap) http.Handler {
 		"1\t58.999\t17.998\n2\t59.001\t17.998\n3\t59.001\t18.002\n4\t58.999\t18.002\n1\t58.999\t17.998\n"
 	evidence := "stops-v2\t1\t" + clearSHA256 + "\n"
 	for i, lon := range []string{"17.999", "18.001", "18"} {
+		if parking && i == 1 {
+			evidence += "8\t59\t18.001\t1\t59\t18.001\tparking-direct\tparking-or-rest\tfield-27\t88\n" + ground
+			continue
+		}
 		evidence += fmt.Sprintf("%d\t59\t%s\t1\t59\t%s\tservice-direct\troadside\tfield-27\n", 7+i, lon, lon) + ground
 	}
 	path := filepath.Join(t.TempDir(), "stops.tsv")
@@ -154,14 +157,8 @@ type liveReviewReport struct {
 	}
 }
 
-func TestLiveZoneReview(t *testing.T) {
-	synctest.Test(t, testLiveZoneReview)
-}
-
-func testLiveZoneReview(t *testing.T) {
-	m := &zoneReviewMap{sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1}
-	h := zoneReviewHandler(t, m)
-	post := func(path, body string, status int) liveReviewReport {
+func reviewPost(t *testing.T, h http.Handler) func(string, string, int) liveReviewReport {
+	return func(path, body string, status int) liveReviewReport {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
 		r.Header.Set("Accept", "application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json")
@@ -185,10 +182,20 @@ func testLiveZoneReview(t *testing.T) {
 		}
 		return got
 	}
-	const search = `{"origin":{"latitude":59,"longitude":17.99},"destination":{"latitude":59,"longitude":18.01},
+}
+
+const reviewSearch = `{"origin":{"latitude":59,"longitude":17.99},"destination":{"latitude":59,"longitude":18.01},
  "placed_stops":[{"after":0,"at":{"latitude":59,"longitude":17.995},"access_confirmed_at":{"latitude":59,"longitude":17.995}}],
  "additional_time_seconds":120,"attribute_order":[3,6,8,9,13,14,15,16,21,22,23]}`
-	first := post("/recommendations", search, 200)
+
+func TestLiveZoneReview(t *testing.T) {
+	synctest.Test(t, testLiveZoneReview)
+}
+
+func testLiveZoneReview(t *testing.T) {
+	m := &zoneReviewMap{sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1}
+	post := reviewPost(t, zoneReviewHandler(t, reportInputsWithMap(t, m).Planner, false))
+	first := post("/recommendations", reviewSearch, 200)
 	searches := m.searches
 	original := first.RouteInfo[0]
 	if !slices.Equal(original.Map.Placed, []int{1}) || len(original.Map.Legs) == 0 || len(original.Map.Locations) == 0 {
@@ -259,15 +266,115 @@ func testLiveZoneReview(t *testing.T) {
 	time.Sleep(time.Nanosecond)
 	edit(4, undo, 410)
 
-	fresh := post("/recommendations", search, 200)
+	fresh := post("/recommendations", reviewSearch, 200)
 	if fresh.Review.Token == token || fresh.Review.Token == "" {
 		t.Fatal("new solve did not start a separate review")
 	}
-	token = post("/recommendations", search, 200).Review.Token
+	token = post("/recommendations", reviewSearch, 200).Review.Token
 	check(edit(0, reject7, 200), 1, 7, 8, 8)
 	m.load++
 	edit(1, undo, 410)
 	token = fresh.Review.Token
 	check(fresh, 0, 0, 0, 7)
 	edit(0, reject7, 410)
+}
+
+type parkingReviewMap struct {
+	zoneReviewMap
+	carNode              int64
+	resolved, membership bool
+}
+
+var eastParking = planner.Point{Latitude: 59, Longitude: 18.001}
+
+func (m *parkingReviewMap) StoppingWay(ctx context.Context, load planner.AccessLoad, id int64) (planner.StoppingWayEvidence, error) {
+	w, err := m.zoneReviewMap.StoppingWay(ctx, load, id)
+	w.ParkingNodes = append(w.ParkingNodes, planner.ParkingNode{
+		ID: 88, At: eastParking, Restriction: planner.NoRestrictionRecorded, SiteChecked: true,
+	})
+	return w, err
+}
+
+func (m *parkingReviewMap) ResolveDrivingStop(ctx context.Context, p planner.StoppingPosition) (*planner.DrivingStop, error) {
+	if p.At != eastParking {
+		return m.zoneReviewMap.ResolveDrivingStop(ctx, p)
+	}
+	m.resolved = p.DrivingWayID == 1 && p.Feature.Kind == planner.MappedParking && p.Feature.OSMType == "n" && p.Feature.OSMID == 88
+	return &planner.DrivingStop{At: eastParking, WayID: 1, NodeID: m.carNode}, nil
+}
+
+func (m *parkingReviewMap) ParkingSite(_ context.Context, load planner.AccessLoad, kind string, id int64) (bool, error) {
+	m.membership = load == (planner.AccessLoad{ID: m.load, SHA256: clearSHA256}) && kind == "n" && id == 88
+	return !m.membership, nil
+}
+
+func TestLiveParkingReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		carNode int64
+		want    int32
+	}{
+		{"shared node", 88, 8},
+		{"different node at same point", 89, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &parkingReviewMap{zoneReviewMap: zoneReviewMap{
+				sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1,
+			}, carNode: tc.carNode}
+			post := reviewPost(t, zoneReviewHandler(t, reportInputsWithMap(t, m).Planner, true))
+			start := func() liveReviewReport {
+				t.Helper()
+				r := post("/recommendations", reviewSearch, 200)
+				if r.Review.Token == "" || r.Review.Revision != 0 || len(r.Routes[0]) != 1 || r.Routes[0][0].Zone != 7 || r.RouteInfo[0].AdditionalTimeSeconds != "84" {
+					t.Fatalf("expected a single 84s service stop, got %v at %s", r.Routes, r.RouteInfo[0].AdditionalTimeSeconds)
+				}
+				return r
+			}
+			edit := func(r liveReviewReport, action string, status int) liveReviewReport {
+				t.Helper()
+				return post("/recommendations/review", fmt.Sprintf(`{"token":%q,"revision":%d,"route":0,%s}`, r.Review.Token, r.Review.Revision, action), status)
+			}
+			const reject = `"action":"reject","zone":7`
+			const undo = `"action":"undo"`
+			first := start()
+			if !m.resolved {
+				t.Fatal("expected car resolution for parking node 88 on way 1")
+			}
+			m.resolved, m.membership = false, false
+			next := edit(first, reject, 200)
+			r, stops, info := next.Review, next.Routes[0], next.RouteInfo[0]
+			if r.Token != first.Review.Token || r.Revision != 1 || r.Removed != 7 || r.Suggested != tc.want || !r.CanUndo {
+				t.Fatalf("revision %d removed %d suggested %d (want %d) undo %t", r.Revision, r.Removed, r.Suggested, tc.want, r.CanUndo)
+			}
+			if tc.want == 0 {
+				if len(stops) != 0 || len(info.Map.Zones) != 0 || info.AdditionalTimeSeconds != "0" {
+					t.Fatalf("mismatched node retained %v at %s", stops, info.AdditionalTimeSeconds)
+				}
+				return
+			}
+			if !m.resolved || !m.membership {
+				t.Fatalf("replacement rechecks for node 88: car=%t membership=%t", m.resolved, m.membership)
+			}
+			if len(stops) != 1 || stops[0].Zone != 8 || len(stops[0].AdditionalZones) != 0 ||
+				!slices.Equal(stops[0].Notices, []string{"We’re unsure whether you can stop here."}) ||
+				len(info.Map.Zones) != 1 || info.Map.Zones[0].ID != 8 || info.Map.Zones[0].Name != "East" {
+				t.Fatalf("unexpected parking replacement %v, map %v", stops, info.Map.Zones)
+			}
+			if d, err := time.ParseDuration(info.AdditionalTimeSeconds + "s"); err != nil || d != 114*time.Second || d > 120*time.Second {
+				t.Fatalf("parking time %s, want 114s within the requested budget of 120s", info.AdditionalTimeSeconds)
+			}
+			back := edit(next, undo, 200)
+			if back.Review.Revision != 2 || back.Review.CanUndo || !reflect.DeepEqual(back.RouteInfo, first.RouteInfo) || !reflect.DeepEqual(back.Routes, first.Routes) {
+				t.Fatal("undo did not restore original service stop and drive")
+			}
+			pending := start()
+			replaced := edit(back, reject, 200)
+			if replaced.Review.Suggested != 8 {
+				t.Fatal("expected parking replacement before publication change")
+			}
+			m.load++
+			edit(pending, reject, 410)
+			edit(replaced, undo, 410)
+		})
+	}
 }
