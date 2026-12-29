@@ -403,20 +403,23 @@ Rationale:    FR-132 and FR-133 test that the stretch is distinguished and
 Resolved-by:  #273
 ```
 
-## FR-141 — Show a stop the user places on an uncertain candidate's marker as uncertain
+## FR-141 — Keep the stopping notice visible on placement and moves
 
 ```
-Statement:    The system shall show stopping uncertainty at the location
-              and on a stop the driver places there, using only the
-              stopping notice in DESIGN.md § Choosing a stop with uncertain access.
+Statement:    The system shall show stopping uncertainty at the location and
+              wherever it shows a stop the driver places or moves there,
+              including anywhere within a parking area whose own marking
+              made an offered candidate uncertain, using only the stopping
+              notice in DESIGN.md § Choosing a stop with uncertain access.
 Category:     Recommendation disclosure
 Source:       SPECIFICATION.md § Requirements the data cannot verify;
               SPECIFICATION.md § What establishes a stopping position;
-              DESIGN.md § Choosing a stop with uncertain access
+              DESIGN.md § Choosing a stop with uncertain access;
+              DECISIONS.md § RD-108
 Priority:     SHOULD
-Verification: test — inspect the location and the placed stop before and
-              after confirmation, with a known restriction, with no known
-              reason and with an established unrestricted control.
+Verification: test — check the notice before and after confirmation for
+              placement and moves within and outside the area, with and
+              without a known reason or an independent warning
 Acceptance:   given a restricted stopping option, including an independently
               marked aisle, a private service road or parking behind a
               restricted gate, when the driver reviews the location, then
@@ -426,17 +429,27 @@ Acceptance:   given a restricted stopping option, including an independently
               reason is known, when the driver places a stop at its point
               or on its marker, then the same notice stays visible wherever
               the stop is shown, including after access confirmation
-              given a stop the driver places at a point with no stopping
-              uncertainty, when it is shown, then this notice is absent
+              given a parking area whose own marking made an offered
+              candidate uncertain, when the driver places or moves a stop
+              anywhere within that parking area, even off every candidate
+              point and marker, then the same notice stays visible wherever
+              the stop is shown, including after access confirmation
+              given a point outside every such parking area, when the driver
+              places or moves a stop there, then the notice is absent if
+              there is no other cause of stopping uncertainty and remains
+              wherever independently required, including for an automatic
+              shared-node suggestion under `DECISIONS.md § RD-107`
 Status:       to-build
 Depends-on:   FR-139
-Volatility:   stable — the Owner chose the short notice and its scope
-              (`DECISIONS.md § RD-077` and `DECISIONS.md § RD-099`).
-Risk:         Removing the notice after confirmation implies that the
-              system independently verified a place to stop.
-Rationale:    A driver can choose a point without establishing its
-              suitability. Show the uncertainty even when the map cannot
-              explain it. Other disclosures, including a required warning
-              about a private route, are separate.
+Volatility:   settled
+Risk:         Moving off the marker within the same parking area or
+              confirming access could hide uncertainty that still applies.
+Rationale:    `DECISIONS.md § RD-077` and `DECISIONS.md § RD-099` preserve
+              the notice after placement. `DECISIONS.md § RD-108` applies
+              it across the same marked parking area.
+              Choosing a point does not establish its suitability.
+              Keep the notice even when the map cannot explain it. Other
+              disclosures, including a required warning about a private
+              route, are separate.
 Resolved-by:  #278
 ```
