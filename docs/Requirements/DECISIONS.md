@@ -5540,3 +5540,25 @@ Interpretation: “Use the shared-node rule and keep the warning”. The OSM
 Rung:           n/a — the Owner decided the scope of automatic suggestions.
 Affects:        SPECIFICATION.md § What establishes a stopping position.
 ```
+
+## RD-108 — Does moving a stop off the marker clear the parking warning?
+
+```
+Date:           2026-12-29
+Decided-by:     The Owner, relayed by the coordinator for #284.
+Question:       If the driver moves a stop off a customers-only parking
+                area's marker but stays inside the same area, does the
+                stopping notice still apply?
+Interpretation: Yes. Where the parking area's own marking made an offered
+                candidate uncertain, the notice applies anywhere in that
+                area, including a first placement away from the marker.
+                Moving clears the previous confirmation under
+                DESIGN.md § Choosing a stop with uncertain access.
+                Outside every such area this rule adds no notice.
+                Keep all independent warnings, including those for
+                shared nodes under RD-107. Private-route warnings stay
+                separate. Eligibility for automatic suggestions is unchanged.
+Rung:           n/a — RD-077 and RD-099 keep the notice after placement but
+                leave its extent off the marker open. The Owner settled it.
+Affects:        FR-141 and #278 AC5.
+```

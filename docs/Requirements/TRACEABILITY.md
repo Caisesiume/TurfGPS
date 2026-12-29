@@ -177,7 +177,7 @@ One row per non-retired requirement. Every requirement in the corpus appears her
 | `FR-138` — Offer no stopping position the system chose behind a private or access-restricted way or barrier | Drivable legs and journey cost | #276 |
 | `FR-139` — Record a stopping position the user places on the map as one the user chose | The stopping position, and the roads a stop may be proposed on | #277, #278 |
 | `FR-140` — Serve no stopping position the system chose on a parking area marked private or access-restricted | Drivable legs and journey cost | #276 |
-| `FR-141` — Show a stop the user places on an uncertain candidate's marker as uncertain | The stopping position, and the roads a stop may be proposed on | #278 |
+| `FR-141` — Keep the stopping notice visible on placement and moves | The stopping position, and the roads a stop may be proposed on | #278 |
 | `FR-142` — Treat what a site relation marked private or access-restricted groups as marked | Drivable legs and journey cost | #303 |
 | `FR-143` — Offer no stopping position the system chose at a parking area that a marked site relation names | Drivable legs and journey cost | #276, #303 |
 | `FR-144` — Load past a feature the access-marking load cannot read whole for a named reason, reporting it | Drivable legs and journey cost | #301, #303 |
