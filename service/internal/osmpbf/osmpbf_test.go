@@ -135,6 +135,43 @@ func (c *collect) Node(n Node) error         { c.nodes = append(c.nodes, n); ret
 func (c *collect) Way(w Way) error           { c.ways = append(c.ways, w); return nil }
 func (c *collect) Relation(r Relation) error { c.rels = append(c.rels, r); return nil }
 
+func TestDuplicateNodeTags(t *testing.T) {
+	t.Parallel()
+
+	b := block{strings: [][]byte{nil, []byte("access"), []byte("access"), []byte("private"), []byte("yes"), []byte("private")}}
+	for name, values := range map[string][2]uint64{
+		"private then yes": {3, 4},
+		"yes then private": {4, 3},
+		"identical":        {3, 5},
+	} {
+		plain := append(pbUint(1, pbZig(11)), pbPacked(2, 1, 2)...)
+		plain = append(plain, pbPacked(3, values[0], values[1])...)
+		plain = append(plain, pbUint(8, 0)...)
+		plain = append(plain, pbUint(9, 0)...)
+
+		dense := append(pbPacked(1, pbZig(11)), pbPacked(8, 0)...)
+		dense = append(dense, pbPacked(9, 0)...)
+		dense = append(dense, pbPacked(10, 1, values[0], 2, values[1], 0)...)
+
+		for encoding, decode := range map[string]func(Handler) error{
+			"plain": func(h Handler) error { return b.node(plain, h) },
+			"dense": func(h Handler) error { return b.dense(dense, h) },
+		} {
+			t.Run(encoding+"/"+name, func(t *testing.T) {
+				var c collect
+				err := decode(&c)
+				if name == "identical" {
+					if err != nil || len(c.nodes) != 1 || c.nodes[0].Tags["access"] != "private" {
+						t.Fatalf("want one private node, got %+v, %v", c.nodes, err)
+					}
+				} else if err == nil || len(c.nodes) != 0 {
+					t.Fatalf("want rejection before delivery, got %+v, %v", c.nodes, err)
+				}
+			})
+		}
+	}
+}
+
 func TestConflictingRelationTagsSurviveDecoding(t *testing.T) {
 	t.Parallel()
 	var table []byte

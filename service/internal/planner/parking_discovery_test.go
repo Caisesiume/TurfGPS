@@ -190,12 +190,18 @@ func TestRouteParkingDiscovery(t *testing.T) {
 	}
 }
 
+type parkingVisitWays map[int64]StoppingWayEvidence
+
+func (ways parkingVisitWays) StoppingWay(_ context.Context, _ AccessLoad, id int64) (StoppingWayEvidence, error) {
+	return ways[id], nil
+}
+
 func TestServiceStopParkingOnAnotherVisit(t *testing.T) {
 	t.Parallel()
 	b, checks := discoveryFixture(t, 1)
 	_, max := roadFixture(t)
 	z := corridor.Zone{ID: 1, Latitude: shops.Latitude, Longitude: shops.Longitude}
-	// Only the two visits to shops are in range. Either way alone admits a stop.
+	// Only the two visits to shops are in range.
 	turn := northBy(2 * b.road.direct.metres)(shops)
 	shape := []Point{shops, turn, shops}
 	b.road.halfWidths[0] = b.road.direct.metres
@@ -203,27 +209,38 @@ func TestServiceStopParkingOnAnotherVisit(t *testing.T) {
 		{WayID: 41, Shape: shape[:2]}, {WayID: 42, Shape: shape[1:]},
 	}}}
 	for _, tc := range []struct {
-		way int64
-		at  Point
-	}{{42, turn}, {41, shops}, {42, shops}} {
-		checks.road = func(_ context.Context, pos StoppingPosition) (StoppingRoad, error) {
-			r := StoppingRoad{WayID: pos.DrivingWayID, ClassAdmitted: true, EstablishedLimitKPH: max,
-				service: NoRestrictionRecorded, parkingNodes: []ParkingNode{}}
-			if r.WayID == tc.way {
-				r.parkingNodes = append(r.parkingNodes, ParkingNode{ID: 73, At: tc.at, SiteChecked: true, Restriction: RestrictionRecorded})
+		way     int64
+		at      Point
+		noSpeed bool
+	}{
+		{42, turn, false}, {41, shops, false}, {42, shops, false},
+		{42, turn, true}, {41, shops, true}, {42, shops, true},
+	} {
+		ways := parkingVisitWays{}
+		for _, id := range []int64{41, 42} {
+			w := StoppingWayEvidence{
+				Way:                osmpbf.Way{ID: id, Tags: map[string]string{"highway": "service", "maxspeed": max}},
+				ServiceRestriction: NoRestrictionRecorded, LevelTagsComplete: true, ParkingNodes: []ParkingNode{},
 			}
-			return r, nil
+			if id == tc.way {
+				w.ParkingNodes = []ParkingNode{{ID: 73, At: tc.at, SiteChecked: true, Restriction: RestrictionRecorded}}
+				if tc.noSpeed {
+					delete(w.Tags, "maxspeed")
+				}
+			}
+			ways[id] = w
 		}
+		checks.road = publishedRoad(ways, b.load)
 		pos, _, err := b.road.serviceStop(t.Context(), z, checks)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if tc.at == turn {
 			if pos == nil || pos.At != shops || pos.Feature.Kind != MappedServiceRoad || pos.DrivingWayID != 41 {
-				t.Fatalf("clear service visit: %+v", pos)
+				t.Fatalf("clear service visit (noSpeed=%v): %+v", tc.noSpeed, pos)
 			}
 		} else if pos != nil {
-			t.Fatalf("restricted parking on way %d allowed %+v", tc.way, pos)
+			t.Fatalf("restricted parking on way %d (noSpeed=%v) allowed %+v", tc.way, tc.noSpeed, pos)
 		}
 	}
 }

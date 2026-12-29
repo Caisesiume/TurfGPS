@@ -141,15 +141,10 @@ CREATE TEMP TABLE run_road (id bigint NOT NULL, nodes bigint[] NOT NULL) ON COMM
 // Preserve the key families consumed by StoppingRoadFromWay and the
 // service road's own evidence. These raw tags cannot grant a stop.
 // Even unreadable or empty qualifiers must survive to the planner.
-// Without both a highway and some speed evidence a way cannot qualify.
+// Parking on a speedless highway can veto a service stop at the same
+// coordinate on another visit, even though the highway cannot qualify.
 func (b *roadBatch) add(w osmpbf.Way) error {
 	if _, ok := w.Tags["highway"]; !ok {
-		return nil
-	}
-	_, base := w.Tags["maxspeed"]
-	_, forward := w.Tags["maxspeed:forward"]
-	_, backward := w.Tags["maxspeed:backward"]
-	if !base && !forward && !backward {
 		return nil
 	}
 	parking := []parkingNode{} // [] is checked absence, NULL is legacy.
@@ -161,6 +156,14 @@ func (b *roadBatch) add(w osmpbf.Way) error {
 			}
 			seen[id] = true
 			parking = append(parking, p)
+		}
+	}
+	if len(parking) == 0 {
+		_, base := w.Tags["maxspeed"]
+		_, forward := w.Tags["maxspeed:forward"]
+		_, backward := w.Tags["maxspeed:backward"]
+		if !base && !forward && !backward {
+			return nil
 		}
 	}
 	if b.parkingRefs+len(parking) > maxRoadRefs {

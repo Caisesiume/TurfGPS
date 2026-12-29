@@ -30,21 +30,32 @@ func TestSharedParkingEvidence(t *testing.T) {
 		{ID: 1, Nodes: []int64{id, 4, 2, id}, Tags: tags},
 		{ID: 2, Nodes: []int64{4}, Tags: tags},
 		{ID: 3, Nodes: []int64{id}, Tags: map[string]string{"highway": "service"}},
+		{ID: 4, Nodes: []int64{4}, Tags: map[string]string{"highway": "service"}},
+		{ID: 5, Nodes: []int64{2}, Tags: map[string]string{"highway": "residential"}},
 	} {
 		if err := b.add(w); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(b.rows) != 2 || !maps.Equal(b.rows[0][1].(map[string]string), tags) {
+	if len(b.rows) != 4 || !maps.Equal(b.rows[0][1].(map[string]string), tags) {
 		t.Fatalf("staged %v", b.rows)
+	}
+	// A later visit needs the parking veto even when this road lacks speed evidence.
+	for i, highway := range []string{"service", "residential"} {
+		row := b.rows[i+2]
+		if row[0] != []int64{3, 5}[i] || !maps.Equal(row[1].(map[string]string), map[string]string{"highway": highway}) {
+			t.Fatalf("speedless way: %v", row)
+		}
 	}
 	for i, want := range []string{
 		`[{"id":9007199254740993,"latitude":57.1234567,"longitude":11.7654321,"restricted":false},{"id":2,"latitude":57,"longitude":11,"restricted":true}]`,
 		"[]",
+		`[{"id":9007199254740993,"latitude":57.1234567,"longitude":11.7654321,"restricted":false}]`,
+		`[{"id":2,"latitude":57,"longitude":11,"restricted":true}]`,
 	} {
 		got, err := json.Marshal(b.rows[i][2])
 		if err != nil || string(got) != want {
-			t.Fatalf("way %d: %s, %v", i+1, got, err)
+			t.Fatalf("way %d: %s, %v", b.rows[i][0], got, err)
 		}
 	}
 }

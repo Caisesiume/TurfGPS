@@ -884,8 +884,11 @@ Missing tags cannot prove that a restriction is absent.
 **Shared parking nodes (#276).** Migration 0014 adds nullable JSONB
 `stopping_way.parking_nodes`. SQL NULL means unchecked legacy data, and
 `[]` means the loader found no parking nodes on that way. The loader retains
-`amenity=parking` nodes and follows actual node references on speed-evidenced
-roads. Each entry holds a positive signed 64-bit integer `id` (never converted
+`amenity=parking` nodes and follows actual node references on highways.
+When speed evidence is missing, a shared node still prevents a generic
+service stop at the same point on another visit. The road remains ineligible
+for a suggested stop. Conflicting duplicate node tags abort the load.
+Each entry holds a positive signed 64-bit integer `id` (never converted
 through floating point), exact OSM `latitude` and `longitude`, and a boolean
 `restricted` for the node's own marking. The publication transaction includes
 restricted nodes so a rejected point cannot become a generic service stop.

@@ -46,8 +46,9 @@ func TestParkingSitePBF276(t *testing.T) {
 		{ID: 7, Latitude: 57.105, Longitude: 11.712},
 		{ID: 8, Latitude: 57.105, Longitude: 11.717, Restricted: true},
 	}
-	if len(stops.rows) != 4 || stops.rows[0][0] != int64(101) || !slices.Equal(stops.rows[0][2].([]parkingNode), want) ||
-		stops.rows[1][0] != int64(102) || len(stops.rows[1][2].([]parkingNode)) != 0 {
+	if len(stops.rows) != 5 || stops.rows[0][0] != int64(101) || !slices.Equal(stops.rows[0][2].([]parkingNode), want) ||
+		stops.rows[1][0] != int64(102) || len(stops.rows[1][2].([]parkingNode)) != 0 ||
+		stops.rows[3][0] != int64(104) || !slices.Equal(stops.rows[3][2].([]parkingNode), want[1:2]) {
 		t.Fatalf("shared parking nodes: %+v", stops.rows)
 	}
 	if len(ex.SiteMembers) != 3 || !siteMember303(t, ex, 3030, 'n', parkingID276).Parking ||
@@ -73,7 +74,7 @@ func TestParkingNodePublication276(t *testing.T) {
 			t.Fatal(err)
 		}
 		load, err := store.CurrentLoad(ctx)
-		if err != nil || load.ID != rec.ID || load.SHA256 != rec.SHA256 || rec.StoppingWays != 4 {
+		if err != nil || load.ID != rec.ID || load.SHA256 != rec.SHA256 || rec.StoppingWays != 5 {
 			t.Fatalf("publication %+v, %+v, %v", rec, load, err)
 		}
 		return load
@@ -107,7 +108,7 @@ func TestParkingNodePublication276(t *testing.T) {
 				free,
 				{ID: 8, At: planner.Point{Latitude: 57.105, Longitude: 11.717}, Restriction: planner.RestrictionRecorded, SiteChecked: true},
 			},
-			102: {}, 103: {restricted}, 104: nil, 105: {restricted},
+			102: {}, 103: {restricted}, 104: {free}, 105: {restricted},
 		} {
 			way, err := store.StoppingWay(ctx, load, id)
 			if err != nil || way.ID != id || (way.ParkingNodes == nil) != (want == nil) || !slices.Equal(way.ParkingNodes, want) {
