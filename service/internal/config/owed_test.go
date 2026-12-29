@@ -3,6 +3,9 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
 // Exercise every missing subset independently of the shape each parser
@@ -49,6 +52,50 @@ func TestRequireOwedSubsets(t *testing.T) {
 					t.Errorf("expected only %v to be reported, got %v", missing, err)
 				}
 			}
+		}
+	}
+}
+
+func TestLoadReserveBound(t *testing.T) {
+	want, err := planner.NewReserveBound(90*time.Second, "study")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		raw, origin string
+		valid       bool
+	}{
+		{" 1m30s ", " study ", true},
+		{"", "study", false},
+		{"1", "study", false},
+		{"0s", "study", false},
+		{"-1s", "study", false},
+		{"1s", " ", false},
+		{"1s", "", false},
+		{"9223372036854775808ns", "study", false},
+	} {
+		values := map[string]string{
+			EnvUncertainBound:       tc.raw,
+			EnvUncertainBoundOrigin: tc.origin,
+			EnvGradient:             "0.1",
+			EnvGradientOrigin:       "study",
+			EnvEndTolerance:         "1",
+			EnvEndToleranceOrigin:   "study",
+		}
+		lookup := func(key string) (string, bool) {
+			v := values[key]
+			return v, v != ""
+		}
+		got, err := LoadReserveBound(lookup)
+		if validationErr := ValidateEnforcement(lookup); (validationErr == nil) != tc.valid {
+			t.Errorf("validation for %+v: %v", tc, validationErr)
+		}
+		if tc.valid {
+			if err != nil || got != want {
+				t.Errorf("valid bound mismatch: %v", err)
+			}
+		} else if err == nil || got != (planner.ReserveBound{}) {
+			t.Errorf("accepted %+v", tc)
 		}
 	}
 }

@@ -24,6 +24,7 @@ const (
 // Only completed direct and walking estimates carry a priced stop.
 type ClassifiedCandidate struct {
 	routeIndex     int
+	traversal      *reserveTraversal
 	zone           corridor.Zone
 	class          AccessClass
 	position       StoppingPosition
@@ -156,6 +157,9 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks,
 		}
 		// Walking validation can replace the candidate with the chosen walk.
 		c.routeIndex = index
+		if c.traversal != nil {
+			c.traversal.visit = index
+		}
 		c.estimate.stop.routeVertex = new(index)
 		return nil
 	}

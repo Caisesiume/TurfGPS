@@ -42,13 +42,20 @@ func ValidateEnforcement(lookup LookupFunc) error {
 	if _, err := planner.ParseGradientThreshold(strings.TrimSpace(raw), origin); err != nil {
 		return fmt.Errorf("%s and %s: %w", EnvGradient, EnvGradientOrigin, err)
 	}
-	raw, _ = lookup(EnvUncertainBound)
-	origin, _ = lookup(EnvUncertainBoundOrigin)
-	duration, err := time.ParseDuration(strings.TrimSpace(raw))
-	if err != nil || duration <= 0 || strings.TrimSpace(origin) == "" {
-		return fmt.Errorf("%s requires a positive duration and %s", EnvUncertainBound, EnvUncertainBoundOrigin)
+	_, err := LoadReserveBound(lookup)
+	return err
+}
+
+// LoadReserveBound reads the same enforcement constant validated at startup.
+func LoadReserveBound(lookup LookupFunc) (planner.ReserveBound, error) {
+	raw, haveValue := lookup(EnvUncertainBound)
+	origin, haveOrigin := lookup(EnvUncertainBoundOrigin)
+	duration, parseErr := time.ParseDuration(strings.TrimSpace(raw))
+	bound, err := planner.NewReserveBound(duration, origin)
+	if !haveValue || !haveOrigin || parseErr != nil || err != nil {
+		return planner.ReserveBound{}, fmt.Errorf("%s requires a positive duration and %s", EnvUncertainBound, EnvUncertainBoundOrigin)
 	}
-	return nil
+	return bound, nil
 }
 
 // requireOwed reports all missing entries together before parsing their values.

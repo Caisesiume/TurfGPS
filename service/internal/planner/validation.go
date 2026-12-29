@@ -35,9 +35,10 @@ type ValidateAccess func(context.Context, corridor.Zone, StoppingPosition) (Acce
 // AccessValidation reports evidence for the selected regime. AccessExcluded
 // is reserved for an independent hard exclusion. A missing fact is unknown.
 type AccessValidation struct {
-	Class      AccessClass
-	Connection *AccessConnection
-	Drivable   bool
+	checkedWalk *GroundSite // Only after matching both traces and verifying terrain on this publication.
+	Class       AccessClass
+	Connection  *AccessConnection
+	Drivable    bool
 	// DirectWayID identifies the stopping way actually examined for
 	// bridge, tunnel, layer and barrier evidence. Even at identical
 	// coordinates the approach cannot vouch for a bridge or tunnel.
@@ -135,6 +136,12 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		}
 	} else if !v.directOn(road.WayID) {
 		return nil
+	}
+	if checks.routeServices && v.Class == AccessUncertain && level == checks.Labels.Supported {
+		site := GroundSite{Load: checks.load, Stop: pos, ZoneID: c.zone.ID, Target: target}
+		if !walking || (v.checkedWalk != nil && *v.checkedWalk == site && checks.maximumWalk.permits(c.walk)) {
+			c.traversal = &reserveTraversal{site: site, walk: c.walk}
+		}
 	}
 	if v.Class != required || level == checks.Labels.Uncertain {
 		return nil

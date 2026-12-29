@@ -167,6 +167,7 @@ func (b DetourBase) checkWalkProfile(ctx context.Context, v *AccessValidation, s
 	}
 	v.Drivable = true
 	v.Class = AccessParkAndWalk
+	v.checkedWalk = &site
 	v.Terrain = TerrainEvidence{
 		MappedTerrain: true, KnownSurface: true, KnownBarriers: true,
 		ClearStructures: true, KnownLevels: true, ConnectedPath: true,
