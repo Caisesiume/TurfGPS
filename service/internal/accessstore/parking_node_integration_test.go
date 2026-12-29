@@ -4,14 +4,30 @@ package accessstore_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/Caisesiume/TurfGPS/service/internal/accessstore"
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
+
+// Simulate a new publication of identical tiles without changing PostGIS.
+type parkingPublication struct {
+	*accessstore.Store
+	republished bool
+}
+
+func (s *parkingPublication) CurrentLoad(ctx context.Context) (planner.AccessLoad, error) {
+	load, err := s.Store.CurrentLoad(ctx)
+	if s.republished {
+		load.ID++
+	}
+	return load, err
+}
 
 // #276. Only the second parking node belongs to a marked site.
 // Neither node is a driving barrier.
@@ -75,7 +91,8 @@ func TestSharedParkingNodeOffer(t *testing.T) {
 			if hits := fx.offerArrival(t, from, want); len(hits) != 0 {
 				t.Fatalf("site changed the driving approach: %v", hits)
 			}
-			p, limit := fx.offerPlanner(t, fx.store)
+			store := &parkingPublication{Store: fx.store}
+			p, limit := fx.offerPlanner(t, store)
 			// A standalone caller claiming clear membership cannot override the store.
 			checkStopOffer(t, p, from, want, tc.offer)
 			req := planner.Request{Origin: from, Destination: at, AdditionalTimeLimit: limit}
@@ -93,12 +110,23 @@ func TestSharedParkingNodeOffer(t *testing.T) {
 					}
 					return planner.Stop{Zone: z.ID, At: pos.At, Time: time.Minute}, nil
 				},
-			}.WithRouteServiceStops(func(_ context.Context, site planner.GroundSite) (planner.GroundEvidence, error) {
+			}
+			ground := func(_ context.Context, site planner.GroundSite) (planner.GroundEvidence, error) {
 				if marked || site.ZoneID != 1 || site.Load != load || site.Stop != want || site.Target != at {
 					t.Fatalf("ground check drifted: %+v", site)
 				}
 				return parkingNodeGround(site), nil
+			}
+			checks = checks.WithRouteServiceStops(ground)
+			reserveChecks := checks.WithRouteServiceStops(func(ctx context.Context, site planner.GroundSite) (planner.GroundEvidence, error) {
+				e, err := ground(ctx, site)
+				e.KnownSurface = false
+				return e, err
 			})
+			reserveChecks.BasePrice = func(context.Context, corridor.Zone, planner.StoppingPosition, planner.StoppingRoad, planner.AccessClass) (planner.Stop, error) {
+				t.Fatal("reserve reached pricing")
+				return planner.Stop{}, nil
+			}
 			checkRoute := func(legs []planner.Leg) {
 				t.Helper()
 				if len(legs) != 1 || legs[0].Warned || !slices.Equal(slices.Compact(wayIDs(legs[0].Edges)), []int64{way}) ||
@@ -115,6 +143,37 @@ func TestSharedParkingNodeOffer(t *testing.T) {
 				}
 				if pos, priced := cs[0].Candidate().Position(); priced == marked || priced && pos != want {
 					t.Fatalf("unexpected parking selection %+v, priced=%v", pos, priced)
+				}
+				reserves, err := b.ClassifyAccess(ctx, reserveChecks)
+				if err != nil || len(reserves) != 1 {
+					t.Fatalf("expected one reserve classification, got %d (%v)", len(reserves), err)
+				}
+				r := reserves[0].Candidate()
+				if _, priced := r.Estimate(); priced || r.Class() != planner.AccessUncertain {
+					t.Fatalf("reserve class=%v, priced=%v", r.Class(), priced)
+				}
+				if label, assessed := r.Confidence(); assessed == marked || assessed && label != "review" {
+					t.Fatalf("unexpected reserve assessment %q, assessed=%v", label, assessed)
+				}
+				for _, pick := range []struct {
+					c   planner.DetourCandidate
+					use planner.ReviewUse
+				}{
+					{cs[0], planner.ReviewReplacement},
+					{reserves[0], planner.ReviewReserve},
+				} {
+					got, err := b.CheckReviewAccess(ctx, pick.c, pick.use)
+					if err != nil || got != tc.offer {
+						t.Fatalf("review use %v: got %v (%v), want %v", pick.use, got, err, tc.offer)
+					}
+					if !marked {
+						store.republished = true
+						got, err = b.CheckReviewAccess(ctx, pick.c, pick.use)
+						store.republished = false
+						if got != planner.OfferWithheld || !errors.Is(err, planner.ErrExtractMismatch) {
+							t.Fatalf("stale review use %v: got %v (%v)", pick.use, got, err)
+						}
+					}
 				}
 				evaluated = true
 				return cs, nil

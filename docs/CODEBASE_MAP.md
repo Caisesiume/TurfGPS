@@ -133,6 +133,17 @@ against that section by a test. Startup binds the direct tolerance to each promo
 specific surviving stops. An uncertain reserve is still unpriced. The
 presentation layer grants no eligibility.
 
+**Replacement and reserve access (#276).** Live classification checks the
+car position before uncertain terrain or walking evidence can end evaluation.
+`internal/planner/reviewpresentation.go` retains independent candidates on
+the server for the selected road. After a rejection, use
+`PresentedAlternative.CheckReviewAccess` with the rejected and proposed zone
+IDs. It checks original membership and delegates to `reviewoffer.go` to
+revalidate the exact visit, car position, site and map publication. This
+answer covers position access only. Reserves remain unpriced. The HTTP
+report omits this state. A review session must still enforce exclusions,
+the time ceiling and disclosure before showing any replacement or reserve.
+
 **Candidate promotion (#74, #75).** `Planner.Promote` in
 `internal/planner/promotion.go` takes each route's deduplicated corridor set
 from `Planner.Corridors`. A caller supplies the selection rule for sets that

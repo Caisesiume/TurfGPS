@@ -23,18 +23,19 @@ const (
 // ClassifiedCandidate pairs a promoted zone with its result on this road.
 // Only completed direct and walking estimates carry a priced stop.
 type ClassifiedCandidate struct {
-	routeIndex   int
-	zone         corridor.Zone
-	class        AccessClass
-	position     StoppingPosition
-	identified   StoppingPosition
-	estimate     AccessEstimate
-	walk         WalkMeasurement
-	outbound     []WalkSegment
-	fallbackWalk time.Duration
-	restricted   bool
-	confidence   string
-	uncertainty  AccessUncertainty
+	routeIndex     int
+	zone           corridor.Zone
+	class          AccessClass
+	position       StoppingPosition
+	identified     StoppingPosition
+	reviewPosition StoppingPosition // Only a verified route stop, independent of pricing.
+	estimate       AccessEstimate
+	walk           WalkMeasurement
+	outbound       []WalkSegment
+	fallbackWalk   time.Duration
+	restricted     bool
+	confidence     string
+	uncertainty    AccessUncertainty
 }
 
 // Zone returns a copy so callers cannot change the promotion's type metadata.
@@ -277,8 +278,20 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 			return nil
 		}
 	}
+	// Discovery binds one exact way even when a walk starts on a joined
+	// way. Check that visit before terrain or walk evidence can be uncertain.
+	if checks.routeServices {
+		if err := c.checkStopOffer(ctx, checks, pos, false); err != nil || c.class == AccessExcluded {
+			return err
+		}
+	}
 	if err := c.validate(ctx, checks, pos, road, refused != nil); err != nil {
 		return err
+	}
+	// Walking validation may have replaced the entire candidate.
+	if checks.routeServices && c.class != AccessExcluded {
+		c.reviewPosition = pos
+		c.uncertainty.StoppingUnverified = true
 	}
 	c.identified = identified
 	return nil
