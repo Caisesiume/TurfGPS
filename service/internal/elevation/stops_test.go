@@ -173,7 +173,7 @@ func TestStopsPublication(t *testing.T) {
 	// Both endpoints are inside, but an inward notch cuts the link.
 	reject(stopData(strings.Replace(directStop, "4\t56.999", "5\t57.000006\t11.001\n6\t57.000005\t10.9999\n7\t57.000004\t11.001\n4\t56.999", 1)))
 	for _, change := range [][2]string{
-		{"stops-v1", "stops-v2"}, {"\n", "\r\n"}, {"\n3\t", "\n0\t"}, {"\n3\t", "\n2147483648\t"},
+		{"stops-v1", "stops-v3"}, {"\n", "\r\n"}, {"\n3\t", "\n0\t"}, {"\n3\t", "\n2147483648\t"},
 		{"57.00001", "57.00001000000000001"}, {"57.00001", "NaN"}, {"57.00001", "91"}, {"57.00001", "57.002"},
 		{"\t42\t", "\t042\t"}, {"\t42\t", "\t0\t"}, {"\t57\t", "\t-0\t"}, {"service-direct", "yes"},
 		{"roadside", "-"}, {"field-27", ""}, {"clear", "unknown"}, {"conflicts-clear", "unknown"}, {"known-surface", "unknown"},
@@ -228,5 +228,104 @@ func TestStopsUnavailable(t *testing.T) {
 		if g, err := s.CheckGround(t.Context(), site); g != (planner.GroundEvidence{}) || err == nil {
 			t.Fatal(g, err)
 		}
+	}
+}
+
+const parkingWalk = "3\t57.001\t11\t42\t57\t11\tparking-walk\tparking-or-rest\tfield-27\t9007199254740993\n"
+const parkingExclude = "3\t57.001\t11\t42\t57\t11\texclude\t-\tfield-27\t9007199254740993\n"
+
+func stopsV2(rows string) string {
+	return strings.Replace(stopData(rows), "stops-v1", "stops-v2", 1)
+}
+
+func TestParkingStops(t *testing.T) {
+	ctx := t.Context()
+	direct := strings.Replace(directStop, "service-direct\troadside\tfield-27", "parking-direct\tparking-or-rest\tfield-27\t9007199254740993", 1)
+	for _, rows := range []string{parkingWalk, direct, parkingExclude} {
+		path, digest := surveyFile(t, stopsV2(rows+"4"+walkStop[1:]))
+		s, err := OpenStops(path, digest, surveyLoad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m, err := s.Manoeuvre(ctx, reviewedSite().Stop); err != nil || m != planner.Roadside {
+			t.Fatal(m, err)
+		}
+		site := reviewedSite()
+		if rows != direct {
+			site.Target.Latitude = 57.001
+		}
+		site.Stop.Feature = planner.StopFeature{Kind: planner.MappedParking, OSMType: "n", OSMID: 9007199254740993, Restriction: planner.NoRestrictionRecorded, SiteChecked: true}
+		z := corridor.Zone{ID: 3, Latitude: site.Target.Latitude, Longitude: 11}
+		check := func(candidate planner.GroundSite, allowed bool) {
+			t.Helper()
+			if excluded, err := s.Excluded(ctx, z, candidate.Stop); err != nil || excluded == allowed {
+				t.Fatal(candidate, excluded, err)
+			}
+			m, err := s.Manoeuvre(ctx, candidate.Stop)
+			if allowed && (err != nil || m != planner.ParkingOrRest) || !allowed && err == nil {
+				t.Fatal(candidate, m, err)
+			}
+			g, err := s.CheckGround(ctx, candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if allowed && rows == direct {
+				if g.Site != candidate || g.Geometry == nil || !g.CompleteProfile {
+					t.Fatal(g)
+				}
+			} else if g != (planner.GroundEvidence{}) {
+				t.Fatal(g)
+			}
+		}
+		check(site, rows != parkingExclude)
+		for _, change := range []func(*planner.StoppingPosition){
+			func(p *planner.StoppingPosition) { p.Feature.SiteChecked = false },
+			func(p *planner.StoppingPosition) { p.Feature.NamedByMarkedSite = true },
+			func(p *planner.StoppingPosition) { p.Feature.Restriction = planner.RestrictionRecorded },
+			func(p *planner.StoppingPosition) { p.Feature.OSMID-- },
+			func(p *planner.StoppingPosition) { p.Feature.OSMType = "w" },
+			func(p *planner.StoppingPosition) { p.DrivingWayID++ },
+			func(p *planner.StoppingPosition) { p.At.Longitude += 0.0000001 },
+		} {
+			bad := site
+			change(&bad.Stop)
+			check(bad, false)
+		}
+	}
+}
+
+func TestParkingStopFormat(t *testing.T) {
+	for _, data := range []string{
+		stopData(parkingWalk), stopData(parkingExclude), stopsV2(parkingWalk + parkingExclude),
+		stopsV2(strings.Replace(walkStop, "service-walk", "parking-walk", 1)),
+		stopsV2(strings.Replace(parkingWalk, "parking-walk", "service-walk", 1)),
+		stopsV2(strings.Replace(parkingWalk, "parking-walk", "parking-direct", 1)),
+		stopsV2(strings.Replace(parkingWalk, "parking-or-rest", "-", 1)),
+		stopsV2(parkingWalk + strings.Replace("4"+parkingExclude[1:], "\t57\t", "\t58\t", 1)),
+	} {
+		path, digest := surveyFile(t, data)
+		if s, err := OpenStops(path, digest, surveyLoad); err == nil || s != nil {
+			t.Errorf("accepted %q", data)
+		}
+	}
+	for _, id := range []string{"", "0", "01", "-1", "1.0", "9223372036854775808", "1\t2"} {
+		path, digest := surveyFile(t, stopsV2(strings.Replace(parkingWalk, "9007199254740993", id, 1)))
+		if s, err := OpenStops(path, digest, surveyLoad); err == nil || s != nil {
+			t.Errorf("accepted node %q", id)
+		}
+	}
+}
+
+func TestParkingNodeIsNeverTheDrivingWayEvidence(t *testing.T) {
+	path, digest := surveyFile(t, stopsV2(strings.Replace(parkingWalk, "9007199254740993", "42", 1)))
+	s, err := OpenStops(path, digest, surveyLoad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pos := reviewedSite().Stop
+	pos.DrivingWayID = 0
+	pos.Feature = planner.StopFeature{Kind: planner.MappedParking, OSMType: "n", OSMID: 42, Restriction: planner.NoRestrictionRecorded, SiteChecked: true}
+	if excluded, err := s.Excluded(t.Context(), corridor.Zone{ID: 3, Latitude: 57.001, Longitude: 11}, pos); err != nil || !excluded {
+		t.Fatal(excluded, err)
 	}
 }

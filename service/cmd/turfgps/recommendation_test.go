@@ -71,6 +71,16 @@ func (w *reportWalks) CheckWalkTerrain(_ context.Context, s planner.GroundSite, 
 
 func reportInputs(t *testing.T) recommendationInputs {
 	t.Helper()
+	return reportInputsWithMap(t, reportMap{})
+}
+
+func reportInputsWithMap(t *testing.T, m interface {
+	planner.RoutingProvider
+	planner.AccessMarkings
+	planner.ZoneCopy
+	planner.RoutingData
+}) recommendationInputs {
+	t.Helper()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -87,7 +97,6 @@ func reportInputs(t *testing.T) recommendationInputs {
 	must(err)
 	ceiling, err := planner.ParseCeilingMultiplier("1", "test")
 	must(err)
-	m := reportMap{}
 	p, err := planner.New(m, m, m, m, planner.EndsWithin(1), planner.WithPromotionCap(2, "test"), planner.WithStoppingRoadPolicy(policy), planner.WithDirectTolerance(direct), planner.WithCorridor(width), planner.WithCeilingMultiplier(ceiling))
 	must(err)
 	rank, err := planner.NewAttributeRanking([]int16{3, 6, 8, 9, 13, 14, 15, 16, 21, 22, 23}, []float64{12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2}, 1, "test")

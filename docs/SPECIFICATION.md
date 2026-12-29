@@ -958,9 +958,18 @@ on that same way when every other check passes. The driver sees
 Permission to stop remains unverified. A recorded restriction still
 prevents automatic selection, and the rules for driver placement still apply.
 
-The rule immediately above leaves a choice open — exclude the zone, or classify it uncertain — and this section decides it. It also settles an object that several sections turn on and none defines. *§ Accessibility principle* requires a connection between *a legal stopping location* and the zone's coordinate; *§ Directly road-accessible zones* has the car stop legally and safely; *§ Park-and-walk zones* has the user stop at a road, parking area, or other suitable access point. Nothing said what makes a position one of those, and a condition on an undefined object cannot fail. Settled on 7 August 2026.
+Under [RD-107](Requirements/DECISIONS.md#rd-107--which-mapped-parking-points-may-turfgps-suggest-automatically),
+TurfGPS may automatically suggest a mapped parking point only if the
+`amenity=parking` node itself belongs to a road on the checked route and
+its coordinates exactly match the car stop. Proximity and parking polygons
+do not qualify. Show “We’re unsure whether you can stop here.” All access,
+road, speed, walking, terrain and time checks still apply. A marked site
+relation naming the point rules it out even if the point permits access.
+This decision leaves explicit driver placement unchanged.
 
-**A stopping position is established only where the map data carries a feature that is itself a place to stop** — a mapped parking area, a lay-by, a rest area, a service road, or an attribute explicitly recording that stopping is permitted. The *kinds* of feature are named here and the attributes identifying each of them deliberately are not: that detail belongs to the OSM-derived feature tables owed under *Architecture.md § Still owed by this document*, which records them as a safety surface owed their own design and their own review. This document is not their home.
+The general rule for insufficient data leaves a choice between excluding a zone and classifying it as uncertain. The stopping position determines which checks apply in *§ Accessibility principle*, *§ Directly road-accessible zones* and *§ Park-and-walk zones*. The original definition was settled on 7 August 2026.
+
+**A stopping position is established only where the map data carries a feature that is itself a place to stop** — a mapped parking area, a lay-by, a rest area, a service road, or an attribute explicitly recording that stopping is permitted. RD-107 above specifies the parking points eligible for automatic suggestions. The map attributes and evidence used to identify stopping positions are documented in *Architecture.md* and require safety review.
 
 **A shoulder was listed here until 7 August 2026 and is struck.** Every other establisher is a distinct mapped feature with its own geometry and its own attributes, and that is precisely what makes the independent binding below true of them: the exclusions get a second object to test, so a lay-by beside a refused road fails on the road while the lay-by is real. A shoulder has no separate object. Establishing a position on it and asking whether the road admits a stop are **the same test on the same way, run twice**, so the guard below cannot bind and the criterion cannot fail. Nothing is lost by removing it: the attributes the data plane will carry are named under *Architecture.md § D4*, and a shoulder attribute is not among them, so the criterion was unfailable against data the store was never going to hold. Lay-by, rest area, service road, and parking area already carry the mapped-safe-place-beside-a-road case this was reaching for. **It is struck on that reasoning and is not forbidden forever** — when the feature tables above are authored against a real extract, a shoulder that turns out to be a separately mapped object with its own attributes may be proposed again on that evidence.
 

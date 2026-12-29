@@ -22,7 +22,7 @@ func (c *Client) ResolveDrivingStop(ctx context.Context, pos planner.StoppingPos
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if pos.Feature.OSMType != "w" || pos.Feature.OSMID <= 0 {
+	if stopWayID(pos) <= 0 {
 		return nil, nil
 	}
 	raw, err := c.post(ctx, c.locateURL, locateRequest{
@@ -33,6 +33,20 @@ func (c *Client) ResolveDrivingStop(ctx context.Context, pos planner.StoppingPos
 		return nil, err
 	}
 	return drivingStop(raw, pos)
+}
+
+// Discovery supplies the shared road for a checked parking node. Locate
+// can confirm that road and point, but cannot prove OSM node membership.
+func stopWayID(pos planner.StoppingPosition) int64 {
+	f := pos.Feature
+	if f.OSMType == "w" {
+		return f.OSMID
+	}
+	if f.OSMType == "n" && f.OSMID > 0 && f.Kind == planner.MappedParking &&
+		f.SiteChecked && !f.NamedByMarkedSite && f.Restriction == planner.NoRestrictionRecorded {
+		return pos.DrivingWayID
+	}
+	return 0
 }
 
 // encoding/json normally overwrites repeated keys. An earlier null or
@@ -81,6 +95,7 @@ func drivingStop(raw []byte, pos planner.StoppingPosition) (*planner.DrivingStop
 	if !r.Edges.seen {
 		return nil, errors.New("missing stop edges")
 	}
+	way := stopWayID(pos)
 	var at planner.Point
 	ambiguous := false
 	for i, e := range r.Edges.value {
@@ -89,7 +104,7 @@ func drivingStop(raw []byte, pos planner.StoppingPosition) (*planner.DrivingStop
 			return nil, errors.New("incomplete or invalid car stop edge")
 		}
 		point := planner.Point{Latitude: *lat, Longitude: *lon}
-		if e.ID.value != pos.Feature.OSMID || i > 0 && point != at {
+		if e.ID.value != way || i > 0 && point != at {
 			ambiguous = true
 		}
 		at = point
@@ -97,7 +112,10 @@ func drivingStop(raw []byte, pos planner.StoppingPosition) (*planner.DrivingStop
 	if len(r.Edges.value) == 0 || ambiguous {
 		return nil, nil
 	}
-	return &planner.DrivingStop{At: at, WayID: pos.Feature.OSMID}, nil
+	if pos.Feature.OSMType == "n" && at != pos.At {
+		return nil, nil
+	}
+	return &planner.DrivingStop{At: at, WayID: way}, nil
 }
 
 // Valhalla 3.9.1 sets RapidJSON's maximum decimal places to six for

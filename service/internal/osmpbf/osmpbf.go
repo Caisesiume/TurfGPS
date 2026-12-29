@@ -523,9 +523,12 @@ func (b *block) node(data []byte, h Handler) error {
 		return fmt.Errorf("node %d carries no coordinate", n.ID)
 	}
 
-	tags, _, err := b.tags(keys, vals)
+	tags, conflict, err := b.tags(keys, vals)
 	if err != nil {
 		return fmt.Errorf("node %d: %w", n.ID, err)
+	}
+	if conflict {
+		return fmt.Errorf("node %d: conflicting values for a duplicate node tag", n.ID)
 	}
 
 	n.Latitude, n.Longitude, n.Tags = b.degrees(b.latOffset, lat), b.degrees(b.lonOffset, lon), tags
@@ -611,6 +614,9 @@ func (b *block) dense(data []byte, h Handler) error {
 					tags = map[string]string{}
 				}
 
+				if prev, exists := tags[key]; exists && prev != val {
+					return fmt.Errorf("dense node %d: conflicting values for a duplicate node tag", id)
+				}
 				tags[key] = val
 				k += 2
 			}

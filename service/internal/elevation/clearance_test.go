@@ -27,7 +27,7 @@ func TestOpenClearance(t *testing.T) {
 		Load: surveyLoad, ZoneID: 3, Target: b,
 		Stop: planner.StoppingPosition{
 			At: a, DrivingWayID: 9007199254740993,
-			Feature: planner.StopFeature{Kind: planner.MappedParking, OSMType: "n", OSMID: 9007199254740995, Restriction: planner.NoRestrictionRecorded},
+			Feature: planner.StopFeature{Kind: planner.MappedParking, OSMType: "n", OSMID: 9007199254740995, Restriction: planner.NoRestrictionRecorded, SiteChecked: true},
 		},
 	}
 	spans := []planner.WalkSpan{{WayID: 42, From: a, To: b}}
@@ -49,10 +49,24 @@ func TestOpenClearance(t *testing.T) {
 			if err != nil || got.CompleteProfile != tc.complete || (got.Barriers == planner.BarrierBetween) != tc.blocked || (got.Structures == planner.LevelsSeparated) != tc.blocked || got.KnownSurface != tc.complete {
 				t.Fatal(got, err)
 			}
-			other := site
-			other.Stop.Feature.OSMID--
-			if got, err := tr.CheckWalkTerrain(t.Context(), other, spans); err != nil || got.Drivable || got.Barriers != 0 {
-				t.Fatal(got, err)
+			approaches, err := tr.MappedApproaches(t.Context(), site)
+			if err != nil || tc.complete && (len(approaches) != 1 || approaches[0].Site != site) {
+				t.Fatal(approaches, err)
+			}
+			for _, change := range []func(*planner.StoppingPosition){
+				func(p *planner.StoppingPosition) { p.Feature.OSMID-- },
+				func(p *planner.StoppingPosition) { p.Feature.SiteChecked = false },
+				func(p *planner.StoppingPosition) { p.Feature.NamedByMarkedSite = true },
+				func(p *planner.StoppingPosition) { p.DrivingWayID-- },
+			} {
+				other := site
+				change(&other.Stop)
+				if got, err := tr.CheckWalkTerrain(t.Context(), other, spans); err != nil || got.Drivable || got.Barriers != 0 {
+					t.Fatal(got, err)
+				}
+				if got, err := tr.MappedApproaches(t.Context(), other); err != nil || len(got) != 0 {
+					t.Fatal(got, err)
+				}
 			}
 		})
 	}

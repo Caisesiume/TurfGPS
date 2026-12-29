@@ -57,6 +57,50 @@ func TestDrivingStopCorrelation(t *testing.T) {
 	}
 }
 
+func TestDrivingStopSharedParking(t *testing.T) {
+	t.Parallel()
+	const way = 9000000000000001302
+	const edge = `{"way_id":9000000000000001302,"correlated_lat":57.1,"correlated_lon":11.2}`
+	const other = `{"way_id":9000000000000001303,"correlated_lat":57.1,"correlated_lon":11.2}`
+	pos := planner.StoppingPosition{
+		At: planner.Point{Latitude: 57.1, Longitude: 11.2}, DrivingWayID: way,
+		Feature: planner.StopFeature{Kind: planner.MappedParking, OSMType: "n", OSMID: way + 1,
+			Restriction: planner.NoRestrictionRecorded, SiteChecked: true},
+	}
+	for _, tc := range []struct {
+		name, edges string
+		resolved    bool
+	}{
+		{"shared", edge, true},
+		{"both directions", edge + "," + edge, true},
+		{"way matches node ID only", other, false},
+		{"junction", edge + "," + other, false},
+		{"drift", `{"way_id":9000000000000001302,"correlated_lat":57.1,"correlated_lon":11.200001}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`[{"input_lat":57.1,"input_lon":11.2,"edges":[` + tc.edges + `]}]`))
+			}))
+			defer srv.Close()
+			client, err := New(srv.URL, 5*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := client.ResolveDrivingStop(t.Context(), pos)
+			if err != nil || (got != nil) != tc.resolved {
+				t.Fatalf("resolution %+v, error %v", got, err)
+			}
+			if got != nil && (got.At != pos.At || got.WayID != way || got.NodeID != 0 || len(got.JoinedWays) != 0) {
+				t.Fatalf("wrong network stop %+v", got)
+			}
+		})
+	}
+	pos.At.Latitude = 57.1000001
+	if got, err := drivingStop([]byte(`[{"input_lat":57.1,"input_lon":11.2,"edges":[`+edge+`]}]`), pos); got != nil || err != nil {
+		t.Fatalf("truncated echo cannot establish exact parking: %+v %v", got, err)
+	}
+}
+
 func TestDrivingStopNeedsWayEvidence(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +117,23 @@ func TestDrivingStopNeedsWayEvidence(t *testing.T) {
 		pos.Feature.OSMType = typ
 		if got, err := client.ResolveDrivingStop(t.Context(), pos); got != nil || err != nil {
 			t.Fatal("unproven feature reached engine")
+		}
+	}
+	for name, modify := range map[string]func(*planner.StoppingPosition){
+		"missing way":  func(p *planner.StoppingPosition) { p.DrivingWayID = 0 },
+		"missing node": func(p *planner.StoppingPosition) { p.Feature.OSMID = 0 },
+		"service node": func(p *planner.StoppingPosition) { p.Feature.Kind = planner.MappedServiceRoad },
+		"relation":     func(p *planner.StoppingPosition) { p.Feature.OSMType = "r" },
+		"unchecked":    func(p *planner.StoppingPosition) { p.Feature.SiteChecked = false },
+		"marked":       func(p *planner.StoppingPosition) { p.Feature.NamedByMarkedSite = true },
+		"unknown":      func(p *planner.StoppingPosition) { p.Feature.Restriction = 0 },
+		"restricted":   func(p *planner.StoppingPosition) { p.Feature.Restriction = planner.RestrictionRecorded },
+	} {
+		p := pos
+		p.Feature.OSMType, p.Feature.SiteChecked, p.DrivingWayID = "n", true, 42
+		modify(&p)
+		if got, err := client.ResolveDrivingStop(t.Context(), p); got != nil || err != nil {
+			t.Errorf("%s reached engine: %+v %v", name, got, err)
 		}
 	}
 	pos.Feature.OSMType = "w"

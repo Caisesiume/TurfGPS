@@ -5523,3 +5523,20 @@ Rung:           n/a — FR-128 applies FR-126 to the marked part of a way but
                 leaves the junction question to the Owner.
 Affects:        FR-128 as it applies FR-126.
 ```
+
+## RD-107 — Which mapped parking points may TurfGPS suggest automatically?
+
+```
+Date:           2026-12-29
+Decided-by:     The Owner on #276,
+                https://github.com/Caisesiume/TurfGPS/issues/276#issuecomment-8169506543
+Question:       Which mapped parking points may TurfGPS suggest automatically?
+Interpretation: “Use the shared-node rule and keep the warning”. The OSM
+                amenity=parking node must belong to a road on the checked
+                route and match the exact car stop. Nearby features and
+                polygons fall outside this approval. Keep the stopping
+                warning and all existing checks, including FR-143 even when
+                the point permits access. Driver placement is unchanged.
+Rung:           n/a — the Owner decided the scope of automatic suggestions.
+Affects:        SPECIFICATION.md § What establishes a stopping position.
+```

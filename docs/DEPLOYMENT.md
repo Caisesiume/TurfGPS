@@ -254,7 +254,8 @@ calculation specification for the road policy and proposed manoeuvre times.
 Supply all three input groups together. Incomplete settings stop startup.
 
 - Provide the reviewed stop file and digest below. Coverage is limited to
-  reviewed service-road positions on the checked route. Missing or excluded
+  reviewed generic service roads and exact shared parking nodes on the
+  checked route. Parking requires `stops-v2`. Missing or excluded
   sites cannot become recommendations.
 - Configure [timing and walking calibration](guides/timing.md). In the
   absence of a linked player, the takeover model uses its unknown-rank
@@ -272,7 +273,7 @@ must be the separately trusted lowercase SHA-256 of the entire reviewed file.
 
 | Local file | Digest | Review and format |
 |---|---|---|
-| `TURFGPS_STOP_EVIDENCE_FILE` | `TURFGPS_STOP_EVIDENCE_SHA256` | [Service-road reviews](guides/stops.md), required for live reports |
+| `TURFGPS_STOP_EVIDENCE_FILE` | `TURFGPS_STOP_EVIDENCE_SHA256` | [Stop reviews](guides/stops.md), required for live reports |
 | `TURFGPS_GROUND_SURVEY_FILE` | `TURFGPS_GROUND_SURVEY_SHA256` | [Surveyed ground grades](guides/elevation.md) |
 | `TURFGPS_WALK_CLEARANCE_FILE` | `TURFGPS_WALK_CLEARANCE_SHA256` | [Directional clearance](guides/clearance.md) |
 
@@ -371,8 +372,39 @@ fails, keep planning drained and repeat the guarded build before swapping.
 For rollback stop updated readers and writers first. **`0013_site_access.down.sql`
 irreversibly discards membership evidence and historical counts.** Recover
 history from backup. Reapply and repeat the guarded reload to restore
-current evidence. The parking flag supplies evidence for
-#276, which owns filtering stop offers.
+current evidence.
+
+**Shared parking nodes (#276).** Rehearse 0014 after 0013 on a disposable
+local or CI copy, including the guarded reload and rollback. Drain planning
+and stop old writers. Follow the [migration procedure](guides/migrations.md)
+and [operator instructions](../migrations/README.md#applying-one). After
+approval and explicit Owner authorisation, apply `migrations/0014_parking_nodes.sql`
+before updating readers and writers. Record zero violations from its audit
+and verify `stopping_way_parking_nodes_check` uses `public.valid_parking_nodes`.
+It checks each array entry's fields, integer ID, coordinate ranges and
+boolean restriction. Legacy rows remain SQL NULL. Never backfill them with
+`[]`, which asserts checked absence.
+
+Repeat the guarded file build below even for an unchanged PBF. Step 3
+publishes parking evidence with the ways and site memberships. Before
+step 4, run the 0013 check above and require one row below matching the
+new load ID and reported `stopping_ways` count. Zero parking nodes is valid.
+
+```sql
+SELECT l.id, count(w.way_id) AS stopping_ways
+FROM public.osm_extract_load AS l
+LEFT JOIN public.stopping_way AS w ON w.load_id = l.id
+WHERE l.current
+GROUP BY l.id
+HAVING count(w.way_id) = count(w.parking_nodes)
+   AND count(w.way_id) = (SELECT count(*) FROM public.stopping_way);
+```
+
+Keep planning drained on mismatch. Recheck and repin [stop reviews](guides/stops.md)
+and other load-bound evidence for the new publication before resuming.
+For rollback stop updated readers and writers first.
+**`0014_parking_nodes.down.sql` irreversibly discards parking evidence.**
+Reapply 0014 and repeat the guarded reload to restore it.
 
 **The act, in order.** Each step starts only once the one before it has succeeded.
 

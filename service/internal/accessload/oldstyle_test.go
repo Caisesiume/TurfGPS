@@ -81,6 +81,7 @@ type osmWay struct {
 type osmRelation struct {
 	id        int64
 	tags      map[string]string
+	extraTags [][2]string // ordered repeats that a map cannot represent
 	nodes     []int64
 	ways      []int64
 	perimeter int64 // ID in ways with role perimeter
@@ -114,11 +115,14 @@ func (e constructed) write(t *testing.T) string {
 		return index[s]
 	}
 
-	tagFields := func(tags map[string]string) []byte {
+	tagFields := func(tags map[string]string, extra ...[2]string) []byte {
 		var keys, vals []uint64
 
 		for _, k := range slices.Sorted(maps.Keys(tags)) {
 			keys, vals = append(keys, str(k)), append(vals, str(tags[k]))
+		}
+		for _, pair := range extra {
+			keys, vals = append(keys, str(pair[0])), append(vals, str(pair[1]))
 		}
 
 		return append(pbPacked(2, keys...), pbPacked(3, vals...)...)
@@ -171,7 +175,7 @@ func (e constructed) write(t *testing.T) string {
 			roles, refs, types, prev = append(roles, str("")), append(refs, pbZig(m-prev)), append(types, 2), m
 		}
 
-		msg := append(pbUint(1, uint64(r.id)), tagFields(r.tags)...)
+		msg := append(pbUint(1, uint64(r.id)), tagFields(r.tags, r.extraTags...)...)
 		msg = append(append(append(msg, pbPacked(8, roles...)...), pbPacked(9, refs...)...), pbPacked(10, types...)...)
 		rels = append(rels, pbBytes(4, msg)...)
 	}

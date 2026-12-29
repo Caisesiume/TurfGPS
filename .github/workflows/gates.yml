@@ -271,6 +271,20 @@ jobs:
           trap 'psql -q -d postgres -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)"' EXIT
           find migrations -maxdepth 1 -type f -name '[0-9]*.sql' ! -name '*.verify.sql' ! -name '*.down.sql' | sort |
             while IFS= read -r f; do
+              if [[ "$f" == migrations/0014_parking_nodes.sql ]]; then
+                # Upgrade a published way twice without turning unknown parking into checked absence.
+                verify=migrations/0014_parking_nodes.verify.sql
+                psql -X -v ON_ERROR_STOP=1 -v parking_upgrade=1 -d "$db" -c "
+                  SELECT column_name, udt_name, is_nullable, column_default FROM information_schema.columns
+                   WHERE table_schema='public' AND table_name='stopping_way' ORDER BY ordinal_position;
+                  SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.stopping_way'::regclass;
+                  SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid='public.stopping_way'::regclass;
+                  INSERT INTO public.stopping_way(way_id,load_id,tags)
+                  VALUES (276,17,jsonb_build_object('highway','service','maxspeed','30'));" \
+                  -f "$f" -f "$verify" -f "$f" -f "$verify" -c "
+                    DELETE FROM public.stopping_way WHERE way_id=276;"
+                continue
+              fi
               if [[ "$f" == migrations/0012_area_run.sql || "$f" == migrations/0013_site_access.sql ]]; then
                 # Inspect the disposable source schema and exercise a second apply.
                 psql -X -v ON_ERROR_STOP=1 -d "$db" -c "

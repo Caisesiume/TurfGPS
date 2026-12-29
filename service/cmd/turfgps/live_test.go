@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -8,18 +9,55 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
+	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
+
+type parkingReportMap struct {
+	reportMap
+	highway string
+	marked  bool
+}
+
+func (m parkingReportMap) StoppingWay(ctx context.Context, load planner.AccessLoad, id int64) (planner.StoppingWayEvidence, error) {
+	w, err := m.reportMap.StoppingWay(ctx, load, id)
+	w.Tags["highway"] = m.highway
+	w.ParkingNodes = []planner.ParkingNode{{
+		ID: 3, At: planner.Point{Latitude: 59, Longitude: 18},
+		Restriction: planner.NoRestrictionRecorded, SiteChecked: true, NamedByMarkedSite: m.marked,
+	}}
+	return w, err
+}
+
+type sameWayParking struct{ parkingReportMap }
+
+// Valhalla correlates the car to one way without identifying a junction.
+func (sameWayParking) ResolveDrivingStop(_ context.Context, p planner.StoppingPosition) (*planner.DrivingStop, error) {
+	return &planner.DrivingStop{At: p.At, WayID: 1}, nil
+}
+
+func (sameWayParking) PedestrianPath(_ context.Context, from, to planner.Point) (planner.PedestrianPath, error) {
+	return planner.PedestrianPath{RequestedFrom: from, RequestedTo: to, Edges: []planner.Edge{{WayID: 1, Shape: []planner.Point{from, to}}}}, nil
+}
+
+func (m sameWayParking) PedestrianWays(ctx context.Context, load planner.AccessLoad, _ []int64) (planner.PedestrianWayBatch, error) {
+	w, err := m.StoppingWay(ctx, load, 1)
+	return planner.PedestrianWayBatch{Load: load, Ways: map[int64]osmpbf.Way{1: w.Way}}, err
+}
 
 // The map and zone store are local doubles. Everything from the release
 // timing document through the files, request, planning and report is real.
 func TestLiveRecommendations(t *testing.T) {
 	plans := reportInputs(t).Planner
+	parking := reportInputsWithMap(t, sameWayParking{parkingReportMap{highway: "residential"}}).Planner
+	markedParking := reportInputsWithMap(t, sameWayParking{parkingReportMap{highway: "residential", marked: true}}).Planner
+	markedService := reportInputsWithMap(t, parkingReportMap{highway: "service", marked: true}).Planner
 	t.Chdir("../../..")
 	env := map[string]string{
 		config.EnvValhallaURL: "http://127.0.0.1:8002", config.EnvTileIdentityFile: "unused-in-startup",
@@ -45,8 +83,15 @@ func TestLiveRecommendations(t *testing.T) {
 		env[key+"_FILE"] = path
 		env[key+"_SHA256"] = fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 	}
-	pin("TURFGPS_GROUND_SURVEY", "ground-grade-v1\t1\t"+clearSHA256+"\tEGM2008\n2\t59\t18\t59.0001\t18\t10\t10\tfield-27\n")
-	pin("TURFGPS_WALK_CLEARANCE", "terrain-clearance-v1\t1\t"+clearSHA256+"\nsite\t8\t59.0001\t18\t1\t59\t18\tservice-road\tw\t1\tnone\tyes\nout\tfield-A\tyes\tyes\tclear\tclear\t1\n2\t59\t18\t59.0001\t18\tstone\nback\tfield-B\tyes\tyes\tclear\tclear\t1\n2\t59.0001\t18\t59\t18\tstone\n")
+	pinWalk := func(feature string, way int64) {
+		t.Helper()
+		pin("TURFGPS_GROUND_SURVEY", fmt.Sprintf("ground-grade-v1\t1\t%s\tEGM2008\n%d\t59\t18\t59.0001\t18\t10\t10\tfield-27\n", clearSHA256, way))
+		pin("TURFGPS_WALK_CLEARANCE", fmt.Sprintf("terrain-clearance-v1\t1\t%s\n"+
+			"site\t8\t59.0001\t18\t1\t59\t18\t%s\tnone\tyes\n"+
+			"out\tfield-A\tyes\tyes\tclear\tclear\t1\n%d\t59\t18\t59.0001\t18\tstone\n"+
+			"back\tfield-B\tyes\tyes\tclear\tclear\t1\n%d\t59.0001\t18\t59\t18\tstone\n", clearSHA256, feature, way, way))
+	}
+	pinWalk("service-road\tw\t1", 2)
 	const row = "8\t59.0001\t18\t1\t59\t18\tservice-walk\troadside\tfield-27\n"
 	header := "stops-v1\t1\t" + clearSHA256 + "\n"
 	pin("TURFGPS_STOP_EVIDENCE", header+row)
@@ -91,7 +136,7 @@ func TestLiveRecommendations(t *testing.T) {
 			}
 			RouteInfo []struct{ AdditionalTimeSeconds string }
 		}
-		if err := json.Unmarshal([]byte(body), &report); err != nil || len(report.Routes) != 1 || len(report.RouteInfo) != 1 || len(report.Routes[0]) != 1 || report.Routes[0][0].Zone != zone || len(report.Routes[0][0].Notices) == 0 {
+		if err := json.Unmarshal([]byte(body), &report); err != nil || len(report.Routes) != 1 || len(report.RouteInfo) != 1 || len(report.Routes[0]) != 1 || report.Routes[0][0].Zone != zone || !slices.Equal(report.Routes[0][0].Notices, []string{"We’re unsure whether you can stop here."}) {
 			t.Fatalf("unexpected report %s", body)
 		}
 		d, err := time.ParseDuration(report.RouteInfo[0].AdditionalTimeSeconds + "s")
@@ -132,6 +177,33 @@ func TestLiveRecommendations(t *testing.T) {
 	if after-before != time.Second || total(post(h, order, 200), 8) != before {
 		t.Fatalf("timing settings not isolated: %s %s", before, after)
 	}
+
+	// A marked parking node vetoes even an independently reviewed service walk.
+	v2 := "stops-v2\t1\t" + clearSHA256 + "\n"
+	pin("TURFGPS_STOP_EVIDENCE", v2+row)
+	total(post(open(plans), order, 200), 8)
+	if body := post(open(markedService), order, 200); strings.Contains(body, `"zone":`) {
+		t.Fatalf("service fallback at marked parking: %s", body)
+	}
+
+	pin("TURFGPS_STOP_EVIDENCE", v2+"8\t59.0001\t18\t1\t59\t18\tparking-walk\tparking-or-rest\tfield-27\t3\n")
+	pinWalk("parking\tn\t3", 1)
+	walk := open(parking)
+	normal := total(post(walk, order, 200), 8)
+	if body := post(open(markedParking), order, 200); strings.Contains(body, `"zone":`) {
+		t.Fatalf("marked site parking offered: %s", body)
+	}
+	if body := post(walk, order+`,"max_walk_metres":0`, 200); strings.Contains(body, `"zone":`) {
+		t.Fatalf("parking ignored walk limit: %s", body)
+	}
+	env[config.EnvWalkingMPS] = "2"
+	// Both 12 m traversals should take six seconds less.
+	if faster := total(post(open(parking), order, 200), 8); normal-faster != 12*time.Second {
+		t.Fatalf("parking walk timing: %s at 1 m/s, %s at 2 m/s", normal, faster)
+	}
+	env[config.EnvWalkingMPS] = "1"
+	pinWalk("service-road\tw\t1", 2)
+
 	pin("TURFGPS_STOP_EVIDENCE", header+strings.Replace(row, "service-walk\troadside", "exclude\t-", 1))
 	if body := post(open(plans), order, 200); strings.Contains(body, `"zone":`) {
 		t.Fatalf("excluded stop returned: %s", body)
