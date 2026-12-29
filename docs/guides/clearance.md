@@ -21,6 +21,13 @@ back	field-B	yes	unknown	unknown	blocked	1
 
 The header holds the version marker, map load ID and lowercase 64-digit extract SHA-256. Both identifiers must match the supplied load.
 
+For a shared parking node, match the [stop review](stops.md) on the same
+publication, zone, target, driving way and exact car coordinates. Use
+`parking`, `n` and the review's tenth field as the feature identity.
+The driving way stays in field 5 of the `site` row. Keep the clearance
+format at version 1. Neither `none` nor a clear traversal establishes
+absence of marked site membership. The planner checks that separately.
+
 Each record has the following rows in order.
 
 1. `site`, zone ID, target latitude, target longitude, driving way ID, car latitude, car longitude, feature kind, OSM type, OSM ID, restriction, drivable.

@@ -38,7 +38,7 @@ func OpenStops(path, digest string, load planner.AccessLoad) (*Stops, error) {
 	}
 	r := clearanceReader{rest: string(data)}
 	h := r.row()
-	if len(h) != 3 || h[0] != "stops-v1" || h[1] != strconv.FormatInt(load.ID, 10) || h[2] != load.SHA256 {
+	if len(h) != 3 || (h[0] != "stops-v1" && h[0] != "stops-v2") || h[1] != strconv.FormatInt(load.ID, 10) || h[2] != load.SHA256 {
 		return nil, errors.New("invalid stop header or different map publication")
 	}
 	s := &Stops{
@@ -52,7 +52,7 @@ func OpenStops(path, digest string, load planner.AccessLoad) (*Stops, error) {
 	surfaces := newStopSurfaces()
 	for r.rest != "" {
 		f := r.row()
-		site, ok := stopSite(f, load)
+		site, ok := stopSite(f, load, h[0] == "stops-v2")
 		if !ok || len(seen) >= maxClearances {
 			return nil, fmt.Errorf("invalid or excess stop at line %d", r.line)
 		}
@@ -60,6 +60,13 @@ func OpenStops(path, digest string, load planner.AccessLoad) (*Stops, error) {
 			return nil, fmt.Errorf("conflicting zone target at line %d", r.line)
 		}
 		targets[site.ZoneID] = site.Target
+		if site.Stop.Feature.Kind == planner.MappedParking {
+			id := site.Stop.Feature.OSMID
+			if prior, known := surfaces.nodes[id]; known && prior != site.Stop.At {
+				return nil, fmt.Errorf("conflicting parking node at line %d", r.line)
+			}
+			surfaces.nodes[id] = site.Stop.At
+		}
 		key := site
 		key.Stop.At = physicalKey(key.Stop.At)
 		if seen[key] {
@@ -72,8 +79,8 @@ func OpenStops(path, digest string, load planner.AccessLoad) (*Stops, error) {
 				return nil, fmt.Errorf("manoeuvre on excluded stop at line %d", r.line)
 			}
 			continue
-		case "service-walk": // No direct finding, even within direct range.
-		case "service-direct":
+		case "service-walk", "parking-walk": // No direct finding, even within direct range.
+		case "service-direct", "parking-direct":
 			evidence, ok := surfaces.read(&r, site, f[8])
 			if !ok {
 				return nil, fmt.Errorf("invalid direct evidence at line %d", r.line)
@@ -105,14 +112,26 @@ func OpenStops(path, digest string, load planner.AccessLoad) (*Stops, error) {
 	return s, nil
 }
 
-func stopSite(f []string, load planner.AccessLoad) (planner.GroundSite, bool) {
-	if len(f) != 9 || !surveyToken.MatchString(f[8]) {
+func stopSite(f []string, load planner.AccessLoad, v2 bool) (planner.GroundSite, bool) {
+	parking := v2 && len(f) == 10
+	if (!parking && len(f) != 9) || !surveyToken.MatchString(f[8]) {
 		return planner.GroundSite{}, false
 	}
 	site := planner.GroundSite{Load: load, ZoneID: int32(clearanceID(f[0], 32))}
 	way := clearanceID(f[3], 64)
 	site.Stop.DrivingWayID = way
-	site.Stop.Feature = planner.StopFeature{Kind: planner.MappedServiceRoad, OSMType: "w", OSMID: way, Restriction: planner.NoRestrictionRecorded}
+	if parking {
+		node := clearanceID(f[9], 64)
+		if node == 0 || (f[6] != "parking-walk" && f[6] != "parking-direct" && f[6] != "exclude") {
+			return planner.GroundSite{}, false
+		}
+		site.Stop.Feature = planner.StopFeature{Kind: planner.MappedParking, OSMType: "n", OSMID: node, Restriction: planner.NoRestrictionRecorded, SiteChecked: true}
+	} else {
+		if f[6] != "service-walk" && f[6] != "service-direct" && f[6] != "exclude" {
+			return planner.GroundSite{}, false
+		}
+		site.Stop.Feature = planner.StopFeature{Kind: planner.MappedServiceRoad, OSMType: "w", OSMID: way, Restriction: planner.NoRestrictionRecorded}
+	}
 	var targetOK, stopOK bool
 	site.Target, targetOK = clearancePoint(f[1], f[2])
 	site.Stop.At, stopOK = clearancePoint(f[4], f[5])
@@ -129,7 +148,7 @@ func (s *Stops) Excluded(ctx context.Context, z corridor.Zone, pos planner.Stopp
 	if s == nil || s.allowed == nil {
 		return true, errors.New("stop reviews unavailable")
 	}
-	if pos.DrivingWayID == 0 {
+	if pos.DrivingWayID == 0 && pos.Feature.Kind == planner.MappedServiceRoad {
 		pos.DrivingWayID = pos.Feature.OSMID
 	}
 	site := planner.GroundSite{Load: s.load, Stop: pos, ZoneID: z.ID, Target: planner.Point{Latitude: z.Latitude, Longitude: z.Longitude}}

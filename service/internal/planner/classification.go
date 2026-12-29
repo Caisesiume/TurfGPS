@@ -85,6 +85,7 @@ type AccessChecks struct {
 	walkTerrain   CheckWalkTerrain
 	approaches    MappedWalkProvider
 	routeServices bool
+	routeWays     map[Point][]int64
 	selectOffer   func(context.Context, StoppingPosition, *DrivingStop) (StopOffer, error)
 	ground        CheckGround
 	load          AccessLoad
@@ -126,6 +127,9 @@ func (p Promotion) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]C
 	if checks.resolve == nil || checks.roadPolicy.maximum == nil || checks.road == nil || missingSource || checks.Excluded == nil || checks.BasePrice == nil || !checks.tolerance.valid() {
 		return nil, errors.New("incomplete access checks")
 	}
+	if checks.routeServices && len(p.Zones) > 0 {
+		checks.routeWays = p.waysAtVertices()
+	}
 	out := make([]ClassifiedCandidate, len(p.Zones))
 	for i, z := range p.Zones {
 		c := ClassifiedCandidate{zone: z}
@@ -146,7 +150,7 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks,
 		if err != nil || pos == nil {
 			return err
 		}
-		if err := c.checkPosition(ctx, checks, pos.Feature, &pos.At, nil); err != nil {
+		if err := c.checkPosition(ctx, checks, *pos, nil); err != nil {
 			return err
 		}
 		// Walking validation can replace the candidate with the chosen walk.
@@ -161,14 +165,29 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks,
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return c.checkPosition(ctx, checks, feature, at, nil)
-}
-
-func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessChecks, feature StopFeature, at *Point, refused *StoppingRoad) error {
-	if at == nil || !validPoint(*at) || !feature.identified() {
+	if at == nil {
 		return nil
 	}
-	pos := StoppingPosition{At: *at, Feature: feature}
+	return c.checkPosition(ctx, checks, StoppingPosition{At: *at, Feature: feature}, nil)
+}
+
+func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessChecks, pos StoppingPosition, refused *StoppingRoad) error {
+	feature := pos.Feature
+	if !validPoint(pos.At) || !feature.identified() {
+		return nil
+	}
+	if checks.routeServices {
+		shared := feature.Kind == MappedParking && feature.OSMType == "n"
+		if pos.offer() != OfferEligible || (!shared && feature.Kind != MappedServiceRoad) {
+			return nil
+		}
+		if checks.selectOffer == nil {
+			return ErrAccessUnchecked
+		}
+	}
+	if checks.Excluded == nil || checks.resolve == nil || checks.road == nil {
+		return ErrAccessUnchecked
+	}
 	identified := pos
 	c.restricted = feature.Restriction == RestrictionRecorded
 	excluded, err := checks.Excluded(ctx, c.Zone(), pos)
@@ -199,7 +218,7 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 	if resolved == nil || resolved.WayID <= 0 || !validPoint(resolved.At) {
 		return nil
 	}
-	if checks.routeServices && (resolved.At != pos.At || resolved.WayID != feature.OSMID) {
+	if checks.routeServices && !resolved.matchesPosition(pos) {
 		return nil
 	}
 	checks.network = resolved
@@ -244,7 +263,7 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 		if point == nil || *point == pos.At {
 			return nil
 		}
-		return c.checkPosition(ctx, checks, alternative, point, &road)
+		return c.checkPosition(ctx, checks, StoppingPosition{At: *point, Feature: alternative}, &road)
 	}
 	if road.WayID != pos.DrivingWayID {
 		return nil

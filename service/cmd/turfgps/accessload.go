@@ -32,10 +32,11 @@ import (
 // (ADR-0009, the mass-skip guard); the predecessor is the current load, or,
 // where none is, the load most recently made current (FR-145). It is a deliberate operator's act,
 // never run by the service and never on a timer, as `DEPLOYMENT.md` describes
-// the tile build. Apply migrations through 0013 in order before running it.
+// the tile build. Apply migrations through 0014 in order before running it.
 // Neither the service nor this command applies migrations. Even for the same
 // extract, repeat the guarded file load to publish the RD-106 area run graph
-// and site memberships. The migrations alone cannot populate that evidence.
+// together with site memberships and shared parking nodes. The migrations
+// alone cannot populate that evidence.
 //
 // IT IS A SUBCOMMAND, NOT A SECOND EXECUTABLE, so that starting the service on
 // a clean host still takes exactly one file (`NFR-003` AC1,

@@ -881,6 +881,22 @@ are raw observations. They neither establish a stopping place nor replace
 the route and feature restriction checks. Older imports lack these fields.
 Missing tags cannot prove that a restriction is absent.
 
+**Shared parking nodes (#276).** Migration 0014 adds nullable JSONB
+`stopping_way.parking_nodes`. SQL NULL means unchecked legacy data, and
+`[]` means the loader found no parking nodes on that way. The loader retains
+`amenity=parking` nodes and follows actual node references on speed-evidenced
+roads. Each entry holds a positive signed 64-bit integer `id` (never converted
+through floating point), exact OSM `latitude` and `longitude`, and a boolean
+`restricted` for the node's own marking. The publication transaction includes
+restricted nodes so a rejected point cannot become a generic service stop.
+
+Under the [Owner's decision](https://github.com/Caisesiume/TurfGPS/issues/276#issuecomment-8169506543),
+discovery binds the parking node and driving way before car correlation.
+The checked route vertex, OSM point and resolved car stop must coincide
+exactly on that way. A marked road, a restricted node or conflicting road
+tags rule out the stop. Road class, speed, access, walking, ground and time
+checks still apply. Keep “We’re unsure whether you can stop here.”
+
 Migration 0009 records `service_tags_revision` on the publication.
 Revisions 1 and 2 supply the service-road access check using the existing
 `access_feature_marked` rule. Revision 2 also preserves the bridge, tunnel,
@@ -954,8 +970,17 @@ other non-area relation through to its members.
 barrier. Its own keys still govern independently. The `parking` flag records
 directly named parking points and areas even with `access=yes`. A parking
 area can therefore be unmarked for driving and still be withheld from
-offers. #303 stores that evidence. #276 applies it to recommended stops,
-replacements and reserve candidates.
+offers. The store checks `access_site_member` for a parking member by OSM
+type and ID against the candidate's current map publication. Only a
+successful check can establish absence. A marked site naming the node
+(`n`) vetoes the suggestion even on a warned leg.
+
+Live discovery covers shared parking nodes and generic service roads.
+Nearby points and parking polygons are outside the approved discovery
+scope. Typed membership checks alone do not establish a stopping position.
+Replacement and reserve selection, warned-leg routing (#300) and explicit
+driver placement (#278) remain separate work. Accepting a zone grants no
+access permission.
 
 The safety review of PR #296 found that the original set missed `type=boundary` nature reserves marked `access=no`, and `highway=rest_area` ways marked `access=private` without `area=yes`. Narrowing the set is a change to a safety rule. **An area the loader cannot read whole or draw is reported** (`docs/adr/ADR-0009-unreadable-areas-are-skipped.md`, `DECISIONS.md § RD-094` and `§ RD-095`): the loader warns and counts the skip, retaining any rings that close for a relation carrying its own access keys (`FR-146`) (*§ Loading from the extract the tiles are built from*). Its keyed or site-marked ways are in `access_way` with their effective values wherever their line can be built, including a closed way skipped as an area.
 
@@ -1155,7 +1180,7 @@ The **deployment model** left this list on 14 August 2026, having been handed to
 
 The **schema** left this list on 6 August 2026, and only for the two tables *§ The schema* proposes — the synced zone table and the plan store behind `PlanStore`. The **OSM-derived feature tables** of *§ D4* are still owed and sit deliberately outside that section: they carry the enforceable exclusions in access classification, which makes them a safety surface owed its own design and its own review rather than an appendix to this one. What else that section leaves open is listed in *§ What this section does not cover*.
 
-The **access markings** were designed in *§ The access-marking tables* on ADR-0008 (#248). Road class and speed evidence are covered under *Stopping ways* (#399). Barriers as obstacles to access, `layer`/`bridge`/`tunnel` relationships and parking features still need their own design and review.
+The **access markings** were designed in *§ The access-marking tables* on ADR-0008 (#248). Road class and speed evidence are covered under *Stopping ways* (#399). Barriers as obstacles to access, `layer`/`bridge`/`tunnel` relationships and parking features beyond shared nodes still need their own design and review.
 
 ---
 

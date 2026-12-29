@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="TurfGPS">
+  <node id="9000000000000276111" lat="57.2250000" lon="11.7560000"/>
+  <node id="9000000000000276112" lat="57.2250000" lon="11.7570000">
+    <tag k="amenity" v="parking"/>
+  </node>
+  <node id="9000000000000276113" lat="57.2250000" lon="11.7660000"/>
+  <node id="9000000000000276114" lat="57.2250000" lon="11.7670000">
+    <tag k="amenity" v="parking"/>
+  </node>
+  <way id="9000000000000276011">
+    <nd ref="9000000000000276111"/>
+    <nd ref="9000000000000276112"/>
+    <tag k="highway" v="service"/>
+    <tag k="maxspeed" v="5"/>
+  </way>
+  <way id="9000000000000276012">
+    <nd ref="9000000000000276113"/>
+    <nd ref="9000000000000276114"/>
+    <tag k="highway" v="service"/>
+    <tag k="maxspeed" v="5"/>
+  </way>
+  <relation id="9000000000000276015">
+    <member type="node" ref="9000000000000276114" role=""/>
+    <tag k="type" v="site"/>
+    <tag k="site" v="parking"/>
+    <tag k="access" v="customers"/>
+  </relation>
+</osm>

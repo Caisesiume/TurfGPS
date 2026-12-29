@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -25,14 +26,62 @@ const (
 )
 
 type roadBatch struct {
-	rows     [][]any
-	count    int64
-	copyRows func([][]any) (int64, error)
+	parking     map[int64]parkingNode
+	parkingRefs int
+	rows        [][]any
+	count       int64
+	copyRows    func([][]any) (int64, error)
+}
+
+type parkingNode struct {
+	ID         int64   `json:"id"`
+	Latitude   float64 `json:"latitude"`
+	Longitude  float64 `json:"longitude"`
+	Restricted bool    `json:"restricted"`
+}
+
+// Keep only parking points across the node/way boundary. Restricted points
+// must survive too, so a service stop cannot replace them at the same point.
+func (b *roadBatch) rememberParking(n osmpbf.Node) error {
+	if n.Tags["amenity"] != "parking" {
+		return nil
+	}
+	if b.parking == nil {
+		b.parking = make(map[int64]parkingNode)
+	}
+	if _, exists := b.parking[n.ID]; exists {
+		return fmt.Errorf("duplicate parking node %d", n.ID)
+	}
+	b.parking[n.ID] = parkingNode{n.ID, n.Latitude, n.Longitude, parkingRestricted(n.Tags)}
+	return nil
+}
+
+// Only the restriction bit survives publication. Do not silently discard
+// bans, barriers, level evidence or uninterpreted feature combinations.
+func parkingRestricted(tags map[string]string) bool {
+	v, _ := valuesOf(tags)
+	if siteMarked(v) {
+		return true
+	}
+	for k, value := range tags {
+		switch k {
+		case "amenity", "name", "ref", "operator", "source", "wikidata", "capacity", "lit", "fee":
+		case "parking":
+			if value != "surface" {
+				return true
+			}
+		default:
+			if !slices.Contains(Keys[:], k) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func stageRoads(ctx context.Context, tx pgx.Tx, path string, log *slog.Logger) (*Extract, int64, int64, error) {
-	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE staged_stopping_way (way_id bigint NOT NULL, tags jsonb NOT NULL) ON COMMIT DROP;
-CREATE TEMP TABLE staged_pedestrian_way (LIKE pg_temp.staged_stopping_way) ON COMMIT DROP;
+	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE staged_pedestrian_way (way_id bigint NOT NULL, tags jsonb NOT NULL) ON COMMIT DROP;
+CREATE TEMP TABLE staged_stopping_way (LIKE pg_temp.staged_pedestrian_way, parking_nodes jsonb NOT NULL) ON COMMIT DROP;
 CREATE TEMP TABLE run_node (id bigint NOT NULL, lon double precision NOT NULL, lat double precision NOT NULL) ON COMMIT DROP;
 CREATE TEMP TABLE run_road (id bigint NOT NULL, nodes bigint[] NOT NULL) ON COMMIT DROP`); err != nil {
 		return nil, 0, 0, err
@@ -42,7 +91,7 @@ CREATE TEMP TABLE run_road (id bigint NOT NULL, nodes bigint[] NOT NULL) ON COMM
 			return tx.CopyFrom(ctx, pgx.Identifier{"pg_temp", name}, cols, pgx.CopyFromRows(rows))
 		}}
 	}
-	stops := newBatch("staged_stopping_way", "way_id", "tags")
+	stops := newBatch("staged_stopping_way", "way_id", "tags", "parking_nodes")
 	walks := newBatch("staged_pedestrian_way", "way_id", "tags")
 	nodes := newBatch("run_node", "id", "lon", "lat")
 	roads := newBatch("run_road", "id", "nodes")
@@ -51,6 +100,9 @@ CREATE TEMP TABLE run_road (id bigint NOT NULL, nodes bigint[] NOT NULL) ON COMM
 	// so publication can flag unknown branches at every incident node.
 	refs := 0
 	ex, err := readFile(path, log, func(n osmpbf.Node) error {
+		if err := stops.rememberParking(n); err != nil {
+			return err
+		}
 		return nodes.queue(n.ID, n.Longitude, n.Latitude)
 	}, func(w osmpbf.Way) error {
 		if _, ok := w.Tags["highway"]; !ok {
@@ -100,17 +152,39 @@ func (b *roadBatch) add(w osmpbf.Way) error {
 	if !base && !forward && !backward {
 		return nil
 	}
+	parking := []parkingNode{} // [] is checked absence, NULL is legacy.
+	var seen map[int64]bool
+	for _, id := range w.Nodes {
+		if p, ok := b.parking[id]; ok && !seen[id] {
+			if seen == nil {
+				seen = make(map[int64]bool)
+			}
+			seen[id] = true
+			parking = append(parking, p)
+		}
+	}
+	if b.parkingRefs+len(parking) > maxRoadRefs {
+		if err := b.flush(); err != nil {
+			return err
+		}
+	}
+	b.parkingRefs += len(parking)
+	keepStopTags := w.Tags["highway"] == "service" || len(parking) > 0
 	tags := make(map[string]string)
 	for key, value := range w.Tags {
 		family, _, _ := strings.Cut(key, ":")
 		switch family {
 		case "highway", "maxspeed", "expressway", "motorroad":
 		case "service", "parking", "stopping", "amenity", "access", "vehicle", "motor_vehicle", "motorcar":
-			if w.Tags["highway"] != "service" {
+			if !keepStopTags {
+				continue
+			}
+		case "barrier", "restriction":
+			if len(parking) == 0 {
 				continue
 			}
 		default:
-			if w.Tags["highway"] != "service" || !osmpbf.LevelTag(key) {
+			if !keepStopTags || !osmpbf.LevelTag(key) {
 				continue
 			}
 		}
@@ -119,7 +193,7 @@ func (b *roadBatch) add(w osmpbf.Way) error {
 		}
 		tags[key] = value
 	}
-	return b.queue(w.ID, tags)
+	return b.queue(w.ID, tags, parking)
 }
 
 // Paths without speed or access tags still need a positive way lookup.
@@ -165,6 +239,7 @@ func (b *roadBatch) flush() error {
 		return fmt.Errorf("staged %d of %d rows", n, len(b.rows))
 	}
 	clear(b.rows)
+	b.parkingRefs = 0
 	b.rows = b.rows[:0]
 	return nil
 }

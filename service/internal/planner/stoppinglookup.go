@@ -8,11 +8,24 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 )
 
+// ParkingNode is an actual parking member of this way in the same publication.
+type ParkingNode struct {
+	ID                             int64
+	At                             Point
+	Restriction                    StopRestriction
+	SiteChecked, NamedByMarkedSite bool
+}
+
+type parkingSites interface {
+	ParkingSite(context.Context, AccessLoad, string, int64) (bool, error)
+}
+
 // StoppingWayEvidence keeps the service-road restriction check tied to
 // the same publication as the raw way. Zero means it was not checked.
 type StoppingWayEvidence struct {
 	osmpbf.Way
 	ServiceRestriction StopRestriction
+	ParkingNodes       []ParkingNode // nil for legacy publications
 	// Only a publication retaining every osmpbf.LevelTag family can
 	// establish that no such tag was present on a service way.
 	LevelTagsComplete bool
@@ -66,6 +79,7 @@ func publishedRoad(source stoppingWays, load AccessLoad) func(context.Context, S
 		}
 		road := StoppingRoadFromWay(way.Way, 0)
 		road.service = way.genericService()
+		road.parkingNodes = way.ParkingNodes
 		road.untaggedLevel = way.LevelTagsComplete && untaggedLevel(way.Tags)
 		seen[id] = road
 		return road, nil

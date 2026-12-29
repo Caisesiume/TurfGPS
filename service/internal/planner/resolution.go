@@ -19,6 +19,16 @@ type DrivingStop struct {
 	admitted   []int64
 }
 
+// A provider may only report a point and way. If it also identifies
+// the shared node, that identity must agree with the parking evidence.
+func (s *DrivingStop) matchesPosition(pos StoppingPosition) bool {
+	if s == nil || s.WayID <= 0 || s.WayID != pos.DrivingWayID || s.At != pos.At || !validPoint(s.At) {
+		return false
+	}
+	f := pos.Feature
+	return f.Kind != MappedParking || f.OSMType != "n" || s.NodeID == 0 || s.NodeID == f.OSMID
+}
+
 func (s *DrivingStop) reaches(at Point, way int64) bool {
 	if s == nil || s.At != at || s.WayID <= 0 || way <= 0 {
 		return false
@@ -32,10 +42,13 @@ func (s *DrivingStop) permitsStop(at Point, way int64) bool {
 }
 
 func (s *DrivingStop) checkJunction(ctx context.Context, z corridor.Zone, pos StoppingPosition, checks AccessChecks, walking bool) error {
+	if s == nil || s.WayID <= 0 || s.WayID != pos.DrivingWayID || s.At != pos.At {
+		return ErrAccessUnchecked
+	}
 	s.admitted = nil
-	// A generic service stop is established by this exact driving way
-	// (#403). Keep joined ways for pedestrian connectivity only.
-	if pos.Feature.Kind == MappedServiceRoad {
+	// Route discovery binds the exact driving way. Keep joined ways
+	// for pedestrian connectivity only.
+	if checks.routeServices || pos.Feature.Kind == MappedServiceRoad {
 		return ctx.Err()
 	}
 	for _, way := range s.JoinedWays {
@@ -162,6 +175,9 @@ func (s *DrivingStop) visit(l Leg, vertex int) (arrived, departed, valid bool) {
 // A visit may span intermediate destinations. Only journey endpoints
 // can lack one direction of travel.
 func (s *DrivingStop) onRoute(base Journey, leg, vertex int) bool {
+	if s == nil || leg < 0 || leg >= len(base.Legs) {
+		return false
+	}
 	before, after, ok := s.visit(base.Legs[leg], vertex)
 	for i := leg - 1; ok && !before && i >= 0; i-- {
 		l := base.Legs[i]

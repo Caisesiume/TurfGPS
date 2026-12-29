@@ -47,7 +47,7 @@ func (f StopFeature) identified() bool {
 
 // StoppingPosition binds checks and the estimate to a single mapped point.
 type StoppingPosition struct {
-	DrivingWayID int64 // set only after car correlation
+	DrivingWayID int64 // known before correlation for a checked route vertex
 	At           Point
 	Feature      StopFeature
 }

@@ -388,8 +388,8 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 	}
 
 	if roads > 0 {
-		tag, err := tx.Exec(ctx, `INSERT INTO public.stopping_way (way_id,load_id,tags)
-			SELECT way_id,$1,tags FROM pg_temp.staged_stopping_way`, rec.ID)
+		tag, err := tx.Exec(ctx, `INSERT INTO public.stopping_way (way_id,load_id,tags,parking_nodes)
+			SELECT way_id,$1,tags,parking_nodes FROM pg_temp.staged_stopping_way`, rec.ID)
 		if err != nil {
 			return Record{}, fmt.Errorf("publishing stopping ways: %w", err)
 		}
@@ -408,6 +408,23 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 		rec.PedestrianWays = tag.RowsAffected()
 		if rec.PedestrianWays != walks {
 			return Record{}, fmt.Errorf("pedestrian ways: %d read, %d written", walks, rec.PedestrianWays)
+		}
+	}
+
+	// Counts alone cannot detect a lost restriction or a point moved to a
+	// different road. The run tables have already been consumed at this point.
+	if fromFile {
+		var id int64
+		err := tx.QueryRow(ctx, `SELECT way_id
+			FROM pg_temp.staged_stopping_way s FULL JOIN public.stopping_way p USING (way_id)
+			WHERE s.way_id IS NULL OR p.way_id IS NULL OR p.load_id <> $1
+			   OR (s.tags, s.parking_nodes) IS DISTINCT FROM (p.tags, p.parking_nodes)
+			LIMIT 1`, rec.ID).Scan(&id)
+		if err == nil {
+			return Record{}, fmt.Errorf("missing or incorrect stopping evidence for way %d", id)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Record{}, fmt.Errorf("checking stopping evidence: %w", err)
 		}
 	}
 

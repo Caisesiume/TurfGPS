@@ -50,6 +50,23 @@ func (pos StoppingPosition) offer() StopOffer {
 	return OfferEligible
 }
 
+// An independent probe cannot establish membership by asserting a clean
+// feature. Preserve a known veto even if the current lookup finds no mark.
+func (pos StoppingPosition) checkedOffer(ctx context.Context, sites parkingSites, load AccessLoad) (StopOffer, error) {
+	f := &pos.Feature
+	if sites != nil && f.Kind == MappedParking && f.identified() && !f.NamedByMarkedSite {
+		named, err := sites.ParkingSite(ctx, load, f.OSMType, f.OSMID)
+		if err != nil {
+			return OfferWithheld, fmt.Errorf("%w: checking parking membership: %w", ErrAccessUnchecked, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return OfferWithheld, err
+		}
+		f.SiteChecked, f.NamedByMarkedSite = true, named
+	}
+	return pos.offer(), nil
+}
+
 // SelectStopOffer probes an independent connection from the road to an
 // identified car position. Neither end confers an entered run. Only a
 // DetourBase can supply a checked warned visit.
@@ -57,9 +74,24 @@ func (p *Planner) SelectStopOffer(ctx context.Context, from Point, pos StoppingP
 	if err := ctx.Err(); err != nil {
 		return OfferWithheld, err
 	}
-	offer := pos.offer()
-	if offer == OfferWithheld || !validPoint(from) {
+	if p == nil || p.markings == nil || p.data == nil || p.zones == nil {
+		return OfferWithheld, ErrAccessUnchecked
+	}
+	if !validPoint(from) || !validPoint(pos.At) || pos.DrivingWayID <= 0 || !pos.Feature.identified() {
 		return OfferWithheld, nil
+	}
+	var load AccessLoad
+	sites, _ := p.markings.(parkingSites)
+	if sites != nil && pos.Feature.Kind == MappedParking {
+		var err error
+		load, err = p.oneExtract(ctx)
+		if err != nil {
+			return OfferWithheld, err
+		}
+	}
+	offer, err := pos.checkedOffer(ctx, sites, load)
+	if err != nil || offer == OfferWithheld {
+		return OfferWithheld, err
 	}
 	// The offer-only copy cannot loosen actual service.
 	probe := *p
@@ -75,6 +107,11 @@ func (p *Planner) SelectStopOffer(ctx context.Context, from Point, pos StoppingP
 	}
 	if err != nil {
 		return OfferWithheld, err
+	}
+	if sites != nil && pos.Feature.Kind == MappedParking {
+		if err := p.checkDetourLoad(ctx, load); err != nil {
+			return OfferWithheld, err
+		}
 	}
 	stop := DrivingStop{At: pos.At, WayID: pos.DrivingWayID}
 	if !stop.arrival(leg) {
@@ -116,7 +153,7 @@ func (f StopFeature) owns(mark feature) bool {
 // no-stop leg. A copied Journey, a caller's warning or a longer stretch
 // of the same way cannot authorize any additional travel (#300).
 func (b DetourBase) SelectStopOffer(ctx context.Context, legIndex int, pos StoppingPosition) (StopOffer, error) {
-	if b.planner == nil || b.road == nil || legIndex < 0 || legIndex >= len(b.road.Route.Legs) {
+	if b.planner == nil || b.planner.markings == nil || b.planner.data == nil || b.road == nil || legIndex < 0 || legIndex >= len(b.road.Route.Legs) {
 		return OfferWithheld, ErrNotCorresponding
 	}
 	if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
@@ -126,7 +163,14 @@ func (b DetourBase) SelectStopOffer(ctx context.Context, legIndex int, pos Stopp
 	// the actual validated junction below, never caller-asserted joined ways.
 	car := DrivingStop{At: pos.At, WayID: pos.DrivingWayID}
 	selection := b.roadOffers()
-	selection.route = Journey{Legs: b.road.Route.Legs[legIndex : legIndex+1]}
+	if pos.Feature.Kind == MappedParking && pos.Feature.OSMType == "n" {
+		// Restrict the probe to this leg, but let onRoute check both sides
+		// of a shared vertex even at an intermediate destination.
+		selection.visits = make(map[Point][]offerVisit)
+		selection.indexLeg(legIndex)
+	} else {
+		selection.route = Journey{Legs: b.road.Route.Legs[legIndex : legIndex+1]}
+	}
 	offer, err := selection.selectOffer(ctx, pos, &car)
 	if errors.Is(err, ErrStopNotOnRoute) {
 		return OfferWithheld, nil
@@ -146,13 +190,20 @@ type offerVisit struct{ leg, vertex int }
 
 type offerSelection struct {
 	planner *Planner
+	load    AccessLoad
 	route   Journey
 	visits  map[Point][]offerVisit
 	runs    map[int]map[int][]feature
 }
 
 func (b DetourBase) roadOffers() *offerSelection {
-	return &offerSelection{planner: b.planner, route: b.road.Route, runs: make(map[int]map[int][]feature)}
+	return &offerSelection{planner: b.planner, load: b.load, route: b.road.Route, runs: make(map[int]map[int][]feature)}
+}
+
+func (s *offerSelection) indexLeg(i int) {
+	for v, at := range s.route.Legs[i].Shape {
+		s.visits[at] = append(s.visits[at], offerVisit{i, v})
+	}
 }
 
 // Every crossing of an ordinary checked leg belongs to an admitted
@@ -195,24 +246,38 @@ func (s *offerSelection) runMarks(ctx context.Context, i int) (map[int][]feature
 			}
 		}
 	}
+	if s.runs == nil {
+		s.runs = make(map[int]map[int][]feature)
+	}
 	s.runs[i] = marks
 	return marks, ctx.Err()
 }
 
 func (s *offerSelection) selectOffer(ctx context.Context, pos StoppingPosition, car *DrivingStop) (StopOffer, error) {
+	if ctx == nil {
+		return OfferWithheld, ErrAccessUnchecked
+	}
 	if err := ctx.Err(); err != nil {
 		return OfferWithheld, err
 	}
-	offer := pos.offer()
-	if offer == OfferWithheld {
+	if s == nil || s.planner == nil || s.planner.markings == nil || car == nil {
+		return OfferWithheld, ErrAccessUnchecked
+	}
+	if !car.matchesPosition(pos) {
 		return OfferWithheld, nil
+	}
+	if pos.Feature.Kind == MappedParking && pos.Feature.OSMType == "n" {
+		car = &DrivingStop{At: pos.At, WayID: pos.DrivingWayID}
+	}
+	sites, _ := s.planner.markings.(parkingSites)
+	offer, err := pos.checkedOffer(ctx, sites, s.load)
+	if err != nil || offer == OfferWithheld {
+		return OfferWithheld, err
 	}
 	if s.visits == nil {
 		s.visits = make(map[Point][]offerVisit)
-		for i, l := range s.route.Legs {
-			for v, at := range l.Shape {
-				s.visits[at] = append(s.visits[at], offerVisit{i, v})
-			}
+		for i := range s.route.Legs {
+			s.indexLeg(i)
 		}
 	}
 	for _, visit := range s.visits[pos.At] {

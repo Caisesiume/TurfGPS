@@ -139,6 +139,9 @@ func clearanceSite(f []string, load planner.AccessLoad) (Clearance, bool) {
 	if feature.Kind == planner.MappedServiceRoad && (feature.OSMType != "w" || feature.OSMID != s.Stop.DrivingWayID) {
 		return c, false
 	}
+	// This key requires a checked candidate. Only the live map lookup
+	// can establish site membership for the incoming position.
+	feature.SiteChecked = feature.Kind == planner.MappedParking && feature.OSMType == "n"
 	c.Drivable, ok = clearanceFlags[f[11]]
 	return c, ok && s.ZoneID > 0 && s.Stop.DrivingWayID > 0
 }

@@ -30,6 +30,7 @@ func stoppingBound(spec string) string {
 type StoppingRoad struct {
 	untaggedLevel       bool
 	service             StopRestriction
+	parkingNodes        []ParkingNode
 	WayID               int64
 	ClassAdmitted       bool
 	EstablishedLimitKPH string
