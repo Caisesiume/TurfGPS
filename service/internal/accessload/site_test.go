@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -44,6 +45,43 @@ func readSite(t *testing.T, e constructed) *Extract {
 		t.Fatalf("read: %v, unexpected logs %v", err, logs)
 	}
 	return ex
+}
+
+func TestSiteRepeatedRelationTags(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ key, first, second string }{
+		{"access", "private", "yes"},
+		{"access", "yes", "private"},
+		{"type", "site", "route"},
+		{"type", "route", "site"},
+		{"access", "private", "private"},
+		{"type", "site", "site"},
+	} {
+		t.Run(tc.key+"/"+tc.first+"/"+tc.second, func(t *testing.T) {
+			e := siteCase("private")
+			e.nodes[4].tags = map[string]string{"amenity": "parking", "access": "yes"}
+			e.ways[3].tags["maxspeed"] = "30"
+			r := &e.rels[0]
+			r.nodes = []int64{e.nodes[4].id}
+			r.tags[tc.key] = tc.first
+			r.extraTags = [][2]string{{tc.key, tc.second}}
+
+			var stops roadBatch
+			ex, err := readFile(e.write(t), nil, stops.rememberParking, stops.add)
+			if tc.first != tc.second {
+				if err == nil || !strings.Contains(err.Error(), "conflicting tags") || ex != nil || len(stops.parking) != 0 {
+					t.Fatalf("want conflict before staging parking, got err=%v, parking=%v", err, stops.parking)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !siteMember303(t, ex, r.id, 'n', r.nodes[0]).Parking || len(stops.parking) != 1 {
+				t.Fatal("identical repeat lost parking evidence")
+			}
+		})
+	}
 }
 
 func TestSiteNoHull(t *testing.T) {

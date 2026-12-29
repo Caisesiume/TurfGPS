@@ -887,7 +887,9 @@ Missing tags cannot prove that a restriction is absent.
 `amenity=parking` nodes and follows actual node references on highways.
 When speed evidence is missing, a shared node still prevents a generic
 service stop at the same point on another visit. The road remains ineligible
-for a suggested stop. Conflicting duplicate node tags abort the load.
+for a suggested stop. Conflicting duplicate tags on nodes, ways or relations
+abort the load. Site discovery checks for conflicts before filtering by type,
+since a repeated type key could hide a restricted site.
 Each entry holds a positive signed 64-bit integer `id` (never converted
 through floating point), exact OSM `latitude` and `longitude`, and a boolean
 `restricted` for the node's own marking. The publication transaction includes

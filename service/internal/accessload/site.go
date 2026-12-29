@@ -59,6 +59,10 @@ func (p *sitesPass) Relation(r osmpbf.Relation) error {
 	if err := p.at(2, "relation"); err != nil {
 		return err
 	}
+	// A conflicting type can hide a marked site in the decoded map.
+	if r.ConflictingTags {
+		return fmt.Errorf("relation %d has conflicting tags", r.ID)
+	}
 	if r.Tags["type"] != "site" {
 		return nil
 	}
