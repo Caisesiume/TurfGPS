@@ -54,7 +54,8 @@ var ErrUnpricedStop = errors.New("a Turf stop carries no time spent at it")
 // capture a zone, the zone it captures, and the time spent there. How the
 // place is chosen is #256's.
 type Stop struct {
-	network *DrivingStop
+	verified *warnedVisit
+	network  *DrivingStop
 	// Exact occurrence selected by service discovery, even on a repeated road.
 	routeVertex *int
 	At          Point

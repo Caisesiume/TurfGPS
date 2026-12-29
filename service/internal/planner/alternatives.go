@@ -40,7 +40,7 @@ func (p *Planner) alternatives(ctx context.Context, req Request, selectStops OnR
 	if err != nil {
 		return nil, AccessLoad{}, err
 	}
-	bases, err := p.GeneralRoutes(ctx, req)
+	bases, err := p.generalRoutes(ctx, req, roadsForStops)
 	if err != nil {
 		return nil, AccessLoad{}, err
 	}
@@ -61,6 +61,9 @@ func (p *Planner) buildAlternatives(ctx context.Context, load AccessLoad, bases 
 	for i, base := range bases {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if base.ordinary != nil && base.ordinary.load != load {
+			return nil, ErrExtractMismatch
 		}
 		stops, err := selectStops(ctx, i, selectionCopy(base))
 		if err != nil {
@@ -114,6 +117,7 @@ func selectionCopy(j Journey) Journey {
 func checkOnRoute(base Journey, stops []Stop) error {
 	next, offset := 0, 0
 	for i, leg := range base.Legs {
+		var partition visitPartition
 		for j, point := range leg.Shape {
 			for next < len(stops) && stops[next].At == point {
 				stop := stops[next]
@@ -125,10 +129,37 @@ func checkOnRoute(base Journey, stops []Stop) error {
 				if stop.network != nil && !stop.network.onRoute(base, i, j) {
 					break
 				}
+				if verified := stop.verified; verified != nil {
+					if verified.drive != base.ordinary || verified.visit != (offerVisit{i, j}) ||
+						verified.zone != stop.Zone || verified.network != stop.network || stop.routeVertex == nil {
+						break
+					}
+				}
+				if leg.Warned || len(leg.Marked) > 0 || stop.verified != nil {
+					if stop.verified == nil {
+						return ErrStopNotOnRoute
+					}
+					if partition.edges == nil {
+						if !base.unchangedWarning(i) {
+							return ErrStopNotOnRoute
+						}
+						partition.edges = base.ordinary.route.Legs[i].Edges
+						partition.shape = leg.Shape
+					}
+					if !partition.through(j) {
+						return ErrStopNotOnRoute
+					}
+				}
 				next++
 			}
 			if next == len(stops) {
 				break
+			}
+		}
+		if partition.edges != nil {
+			last := len(leg.Shape) - 1
+			if !partition.through(last) || len(partition.edges) != 0 {
+				return ErrStopNotOnRoute
 			}
 		}
 		offset += len(leg.Shape)

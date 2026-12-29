@@ -341,6 +341,14 @@ func TestWarnedOfferCheckedJunction(t *testing.T) {
 			t.Fatal("lost the admitted joining way")
 		}
 	}
+	stops, err := b.admittedStops(got)
+	if err != nil || len(stops) != 2 {
+		t.Fatal(stops, err)
+	}
+	alts, err := b.planner.buildAlternatives(t.Context(), b.load, []Journey{b.Promotion().Route}, func(context.Context, int, Journey) ([]Stop, error) { return stops, nil })
+	if err != nil || len(alts) != 1 || len(alts[0].Stops) != 2 || !alts[0].Journey.unchangedWarning(0) {
+		t.Fatal("shared junction changed warned drive", err)
+	}
 	if counter.calls != 0 || len(engine.asked) != before {
 		t.Fatalf("rechecked warning %d times or rerouted", counter.calls)
 	}

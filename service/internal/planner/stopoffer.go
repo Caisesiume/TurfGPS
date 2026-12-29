@@ -163,9 +163,8 @@ func (b DetourBase) SelectStopOffer(ctx context.Context, legIndex int, pos Stopp
 	// the actual validated junction below, never caller-asserted joined ways.
 	car := DrivingStop{At: pos.At, WayID: pos.DrivingWayID}
 	selection := b.roadOffers()
-	if pos.Feature.Kind == MappedParking && pos.Feature.OSMType == "n" {
-		// Restrict the probe to this leg, but let onRoute check both sides
-		// of a shared vertex even at an intermediate destination.
+	if selection.route.Legs[legIndex].Warned || (pos.Feature.Kind == MappedParking && pos.Feature.OSMType == "n") {
+		// Keep the occurrence index and both sides of a shared vertex.
 		selection.visits = make(map[Point][]offerVisit)
 		selection.indexLeg(legIndex)
 	} else {
@@ -205,7 +204,7 @@ func (b DetourBase) roadOffers() *offerSelection {
 func (s offerSelection) atVisit(at Point, index int) *offerSelection {
 	s.visits = make(map[Point][]offerVisit)
 	for i, leg := range s.route.Legs {
-		if index < len(leg.Shape) {
+		if index >= 0 && index < len(leg.Shape) {
 			s.visits[at] = []offerVisit{{leg: i, vertex: index}}
 			break
 		}
@@ -301,10 +300,17 @@ func (s *offerSelection) selectOffer(ctx context.Context, pos StoppingPosition, 
 		}
 		l := s.route.Legs[i]
 		if l.Warned {
-			// No additional distance or traversal: the visit is already on
-			// the planner's admitted no-stop leg, not a detour (#300).
-			if len(l.Marked) == 0 {
+			if len(s.visits[pos.At]) != 1 {
+				return OfferWithheld, nil
+			}
+			if s.route.ordinary == nil {
 				return OfferWithheld, ErrAccessUnchecked
+			}
+			if s.route.ordinary.load != s.load {
+				return OfferWithheld, ErrExtractMismatch
+			}
+			if !s.route.unchangedWarning(i) {
+				return OfferWithheld, nil
 			}
 			return offer, ctx.Err()
 		}

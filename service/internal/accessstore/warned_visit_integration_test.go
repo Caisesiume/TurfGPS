@@ -51,8 +51,6 @@ func TestWarnedVisitEndsPartwayBeyondGate(t *testing.T) {
 		t.Fatalf("overrun must be reachable through the same gate: %v", hits)
 	}
 	outside, inside := offerPoint(from, way(1)), offerPoint(to, way(3))
-	checkWarnedOffer(t, base, outside, planner.OfferEligible)
-	checkWarnedOffer(t, base, inside, planner.OfferEligible)
 	checkWarnedOffer(t, base, offerPoint(to, way(2)), planner.OfferWithheld)
 	checkWarnedOffer(t, base, extra, planner.OfferWithheld)
 	// The same point becomes an exact visit only on a different request.
@@ -60,23 +58,35 @@ func TestWarnedVisitEndsPartwayBeyondGate(t *testing.T) {
 	checkWarnedOffer(t, longer, extra, planner.OfferEligible)
 	checkWarnedOffer(t, base, extra, planner.OfferWithheld)
 
-	// The selector supplies test captures at the two checked vertices.
-	// Reversing them would require leaving and re-entering the gated road.
+	// Verify both visits in driving order against the engine and the same
+	// checked base. These residential roads provide no stopping-speed
+	// evidence. A successful offer probe is not a classified capture.
 	p, limit := fx.offerPlanner(t, fx.store)
 	req := planner.Request{Origin: from, Destination: to, AdditionalTimeLimit: limit}
+	direct, err := p.Plan(t.Context(), req)
+	if err != nil || len(direct.Legs) != 1 {
+		t.Fatalf("ordinary route: %v", err)
+	}
+	for _, pos := range []planner.StoppingPosition{outside, inside} {
+		car, err := fx.routing.ResolveDrivingStop(t.Context(), pos)
+		if err != nil || car == nil || car.At != pos.At || car.WayID != pos.DrivingWayID {
+			t.Fatalf("expected exact correlation for %+v: %+v, %v", pos, car, err)
+		}
+		checkWarnedOffer(t, base, pos, planner.OfferEligible)
+	}
+	got := base.Promotion().Route.Legs[0]
+	if !got.Warned || !slices.Equal(got.Shape, direct.Legs[0].Shape) || !slices.Equal(got.Marked, direct.Legs[0].Marked) || !slices.Equal(wayIDs(got.Edges), wayIDs(direct.Legs[0].Edges)) {
+		t.Fatal("ordered probes changed the ordinary warned drive")
+	}
+
+	// Even matching these vertices in order cannot replace classification.
 	stops := []planner.Stop{{At: from, Zone: 1, Time: time.Second}, {At: to, Zone: 2, Time: time.Second}}
-	selectStops := func(context.Context, planner.Journey) ([]planner.Stop, error) { return slices.Clone(stops), nil }
-	alts, err := p.Alternatives(t.Context(), req, selectStops)
-	if err != nil || len(alts) != 1 || len(alts[0].Stops) != 2 || len(alts[0].Journey.Legs) != 1 {
-		t.Fatalf("outside-first visit: %d alternatives, %v", len(alts), err)
-	}
-	got := alts[0].Journey.Legs[0]
-	if !got.Warned || !slices.Equal(got.Shape, leg.Shape) || !slices.Equal(got.Marked, leg.Marked) {
-		t.Fatal("ordered visits changed the warned drive")
-	}
-	slices.Reverse(stops)
-	if alts, err = p.Alternatives(t.Context(), req, selectStops); !errors.Is(err, planner.ErrStopNotOnRoute) || len(alts) != 0 {
-		t.Fatalf("inside-first visit: %d alternatives, %v", len(alts), err)
+	for _, order := range []string{"outside first", "inside first"} {
+		alts, err := p.Alternatives(t.Context(), req, func(context.Context, planner.Journey) ([]planner.Stop, error) { return slices.Clone(stops), nil })
+		if !errors.Is(err, planner.ErrStopNotOnRoute) || len(alts) != 0 {
+			t.Fatalf("bare stops %s: %d alternatives, %v", order, len(alts), err)
+		}
+		slices.Reverse(stops)
 	}
 }
 
@@ -118,8 +128,20 @@ func TestWarnedVisitOtherGate(t *testing.T) {
 	}
 	byGate := make(map[int64]planner.DetourBase)
 	for _, base := range bases {
-		l := base.Promotion().Route.Legs[0]
-		byGate[gateOf(l)] = base
+		// offerPlanner promotes a synthetic zone at the last vertex.
+		// Both roads must actually offer the same probe geometry there.
+		promotion := base.Promotion()
+		if len(promotion.Route.Legs) != 1 || len(promotion.Zones) != 1 {
+			t.Fatalf("expected one leg and one promoted zone, got %d and %d", len(promotion.Route.Legs), len(promotion.Zones))
+		}
+		l, z := promotion.Route.Legs[0], promotion.Zones[0]
+		gate := gateOf(l)
+		if z.ID != 1 || z.Latitude != req.Destination.Latitude || z.Longitude != req.Destination.Longitude ||
+			len(l.Shape) == 0 || l.Shape[len(l.Shape)-1] != req.Destination ||
+			len(l.Edges) == 0 || l.Edges[len(l.Edges)-1].WayID != way(3) {
+			t.Fatalf("gate %d: expected the promoted endpoint on the common exit way", gate)
+		}
+		byGate[gate] = base
 	}
 	for _, id := range []int64{node(3), node(7)} {
 		if _, ok := byGate[id]; !ok {
@@ -147,6 +169,11 @@ func TestWarnedVisitOtherGate(t *testing.T) {
 	if !slices.ContainsFunc(hits, func(c planner.Crossing) bool { return c.Kind == "barrier" && c.OSMID == other }) {
 		t.Fatalf("expected approach past the unused gate: %v", hits)
 	}
-	checkWarnedOffer(t, base, offerPoint(req.Destination, way(3)), planner.OfferEligible)
 	checkWarnedOffer(t, base, pos, planner.OfferWithheld)
+
+	// Unlike the off-route point, this exact visit matches both drives.
+	// Promotion through the other gate cannot replace the no-stop plan.
+	shared := offerPoint(req.Destination, way(3))
+	checkWarnedOffer(t, base, shared, planner.OfferEligible)
+	checkWarnedOffer(t, byGate[other], shared, planner.OfferWithheld)
 }

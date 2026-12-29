@@ -86,7 +86,7 @@ func (p *Planner) Corridors(ctx context.Context, req Request) ([]RouteCorridor, 
 	if limit == nil {
 		return nil, errors.New("missing or invalid additional-time limit")
 	}
-	roads, err := p.GeneralRoutes(ctx, req)
+	roads, err := p.generalRoutes(ctx, req, roadsForStops)
 	if err != nil {
 		return nil, err
 	}

@@ -236,6 +236,7 @@ type Request struct {
 
 // Journey is a planned journey.
 type Journey struct {
+	ordinary *warnedDrive
 	// ZoneDataStale records the copy's currency when planning began (#35).
 	ZoneDataStale      bool
 	snapshotConfidence snapshotConfidence
@@ -721,7 +722,7 @@ func New(routing RoutingProvider, zones ZoneCopy, markings AccessMarkings, data 
 // waypoints are not the ones entered is never returned, and the error wraps
 // ErrWaypointsNotPreserved.
 func (p *Planner) Plan(ctx context.Context, req Request) (Journey, error) {
-	journeys, err := p.plan(ctx, req, false)
+	journeys, err := p.plan(ctx, req, ordinaryRoute)
 	if err != nil {
 		return Journey{}, err
 	}
@@ -737,7 +738,11 @@ func (p *Planner) Plan(ctx context.Context, req Request) (Journey, error) {
 // store to implement PathComparison. Plan and the HTTP endpoint still
 // request just the ordinary route.
 func (p *Planner) GeneralRoutes(ctx context.Context, req Request) ([]Journey, error) {
-	journeys, err := p.plan(ctx, req, true)
+	return p.generalRoutes(ctx, req, generalRoads)
+}
+
+func (p *Planner) generalRoutes(ctx context.Context, req Request, mode planMode) ([]Journey, error) {
+	journeys, err := p.plan(ctx, req, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -755,7 +760,16 @@ func (p *Planner) GeneralRoutes(ctx context.Context, req Request) ([]Journey, er
 	return journeys, nil
 }
 
-func (p *Planner) plan(ctx context.Context, req Request, general bool) ([]Journey, error) {
+type planMode int
+
+const (
+	ordinaryRoute planMode = iota
+	generalRoads
+	roadsForStops
+)
+
+func (p *Planner) plan(ctx context.Context, req Request, mode planMode) ([]Journey, error) {
+	general := mode != ordinaryRoute
 	visits, err := req.requiredVisits()
 	if err != nil {
 		return nil, err
@@ -824,6 +838,25 @@ func (p *Planner) plan(ctx context.Context, req Request, general bool) ([]Journe
 			if len(choices[i]) == 0 {
 				return nil, fmt.Errorf("leg %d: %w", i, ErrCrossesMarking)
 			}
+		}
+	}
+
+	// Native alternatives and discovery probes can choose a different gate.
+	// Only ordinary planning establishes the comparison, before promotion
+	// and inside the same publication checks. Clean roads need no reroute.
+	if mode == roadsForStops {
+		for _, legs := range choices {
+			if !slices.ContainsFunc(legs, func(l Leg) bool { return l.Warned }) {
+				continue
+			}
+			pinned := *p
+			pinned.publication = load
+			ordinary, err := pinned.Plan(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			visits.ordinary = &warnedDrive{load: load, route: selectionCopy(ordinary)}
+			break
 		}
 	}
 
