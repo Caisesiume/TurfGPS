@@ -52,8 +52,8 @@ function review(sharedNotices = [shared], summit = 'Summit') {
     ],
   }), 'service')
   const edit = vi.fn()
-  render(<RecommendedRoute report={report} onEdit={edit} />)
-  return edit
+  const { rerender } = render(<RecommendedRoute report={report} onEdit={edit} />)
+  return { edit, refresh: () => rerender(<RecommendedRoute report={{ ...report }} onEdit={edit} />) }
 }
 
 function click(name: string) {
@@ -105,6 +105,97 @@ function expectSelection(name: string, notice: string) {
     expect(screen.queryByText(text) !== null).toBe(text === notice)
   }
 }
+
+test.each(['Overview', 'Back to route'])('returns keyboard focus to Review zones via %s', exit => {
+  const { refresh } = review()
+  const launch = () => screen.getByRole('button', { name: 'Review zones' })
+  launch().focus()
+  click('Review zones')
+  expect.soft(document.activeElement === screen.getByRole('heading', { name: 'Pier' })).toBe(true)
+  const next = screen.getByRole('button', { name: 'Next zone' })
+  next.focus()
+  refresh()
+  expect(document.activeElement).toBe(next)
+  if (exit === 'Back to route') {
+    click('Next zone')
+    click('Next zone')
+  }
+  screen.getByRole('button', { name: exit }).focus()
+  click(exit)
+  expect(document.activeElement === launch()).toBe(true)
+  chooser().focus()
+  refresh()
+  expect(document.activeElement).toBe(chooser())
+})
+
+test('tapping Review zones and Overview needs no prior button focus', () => {
+  review()
+  const tap = (name: string) => fireEvent.click(screen.getByRole('button', { name }), { detail: 1 })
+  tap('Review zones')
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Pier' }))
+  tap('Overview')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Review zones' }))
+})
+
+test('a tap without prior button focus returns to the original notice after changing zones', () => {
+  review()
+  const notice = () => screen.getByRole('button', { name: /Stop 2 · Zone 3/ })
+  fireEvent.click(within(notice()).getByText(second), { detail: 1 })
+  expect.soft(document.activeElement === screen.getByRole('heading', { name: 'Oak' })).toBe(true)
+  click('Previous')
+  click('Overview')
+  expect(document.activeElement === notice()).toBe(true)
+})
+
+test.each([
+  ['Next zone', 'Oak'],
+  ['Previous', 'Pier'],
+] as const)('%s keeps focus in the review at the endpoint', (direction, zone) => {
+  review()
+  click('Review zones')
+  click('Next zone')
+  screen.getByRole('button', { name: direction }).focus()
+  click(direction)
+  expect(document.activeElement === screen.getByRole('heading', { name: zone })).toBe(true)
+})
+
+test.each([
+  ['Back to route', 280, 500, 400],
+  ['Overview', 150, 500, 458],
+  ['Back to route', 150, 320, 316],
+] as const)('restores notice scroll via %s at height %i and row offset %i', (exit, height, offset, expected) => {
+  review()
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  const notice = () => screen.getByRole('button', { name: /Stop 2 · Zone 3/ })
+  panel.scrollTop = 400
+  notice().focus()
+  fireEvent.click(notice())
+  expect(panel.scrollTop).toBe(0)
+
+  // jsdom has no layout. Model row reflow and a 60px sticky footer after rotation.
+  const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === panel) return new DOMRect(0, 0, 360, height)
+    if (this.hasAttribute('data-notice')) return new DOMRect(0, offset - panel.scrollTop, 360, 44)
+    return new DOMRect(0, height - 60, 360, 60)
+  })
+  try {
+    click(exit)
+    expect(document.activeElement).toBe(notice())
+    expect(panel.scrollTop).toBe(expected)
+  } finally {
+    bounds.mockRestore()
+  }
+})
+
+test('selecting a map pin keeps focus on the map', () => {
+  const { refresh } = review()
+  const pin = screen.getByRole('button', { name: 'Zone 2, Beacon' })
+  pin.focus()
+  fireEvent.click(pin)
+  refresh()
+  expect(document.activeElement).toBe(pin)
+  expectSelection('Beacon', shared)
+})
 
 test('numbers zones in visit order and keeps the same stop notice across a shared walk', () => {
   review()
@@ -177,7 +268,7 @@ test('compares checked values, gain and warnings before switching', () => {
 })
 
 test.each(['Close', 'Escape', 'current route'])('%s keeps the reviewed zone and returns focus', action => {
-  const edit = review()
+  const { edit } = review()
   click('Zone 2, Beacon')
   const dialog = compare()
   expect(dialog.contains(document.activeElement)).toBe(true)
@@ -199,7 +290,7 @@ test.each(['Close', 'Escape', 'current route'])('%s keeps the reviewed zone and 
 })
 
 test('switching replaces the route, pins and stale data warning and resets the selected stop', () => {
-  const edit = review()
+  const { edit } = review()
   expectMap(['Pier', 'Beacon', 'Oak'], 3)
   click('Zone 2, Beacon')
   expectSelection('Beacon', shared)

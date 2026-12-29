@@ -115,8 +115,52 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
 }) {
   const [active, setActive] = useState<number>()
   const details = useRef<HTMLElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const review = useRef<HTMLButtonElement>(null)
+  const notice = useRef<{ first: number; scrollTop: number } | undefined>(undefined)
+  const moveFocus = useRef(false)
+
+  function openDetails(first?: number) {
+    notice.current = first === undefined ? undefined : { first, scrollTop: details.current?.scrollTop ?? 0 }
+    moveFocus.current = true
+    setActive(first ?? 0)
+  }
+
+  function stepTo(index: number) {
+    // At either end the activated control disappears or becomes disabled.
+    moveFocus.current = index === 0 || index === zones.length - 1
+    setActive(index)
+  }
+
+  function returnToRoute() {
+    moveFocus.current = true
+    setActive(undefined)
+  }
+
   useLayoutEffect(() => {
-    if (details.current) details.current.scrollTop = 0
+    const panel = details.current
+    if (panel && active !== undefined) panel.scrollTop = 0
+    if (!moveFocus.current) return
+    moveFocus.current = false
+    if (active !== undefined) {
+      heading.current?.focus({ preventScroll: true })
+      return
+    }
+    const saved = notice.current
+    notice.current = undefined
+    if (!panel) return
+    const row = saved && panel.querySelector<HTMLButtonElement>(`[data-notice="${saved.first}"]`)
+    panel.scrollTop = row ? saved.scrollTop : 0
+    if (row && review.current?.parentElement) {
+      // Rotation can reflow notices. Keep the focus outline clear of the sticky footer.
+      const top = panel.getBoundingClientRect().top + 4
+      const bottom = review.current.parentElement.getBoundingClientRect().top - 4
+      const rect = row.getBoundingClientRect()
+      if (rect.top < top || rect.height > bottom - top) panel.scrollTop += rect.top - top
+      else if (rect.bottom > bottom) panel.scrollTop += rect.bottom - bottom
+    }
+    const launcher = row ?? review.current
+    launcher?.focus({ preventScroll: true })
   }, [active])
   const stops = report.routes[route]!
   const numbered = numberedStops(stops)
@@ -159,7 +203,7 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
             {selected && active !== undefined ? (
               <div className="min-w-0">
                 <p className="text-sm font-medium text-slate-600">Zone {active + 1} of {zones.length} · Stop {at! + 1} of {stops.length}</p>
-                <h3 className="text-xl font-semibold tracking-tight wrap-anywhere">{selected.name}</h3>
+                <h3 ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-tight wrap-anywhere">{selected.name}</h3>
               </div>
             ) : (
               <div>
@@ -167,7 +211,7 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
                 <p className="text-sm text-slate-600">{placed ? placed + (placed === 1 ? ' placed stop' : ' placed stops') + ' · ' : stops.length ? stops.length + (stops.length === 1 ? ' stop' : ' stops') + ' · ' : ''}{info.stretch ? 'Over time limit' : 'Within time limit'}</p>
               </div>
             )}
-            {selected ? <button className={secondary + ' px-4 text-sm'} onClick={() => setActive(undefined)}>Overview</button> : (
+            {selected ? <button className={secondary + ' px-4 text-sm'} onClick={returnToRoute}>Overview</button> : (
               <div className="shrink-0 text-right">
                 <p className="text-lg font-semibold tabular-nums">{addedTime(info.additionalTimeSeconds)}</p>
                 <p className="text-sm text-slate-600">Extra time</p>
@@ -191,7 +235,7 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
                 {numbered.map(({ stop, first, label }) => {
                   if (!stop.notices.length) return null
                   return (
-                    <button key={first} type="button" onClick={() => setActive(first)}
+                    <button key={first} data-notice={first} type="button" onClick={() => openDetails(first)}
                       className="flex min-h-11 w-full items-center justify-between gap-2 py-0.5 text-left active:bg-slate-50">
                       <span className="min-w-0">
                         <span className="font-semibold">{label}</span>
@@ -203,16 +247,16 @@ function SelectedRoute({ report, route, geometry, info, editor }: {
                 })}
               </div>
               <div className="sticky bottom-0 bg-white py-1">
-                <button type="button" className={action + ' w-full'} onClick={() => setActive(0)}>Review zones</button>
+                <button ref={review} type="button" className={action + ' w-full'} onClick={() => openDetails()}>Review zones</button>
               </div>
       </>
           )}
           {active !== undefined && (
             <div className="flex gap-3">
-              <button type="button" className={secondary + ' flex-1 disabled:opacity-40'} disabled={active === 0} onClick={() => setActive(active - 1)}>Previous</button>
+              <button type="button" className={secondary + ' flex-1 disabled:opacity-40'} disabled={active === 0} onClick={() => stepTo(active - 1)}>Previous</button>
               {active + 1 < zones.length ?
-                <button type="button" className={action + ' flex-[2]'} onClick={() => setActive(active + 1)}>Next zone</button> :
-                <button type="button" className={action + ' flex-[2]'} onClick={() => setActive(undefined)}>Back to route</button>}
+                <button type="button" className={action + ' flex-[2]'} onClick={() => stepTo(active + 1)}>Next zone</button> :
+                <button type="button" className={action + ' flex-[2]'} onClick={returnToRoute}>Back to route</button>}
             </div>
           )}
           {stops.length > 0 && <p className="text-center text-xs text-slate-600">Manoeuvre times are estimates. Allow time to rejoin traffic.</p>}
