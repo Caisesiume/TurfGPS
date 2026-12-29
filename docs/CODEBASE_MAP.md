@@ -172,6 +172,27 @@ Classification passes the checked road at the final stopping position.
 Walking adds explicit car actions and gets its round trip separately
 from the validated walking profile. The sample uses synthetic car actions.
 
+**Parking area notices (#278, FR-141, RD-108).** In `accessload/read.go`,
+`Area.parkingRestricted` requires the feature's own `amenity=parking` and
+its own restriction. Site membership cannot set it. `Area.parkingWKT` holds
+raw `MULTIPOLYGON` WKT without an SRID, or an empty string when unavailable.
+`write.go` stages both and publishes them with `public.access_area` (0015).
+The separately GiST-indexed `parking_outline` geography preserves holes.
+`accessstore.Store.RestrictedParking` uses `ST_Covers` on that outline,
+including the boundary. Any match wins. Otherwise the filled `geom` can
+only flag an unknown result for a marked legacy row or a restricted area
+without an outline. Access markings, route exclusions and automatic stop
+eligibility stay unchanged.
+
+`httpapi/stoppingnotice.go` accepts same-origin or allowed CORS
+`POST /stopping-notice` requests with exactly two JSON numbers, for example
+`{"latitude":57.7,"longitude":11.9}`. `planner.Planner.StoppingNotice` checks
+the optional provider and verifies the publication before and after the
+lookup. A verified result returns only `{"uncertain":true}` or
+`{"uncertain":false}`. Unverified lookups return non-2xx. The handler
+neither routes nor logs points or returns map features. In `web/src`,
+`useStopEditor.tsx` combines `api.ts`'s result with existing stop warnings.
+
 **Stopping road evidence (#395, #397).** `planner.StoppingRoadFromWay`
 checks class and speed from the same resolved driving way with all its
 tags. Manoeuvre context and drivability need separate evidence.

@@ -42,6 +42,7 @@ function report(zones: typeof pier[], revision = 0, removed = 0, suggested = 0) 
 function network() {
   const post = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
   vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
+    url === apiBaseUrl + '/stopping-notice' ? Promise.resolve(Response.json({ uncertain: false })) :
     url.startsWith('/tiles/') ? Promise.resolve(new Response(null, { status: 404 })) : post(url, init))
   return post
 }
@@ -291,7 +292,7 @@ test('cancelling placement keeps edits, confirming starts a new review and retai
   expect(screen.getByRole('button', { name: /Undo/ })).toBeTruthy()
   expect(post).toHaveBeenCalledTimes(1)
   click('Place stop')
-  click('Zone 1, Oak')
+  await act(async () => click('Zone 1, Oak'))
   click('Confirm access and add stop')
   await screen.findByRole('button', { name: 'Your stop 1' })
   pins('Pier')

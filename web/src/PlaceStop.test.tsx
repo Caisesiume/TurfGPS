@@ -83,9 +83,10 @@ function edit(name: string, value: string) {
   fireEvent.change(screen.getByLabelText(name), { target: { value } })
 }
 
-function setup() {
+function setup(lookup: typeof fetch = async () => Response.json({ uncertain: false })) {
   const post = vi.fn<typeof fetch>(async (_, init) => journey(JSON.parse(String(init?.body)).placed_stops?.[0]?.at))
-  vi.stubGlobal('fetch', post)
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
+    url === apiBaseUrl + '/stopping-notice' ? lookup(url, init) : post(url, init))
   render(<LiveJourney />)
   for (const [label, point] of [['Origin', origin], ['Destination', destination]] as const) {
     edit(label + ' latitude', String(point.latitude))
@@ -172,11 +173,11 @@ test('a replacement keeps its stop warning through explicit placement and starts
   const pin = 'Zone 1, Wharf'
   await screen.findByRole('button', { name: pin })
   click('Place stop')
-  click(pin)
+  await act(async () => click(pin))
   expect(screen.getAllByText(notice)).toHaveLength(1)
   click('Cancel')
   click('Place stop')
-  click(pin)
+  await act(async () => click(pin))
   replan(post, 'Pier')
   confirmRanked(post, 3, [replacement])
   await screen.findByRole('button', { name: 'Zone 1, Pier' })
@@ -217,7 +218,7 @@ test('placement keeps warnings with their zones while previewing a shared stop',
   }
 
   expectWarnings()
-  click('Zone 2, Beacon')
+  await act(async () => click('Zone 2, Beacon'))
   expectWarnings()
   screen.getByRole('button', { name: confirm })
 })
@@ -230,20 +231,20 @@ test.each([true, false])('places the car point independently of zone review (unc
   expect(post).toHaveBeenCalledTimes(1)
   click('Place stop')
   expect(screen.queryAllByText(notice)).toHaveLength(uncertain ? 1 : 0)
-  click(zone)
+  await act(async () => click(zone))
   expect(screen.queryAllByText(notice)).toHaveLength(uncertain ? 1 : 0)
   click('Cancel')
   click('Overview')
   click('Place stop')
   expect(screen.queryAllByText(notice)).toHaveLength(uncertain ? 1 : 0)
-  click(zone)
+  await act(async () => click(zone))
   expect(screen.queryByText(notice) !== null).toBe(uncertain)
   expect(post).toHaveBeenCalledTimes(1)
   click('Cancel')
   expect(screen.queryByRole('button', { name: confirm })).toBeNull()
   screen.getByRole('button', { name: 'Review zones' })
   click('Place stop')
-  click(zone)
+  await act(async () => click(zone))
   expect(post).toHaveBeenCalledTimes(1)
   replan(post, 'Pier')
   confirmRanked(post, 2, [car])
@@ -255,7 +256,7 @@ test.each([true, false])('places the car point independently of zone review (unc
   click(own)
   expect(screen.queryByText(notice) !== null).toBe(uncertain)
   click('Move stop')
-  centre()
+  await act(async () => centre())
   expect(post).toHaveBeenCalledTimes(2)
   replan(post, 'Dock')
   confirmRanked(post, 3, [midpoint])
@@ -270,7 +271,7 @@ test('Enter picks the centre and a tap moves only the selected stop after fresh 
   click(drive)
   await screen.findByRole('img', { name: /^Driving route/ })
   click('Place stop')
-  centre()
+  await act(async () => centre())
   expect(post).toHaveBeenCalledTimes(1)
   click(confirm)
   const first = placement(post, 2)
@@ -283,7 +284,7 @@ test('Enter picks the centre and a tap moves only the selected stop after fresh 
   const map = screen.getByRole('img', { name: /^Driving route/ })
   const tap = { pointerId: 1, isPrimary: true, button: 0, clientX: 110, clientY: 100 }
   fireEvent.pointerDown(map, tap)
-  fireEvent.pointerUp(map, tap)
+  await act(async () => { fireEvent.pointerUp(map, tap) })
   expect(post).toHaveBeenCalledTimes(2)
   click(confirm)
   const moved = placement(post, 3)
@@ -298,7 +299,7 @@ test('a failed placement keeps the drive available and editing clears the attemp
   click(drive)
   await screen.findByRole('img', { name: /^Driving route/ })
   click('Place stop')
-  centre()
+  await act(async () => centre())
   post.mockResolvedValueOnce(new Response('provider details', { status: 502 }))
   click(confirm)
   expect((await screen.findByRole('alert')).textContent).toMatch(/unchanged|not applied/i)
@@ -329,7 +330,7 @@ test('keeps the original via and requires a separate private-route decision afte
   click('I confirm taking this route across private property')
   screen.getByText('Route confirmed')
   click('Place stop')
-  centre()
+  await act(async () => centre())
   screen.getByLabelText('Private stretch 1')
   screen.getByText(/This route includes private property/)
   edit('Visit between', '0')
@@ -348,7 +349,7 @@ test('reviews refreshed visits and alternatives, moves the second stop first and
   const post = await plan(true)
   expect(screen.queryByRole('button', { name: 'Choose a route' })).toBeNull()
   click('Place stop')
-  click(zone)
+  await act(async () => click(zone))
   replan(post, 'Pier')
   confirmRanked(post, 2, [car])
   await screen.findByRole('button', { name: 'Zone 1, Pier' })
@@ -372,7 +373,7 @@ test('reviews refreshed visits and alternatives, moves the second stop first and
   screen.getByRole('button', { name: 'Zone 1, Pier' })
   click('Place stop')
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Choose a route' }).disabled).toBe(true)
-  centre()
+  await act(async () => centre())
   replan(post, 'Dock')
   confirmRanked(post, 3, [car, midpoint])
   await screen.findByRole('button', { name: 'Zone 1, Dock' })
@@ -380,7 +381,7 @@ test('reviews refreshed visits and alternatives, moves the second stop first and
   click('Your stop 2')
   click('Move stop')
   fireEvent.keyDown(screen.getByRole('img', { name: /^Driving route/ }), { key: 'ArrowRight' })
-  centre()
+  await act(async () => centre())
   edit('Visit between', '0')
   replan(post, 'Bridge')
   confirmRanked(post, 4, [expect.any(Object), car])
@@ -402,7 +403,7 @@ test('reviews refreshed visits and alternatives, moves the second stop first and
 test.each(['422', 'stale placement echo'])('%s keeps the ranked plan and allows cancellation', async failure => {
   const post = await plan()
   click('Place stop')
-  click(zone)
+  await act(async () => click(zone))
   post.mockResolvedValueOnce(failure === '422'
     ? new Response(null, { status: 422 })
     : refreshed([{ ...car, longitude: 11.01 }], 'Stale'))
@@ -419,13 +420,13 @@ test.each(['422', 'stale placement echo'])('%s keeps the ranked plan and allows 
 test('a stale response to a move retains the last checked stops and zones', async () => {
   const post = await plan(true)
   click('Place stop')
-  click(zone)
+  await act(async () => click(zone))
   replan(post, 'Pier')
   confirmRanked(post, 2, [car])
   await screen.findByRole('button', { name: 'Zone 1, Pier' })
   click(own)
   click('Move stop')
-  centre()
+  await act(async () => centre())
   post.mockResolvedValueOnce(refreshed([car], 'Stale'))
   confirmRanked(post, 3, [midpoint])
   await screen.findByRole('alert')
@@ -440,7 +441,7 @@ test('a stale response to a move retains the last checked stops and zones', asyn
 test('a late ranked response after Cancel never replaces the plan', async () => {
   const post = await plan()
   click('Place stop')
-  click(zone)
+  await act(async () => click(zone))
   let complete!: (result: Response) => void
   post.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
   confirmRanked(post, 2, [car])
@@ -457,7 +458,7 @@ test('cancelling while a stop is being checked ignores even a late success', asy
   click(drive)
   await screen.findByRole('img', { name: /^Driving route/ })
   click('Place stop')
-  centre()
+  await act(async () => centre())
   let complete!: (result: Response) => void
   post.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
   click(confirm)
@@ -483,18 +484,18 @@ test('touch placement keeps private warnings and cancelling a move restores rout
     expect(screen.queryByRole('button', { name: 'Use this route' })).toBeNull()
   }
 
-  function tapPoint(clientX: number) {
+  async function tapPoint(clientX: number) {
     const map = screen.getByRole('img', { name: /^Driving route/ })
     const tap = { pointerType: 'touch', pointerId: 1, isPrimary: true, button: 0, clientX, clientY: 120 }
     fireEvent.pointerDown(map, tap)
-    fireEvent.pointerUp(map, tap)
+    await act(async () => { fireEvent.pointerUp(map, tap) })
     checkCrossing()
     screen.getByRole('button', { name: confirm })
   }
 
   click('Place stop')
   checkCrossing()
-  tapPoint(140)
+  await tapPoint(140)
   expect(post).toHaveBeenCalledTimes(1)
   click(confirm)
   const first = placement(post, 2)
@@ -504,7 +505,7 @@ test('touch placement keeps private warnings and cancelling a move restores rout
   click('Move stop')
   checkCrossing()
   expect(screen.queryByRole('button', { name: confirm })).toBeNull()
-  tapPoint(190)
+  await tapPoint(190)
   expect(screen.queryByText(original)).toBeNull()
   click('Cancel')
   expect(screen.queryByRole('button', { name: confirm })).toBeNull()
@@ -515,4 +516,137 @@ test('touch placement keeps private warnings and cancelling a move restores rout
   click('Use this route')
   screen.getByRole('group', { name: 'Confirm route' })
   expect(post).toHaveBeenCalledTimes(2)
+})
+
+async function startPlacement(lookup: typeof fetch) {
+  const post = setup(lookup)
+  click(drive)
+  await screen.findByRole('img', { name: /^Driving route/ })
+  click('Place stop')
+  return post
+}
+
+function panRight() {
+  fireEvent.keyDown(screen.getByRole('img', { name: /^Driving route/ }), { key: 'ArrowRight' })
+}
+
+function previewNotice(uncertain: boolean) {
+  const sheet = within(screen.getByRole('region', { name: 'Your stop' }))
+  expect(sheet.queryAllByText(notice)).toHaveLength(uncertain ? 1 : 0)
+  expect(sheet.getByRole<HTMLButtonElement>('button', { name: confirm }).disabled).toBe(false)
+}
+
+test('moving to the same restricted point shows one notice and cancel keeps the confirmed warning', async () => {
+  const lookup = vi.fn<typeof fetch>(async () => Response.json({ uncertain: true }))
+  const post = await startPlacement(lookup)
+  await act(async () => centre())
+  click(confirm)
+  const at = placement(post, 2)
+  await screen.findByRole('button', { name: own })
+  click(own)
+  click('Move stop')
+  await act(async () => centre())
+  expect(JSON.parse(String(lookup.mock.calls[1]![1]!.body))).toEqual(at)
+  previewNotice(true)
+  expect(screen.getAllByText(notice)).toHaveLength(1)
+  click('Cancel')
+  screen.getByText(notice)
+  click(own)
+  click('Move stop')
+  panRight()
+  await act(async () => centre())
+  previewNotice(true)
+  expect(screen.getAllByText(notice)).toHaveLength(2)
+  click('Cancel')
+  screen.getByText(notice)
+  expect(post).toHaveBeenCalledTimes(2)
+})
+
+test('off-marker parking uncertainty follows placement and a move inside, then clears outside', async () => {
+  const lookup = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ uncertain: true }))
+    .mockResolvedValueOnce(Response.json({ uncertain: true }))
+    .mockResolvedValueOnce(Response.json({ uncertain: false }))
+  const post = await startPlacement(lookup)
+  expect(lookup).not.toHaveBeenCalled()
+  const points: Point[] = []
+  for (const [i, uncertain] of [true, true, false].entries()) {
+    if (i) {
+      click(own)
+      click('Move stop')
+    }
+    for (let step = 0; step < i; step++) panRight()
+    await act(async () => centre())
+    previewNotice(uncertain)
+    expect(lookup).toHaveBeenCalledTimes(i + 1)
+    const init = lookup.mock.calls[i]![1]!
+    expect(init).toMatchObject({
+      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+    })
+    expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
+    expect(post).toHaveBeenCalledTimes(i + 1)
+    click(confirm)
+    const at = placement(post, i + 2)
+    expect(JSON.parse(String(init.body))).toEqual(at)
+    expect(points).not.toContainEqual(at)
+    points.push(at)
+    await screen.findByRole('button', { name: own })
+    expect(screen.queryAllByText(notice)).toHaveLength(uncertain ? 1 : 0)
+  }
+})
+
+test('a timed-out lookup warns and ignores a late unrestricted response', async () => {
+  let complete!: (response: Response) => void
+  const post = await startPlacement(() => new Promise(resolve => { complete = resolve }))
+  vi.useFakeTimers()
+  try {
+    centre()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: confirm }).disabled).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    previewNotice(true)
+    await act(async () => complete(Response.json({ uncertain: false })))
+    previewNotice(true)
+    expect(post).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('late lookups cannot erase a newer warning or revive a cancelled preview', async () => {
+  const pending: ((response: Response) => void)[] = []
+  const post = await startPlacement(() => new Promise(resolve => pending.push(resolve)))
+  centre()
+  click(confirm)
+  expect(post).toHaveBeenCalledTimes(1)
+  panRight()
+  centre()
+  expect(pending).toHaveLength(2)
+  await act(async () => pending[1]!(Response.json({ uncertain: true })))
+  previewNotice(true)
+  await act(async () => pending[0]!(Response.json({ uncertain: false })))
+  previewNotice(true)
+  panRight()
+  centre()
+  expect(pending).toHaveLength(3)
+  click('Cancel')
+  await act(async () => pending[2]!(Response.json({ uncertain: true })))
+  expect(screen.queryByText(notice)).toBeNull()
+  expect(screen.queryByRole('button', { name: confirm })).toBeNull()
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
+test.each(['offline', 'unverified', 'malformed'])('%s lookup keeps only generic uncertainty and allows confirmation', async failure => {
+  const post = await startPlacement(async () => {
+    if (failure === 'offline') throw new Error('provider details')
+    if (failure === 'unverified') return Response.json({ uncertain: false }, { status: 503 })
+    return Response.json({ reason: 'provider details' })
+  })
+  await act(async () => centre())
+  previewNotice(true)
+  expect(screen.queryByText(/provider details/)).toBeNull()
+  expect(post).toHaveBeenCalledTimes(1)
+  click(confirm)
+  placement(post, 2)
+  await screen.findByRole('button', { name: own })
+  screen.getByText(notice)
 })

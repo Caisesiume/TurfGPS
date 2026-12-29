@@ -116,6 +116,7 @@ func NewMux(opts ...Option) *http.ServeMux {
 
 	mux.HandleFunc("GET /{$}", root)
 	mux.HandleFunc("POST /journeys", planJourney(o.planner, o.planTimeout, o.logger))
+	mux.HandleFunc("POST /stopping-notice", stoppingNotice(o.planner, o.planTimeout))
 	reviews := newReviewStore(o.reviewLifetime)
 	mux.HandleFunc("POST /recommendations", recommendations(o.recommendations, o.planTimeout, reviews, o.reserveBound))
 	mux.HandleFunc("POST /recommendations/review", reviewHandler(reviews, o.planTimeout))

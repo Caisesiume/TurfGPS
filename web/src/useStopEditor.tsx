@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { fetchJourney, type Input, type Journey, type Placement, type Point } from './journey'
-import { fetchRecommendations, type RecommendationJourney } from './api'
+import { fetchRecommendations, fetchStoppingNotice, type RecommendationJourney } from './api'
 import { parse, type Report } from './StopReview'
 
 export type Trip = { input: Input; minutes: string; preferences?: RecommendationJourney }
-type Draft = { moving?: number; slot: number; point?: Point; selecting: boolean }
+type Draft = { moving?: number; slot: number; point?: Point; selecting: boolean; areaNotice?: boolean }
 type Result = {
   journey?: Journey
   report?: ReturnType<typeof parse>
   placements: Placement[]
+  areaNotices: Set<Placement>
   evidence: Point[]
   revision: number
 }
@@ -65,7 +66,26 @@ export default function useStopEditor(trip: Trip, report?: Report) {
   const pending = status === 'pending'
   const point = draft?.point
   const selecting = draft?.selecting
+  const preview = selecting ? point : undefined
+  const checking = !!preview && draft?.areaNotice === undefined
   const name = moving === undefined ? 'Place stop' : 'Your stop ' + (moving + 1)
+
+  useEffect(() => {
+    if (!preview) return
+    const controller = new AbortController()
+    function finish(areaNotice: boolean) {
+      if (controller.signal.aborted) return
+      clearTimeout(timer)
+      controller.abort()
+      setDraft(current => current && current.point === preview ? { ...current, areaNotice } : current)
+    }
+    const timer = setTimeout(() => finish(true), 5000)
+    void fetchStoppingNotice(preview, controller.signal).then(finish, () => finish(true))
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [preview])
 
   function cancel() {
     active.current?.abort()
@@ -74,10 +94,15 @@ export default function useStopEditor(trip: Trip, report?: Report) {
   }
 
   async function confirm() {
-    if (!draft || !selecting || !point || pending) return
+    if (!draft || !selecting || !point || pending || checking) return
     const { after, insert } = choices[draft.slot]!
     const placements = stops.filter((_, i) => i !== moving)
-    placements.splice(insert, 0, { after, at: point, accessConfirmedAt: point })
+    // Keep lookup results with the confirmed placement, separate from candidate
+    // evidence and the exact fields sent to the route service.
+    const areaNotices = new Set(placements.filter(stop => result?.areaNotices.has(stop)))
+    const placement = { after, at: point, accessConfirmedAt: point }
+    if (draft.areaNotice) areaNotices.add(placement)
+    placements.splice(insert, 0, placement)
     const controller = new AbortController()
     active.current = controller
     setStatus('pending')
@@ -95,12 +120,12 @@ export default function useStopEditor(trip: Trip, report?: Report) {
         const fresh = parse(response.text, 'service', input)
         if (!fresh.routeInfo?.length || fresh.routeInfo.some(info => !info.map)) throw new Error('Missing map')
         const evidence = [...uncertain, ...uncertainPoints(fresh).filter(p => !unsure(p))]
-        setResult({ report: fresh, placements, evidence, revision })
+        setResult({ report: fresh, placements, areaNotices, evidence, revision })
         setReviewPoints([])
       } else {
         const journey = await fetchJourney(input, controller.signal, trip.minutes)
         if (controller.signal.aborted) return
-        setResult({ journey, placements, evidence: uncertain, revision })
+        setResult({ journey, placements, areaNotices, evidence: uncertain, revision })
       }
       setDraft(undefined)
       setStatus('idle')
@@ -109,7 +134,11 @@ export default function useStopEditor(trip: Trip, report?: Report) {
     }
   }
 
-  const uncertainStops = stops.flatMap((s, i) => unsure(s.at) ? ['Your stop ' + (i + 1)] : [])
+  const previewWarns = preview && (unsure(preview) || draft?.areaNotice)
+  const uncertainStops = stops.flatMap((s, i) => {
+    if (i === moving && previewWarns && preview.latitude === s.at.latitude && preview.longitude === s.at.longitude) return []
+    return unsure(s.at) || result?.areaNotices.has(s) ? ['Your stop ' + (i + 1)] : []
+  })
   return {
     result,
     // Keep the original warning even after another suggestion or undo.
@@ -126,10 +155,11 @@ export default function useStopEditor(trip: Trip, report?: Report) {
         onClick={() => setDraft({ selecting: true, slot: choices.length - 1 })}>Place stop</button>
     ),
     map: {
-      preview: selecting ? point : undefined,
-      onPick: selecting && !pending ? (point: Point) => {
+      preview,
+      onPick: selecting && !pending ? ({ latitude, longitude }: Point) => {
+        if (point?.latitude === latitude && point.longitude === longitude) return
         setStatus('idle')
-        setDraft({ ...draft!, point })
+        setDraft({ ...draft!, point: { latitude, longitude }, areaNotice: undefined })
       } : undefined,
       onPlaced: !draft ? (index: number) => {
         const stop = stops[index]!
@@ -150,12 +180,16 @@ export default function useStopEditor(trip: Trip, report?: Report) {
         </div>
         {selecting && !point && <p className="text-sm">{report ? 'Tap the map or a zone to pick its car stop.' : 'Tap the map to choose a point.'}<span className="sr-only"> Press Enter on the map to pick its centre.</span></p>}
         {point && <p className="text-sm tabular-nums text-slate-600" aria-live="polite">{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</p>}
-        {point && selecting && unsure(point) && <p className="text-sm font-medium">{stoppingNotice}</p>}
+        {previewWarns && <p role="status" className="text-sm font-medium">{stoppingNotice}</p>}
         {selecting && choices.length > 1 && <label className="flex items-center gap-3 text-sm font-medium">
           Visit between
           <select aria-label="Visit between" value={draft.slot} disabled={pending}
             className="min-h-11 min-w-0 flex-1 rounded-xl bg-slate-100 px-2"
-            onChange={event => { setStatus('idle'); setDraft({ ...draft, slot: Number(event.target.value) }) }}>
+            onChange={event => {
+              const slot = Number(event.target.value)
+              setStatus('idle')
+              setDraft(current => current && { ...current, slot })
+            }}>
             {choices.map((choice, i) => <option key={i} value={i}>{choice.label}</option>)}
           </select>
         </label>}
@@ -165,7 +199,7 @@ export default function useStopEditor(trip: Trip, report?: Report) {
           onClick={() => setDraft({ ...draft, selecting: true, point: undefined })}>Move stop</button>}
         {selecting && point && <>
           {report && <p className="text-sm text-slate-600">Zones and extra time will be recalculated.</p>}
-          <button type="button" onClick={confirm} disabled={pending} className={primary + ' w-full'}>
+          <button type="button" onClick={confirm} disabled={pending || checking} aria-busy={checking} className={primary + ' w-full'}>
             {pending ? 'Checking drive…' : 'Confirm access and add stop'}
           </button>
         </>}
