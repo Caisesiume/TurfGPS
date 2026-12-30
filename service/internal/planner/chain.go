@@ -30,6 +30,7 @@ type WalkingStop struct {
 	anchor DetourCandidate
 	zones  []int32
 	walk   WalkMeasurement
+	prefix bool
 }
 
 func (s WalkingStop) ZoneIDs() []int32 { return slices.Clone(s.zones) }
@@ -88,8 +89,9 @@ func (b DetourBase) searchWalks(ctx context.Context, checks AccessChecks, betwee
 		if _, ok := c.Estimate(); !ok {
 			continue
 		}
-		singles = append(singles, WalkingStop{anchor: d, zones: []int32{c.zone.ID}, walk: c.walk})
-		if c.class == AccessParkAndWalk {
+		prefix := between == nil && checks.routeServices && checks.routeWalks && b.prefixEligible(d)
+		singles = append(singles, WalkingStop{anchor: d, zones: []int32{c.zone.ID}, walk: c.walk, prefix: prefix})
+		if c.class == AccessParkAndWalk && (between != nil || prefix) {
 			remaining[c.zone.ID] = d
 		}
 	}
@@ -102,7 +104,7 @@ func (b DetourBase) searchWalks(ctx context.Context, checks AccessChecks, betwee
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if single.anchor.candidate.class != AccessParkAndWalk {
+		if single.anchor.candidate.class != AccessParkAndWalk || between == nil && !single.prefix {
 			stops = append(stops, single)
 			continue
 		}
@@ -243,7 +245,7 @@ func (s *walkSearch) visit(ctx context.Context, start DetourCandidate, seed int3
 		}
 		order := append(ids, next.zone.ID)
 		if slices.Contains(order, seed) && (len(order) > len(best.zones) || len(order) == len(best.zones) && walk.RoundTrip < best.walk.RoundTrip) {
-			*best = WalkingStop{anchor: start, zones: slices.Clone(order), walk: walk}
+			*best = WalkingStop{anchor: start, zones: slices.Clone(order), walk: walk, prefix: s.links.between == nil}
 		}
 		tail := len(choices) - 1
 		choices[i], choices[tail] = choices[tail], choices[i]
@@ -274,6 +276,11 @@ func (links *walkLinks) validated(ctx context.Context, from, to ClassifiedCandid
 	}
 	if len(links.profiles) >= walkLinkBudget {
 		return nil, errWalkBudget
+	}
+	if links.between == nil {
+		profile := checkedSuffix(from, to)
+		links.profiles[key] = profile
+		return profile, nil
 	}
 	leg, err := links.between(ctx, from.Zone(), to.Zone())
 	if err != nil {

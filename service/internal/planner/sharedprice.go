@@ -20,6 +20,22 @@ type StopTimings func(context.Context, corridor.Zone, StoppingPosition, Stopping
 // evaluator of PresentRecommendations. This supplies AccessChecks.BasePrice
 // so the first and all additional captures use the same takeover time.
 func WalkingRecommendations(checks AccessChecks, between ValidateBetween, timings StopTimings, player *ownership.Player, regionLord bool) EvaluatePromoted {
+	if between == nil {
+		return func(context.Context, DetourBase) ([]DetourCandidate, error) {
+			return nil, errors.New("missing walk validator or stop timings")
+		}
+	}
+	return walkingRecommendations(checks, between, timings, player, regionLord)
+}
+
+// CheckedPrefixRecommendations opts into sharing only nested, fully checked
+// walks at one discovered car visit. Live callers must support shared visits.
+func CheckedPrefixRecommendations(checks AccessChecks, timings StopTimings, player *ownership.Player, regionLord bool) EvaluatePromoted {
+	return walkingRecommendations(checks, nil, timings, player, regionLord)
+}
+
+// A nil validator is reserved for the explicit checked-prefix evaluator.
+func walkingRecommendations(checks AccessChecks, between ValidateBetween, timings StopTimings, player *ownership.Player, regionLord bool) EvaluatePromoted {
 	takeover := takeoverTime(player, regionLord)
 	checks.BasePrice = func(ctx context.Context, z corridor.Zone, pos StoppingPosition, road StoppingRoad, class AccessClass) (Stop, error) {
 		c, err := timings(ctx, z, pos, road, class)
@@ -32,7 +48,7 @@ func WalkingRecommendations(checks AccessChecks, between ValidateBetween, timing
 		return priceComponents(pos.At, z.ID, c, takeover, true)
 	}
 	return func(ctx context.Context, b DetourBase) ([]DetourCandidate, error) {
-		if between == nil || timings == nil {
+		if timings == nil {
 			return nil, errors.New("missing walk validator or stop timings")
 		}
 		candidates, err := b.ClassifyAccess(ctx, checks)
@@ -85,6 +101,10 @@ func priceGroups(ctx context.Context, candidates []DetourCandidate, groups []Wal
 		shared.individuals = make([]DetourCandidate, len(group.zones))
 		for i, id := range group.zones {
 			shared.individuals[i] = selected[id]
+			if group.prefix {
+				captures := shared.candidate.estimate.stop.additional
+				captures.paths = append(captures.paths, selected[id].candidate.estimate.stop.path)
+			}
 			delete(selected, id)
 		}
 		selected[group.zones[0]] = shared
