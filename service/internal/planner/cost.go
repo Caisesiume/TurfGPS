@@ -79,7 +79,10 @@ type Stop struct {
 }
 
 // Keep shared captures immutable across copies of a checked stop.
-type walkCaptures struct{ ids []int32 }
+type walkCaptures struct {
+	ids   []int32
+	paths []*checkedWalkPath // Includes the first capture for checked prefixes only.
+}
 
 // ZoneIDs returns every capture in visit order.
 func (s Stop) ZoneIDs() []int32 {

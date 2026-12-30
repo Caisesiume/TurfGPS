@@ -20,6 +20,7 @@ type MapZone struct {
 type checkedWalkPath struct {
 	site           GroundSite
 	outbound, back []Point
+	retraced       []WalkSpan
 }
 
 func (t WalkTrace) mapPath(site GroundSite) *checkedWalkPath {
@@ -31,7 +32,7 @@ func (t WalkTrace) mapPath(site GroundSite) *checkedWalkPath {
 	if err != nil || back[0] != site.Target || back[len(back)-1] != site.Stop.At {
 		return nil
 	}
-	return &checkedWalkPath{site, out, back}
+	return &checkedWalkPath{site: site, outbound: out, back: back}
 }
 
 // Walk returns independent copies of the checked paths for this visit.
@@ -96,6 +97,8 @@ func (a PresentedAlternative) MapZones() ([]MapZone, error) {
 			}
 			if len(ids) == 1 && s.access == AccessParkAndWalk {
 				z.path = s.path
+			} else if s.access == AccessParkAndWalk && s.additional != nil && len(s.additional.paths) == len(ids) {
+				z.path = s.additional.paths[i]
 			}
 			seen[id] = true
 			out = append(out, z)

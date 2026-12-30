@@ -118,7 +118,7 @@ func (b DetourBase) checkWalkProfile(ctx context.Context, v *AccessValidation, s
 	if !ok {
 		return fmt.Errorf("%w: missing routed distance store", ErrAccessUnchecked)
 	}
-	lengths, err := store.WalkingDistances(ctx, site.Load, spans)
+	lengths, err := store.WalkingDistances(ctx, site.Load, slices.Clone(spans))
 	if err != nil {
 		return fmt.Errorf("%w: walking distances: %w", ErrAccessUnchecked, err)
 	}
@@ -169,6 +169,10 @@ func (b DetourBase) checkWalkProfile(ctx context.Context, v *AccessValidation, s
 	v.Class = AccessParkAndWalk
 	v.checkedWalk = &site
 	v.path = trace.mapPath(site)
+	if v.path != nil {
+		// Only retain spans after both directions and the full ground profile passed.
+		v.path.retraced = spans
+	}
 	v.Terrain = TerrainEvidence{
 		MappedTerrain: true, KnownSurface: true, KnownBarriers: true,
 		ClearStructures: true, KnownLevels: true, ConnectedPath: true,
