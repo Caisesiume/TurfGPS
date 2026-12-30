@@ -262,6 +262,11 @@ function SelectedRoute({ session, geometry, info, editor }: {
           </div>
           {report.review && <ReviewUpdate session={session} />}
           <div className="space-y-1.5 text-sm text-slate-700 empty:hidden">
+            {selected?.walk && at !== undefined && (
+              <p>Walk toward {visit?.additionalZones?.length
+                ? `zones ${numbered[at]!.first + 1}–${numbered[at]!.first + numbered[at]!.count} in order`
+                : `zone ${active! + 1}`}, then return to the car.</p>
+            )}
             {info.stretch && <p className="font-medium text-amber-900">Stretch route exceeds your additional-time limit. {report.reasons?.[route]}</p>}
             {info.zoneDataStale && <p>Zone data is stale. Details may have changed.</p>}
             {report.candidateLimitNotice && <p>{report.candidateLimitNotice}</p>}
