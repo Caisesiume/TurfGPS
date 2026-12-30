@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import RouteMap from './RouteMap'
 import { fetchJourney } from './journey'
@@ -72,6 +72,51 @@ test('selecting a short walk leaves visible dashes between the car and zone dots
   rerender(<RouteMap journey={journey} zones={zones} />)
   rerender(<RouteMap journey={journey} zones={zones} active={0} />)
   expect(path()).toEqual(line)
+})
+
+test('a short shared approach keeps two dash periods between anchors through rotation', () => {
+  let resize: (width: number, height: number) => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) {
+      resize = (width, height) => act(() => {
+        callback([{ contentRect: { width, height } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+      })
+    }
+    observe() {}
+    disconnect() {}
+  })
+  const car = { latitude: 0, longitude: 0 }
+  const near = { ...car, longitude: 0.0001 }
+  const far = { ...car, longitude: 0.0027 }
+  const drive = [{ ...car, longitude: -0.02 }, car]
+  const zones = [[car, near], [car, near, far]].map((outbound, i) => ({
+    id: i + 1, name: 'East', stop: car, ...outbound.at(-1)!,
+    walk: { outbound, return: [...outbound].reverse() },
+  }))
+  const props = { journey: { ...journey, locations: drive, legs: [{ shape: drive, warned: false }] },
+    zones, visits: [{ first: 0, count: 2 }], onZone: vi.fn() }
+  const { container, rerender } = render(<RouteMap {...props} active={0} />)
+  const trace = () => screen.getByLabelText('Walk to zones 1–2 and back').getAttribute('points')!
+    .split(' ').map(pair => pair.split(',').map(Number))
+  for (const [width, height] of [[320, 224], [284, 320], [320, 224]] as const) {
+    resize!(width, height)
+    const detail = trace()
+    expect(detail).toHaveLength(3)
+    expect.soft(detail[1]![0]! - detail[0]![0]!).toBeGreaterThan(40)
+    expect(detail[0]![0]!).toBeGreaterThan(0)
+    expect(detail[1]![0]!).toBeLessThan(width)
+    for (const [selector, point] of [['circle[r="5"]', detail[0]], ['[data-zone-id="1"]', detail[1]]] as const) {
+      const dot = container.querySelector(selector)!
+      expect(['cx', 'cy'].map(key => Number(dot.getAttribute(key)))).toEqual(point)
+    }
+    fireEvent.click(screen.getByLabelText('Fit route'))
+    expect(trace()[2]![0]!).toBeLessThan(width)
+    fireEvent.click(screen.getByLabelText('Zone 1, East'))
+    expect(trace()).toEqual(detail)
+  }
+  rerender(<RouteMap {...props} active={1} />)
+  expect(trace()[0]![0]!).toBeGreaterThan(0)
+  expect(trace()[2]![0]!).toBeLessThan(320)
 })
 
 test('only enabled zone selection restores walk detail from overflow after Fit route', () => {

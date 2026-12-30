@@ -247,9 +247,19 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
   const selectedWalk = walkOrder.find(item => item.selected)
   // Leave room for visible dashes on short walks. The wider driving context
   // would fit an 11 m walk almost entirely under its two endpoint symbols.
-  const detail = focus && (selectedWalk
+  let detail = focus && (selectedWalk
     ? fit(selectedWalk.walk, 24, size)
     : fit([focus.stop, focus.point], 145, size))
+  // Keep the whole visit unless the selected approach loses two dash
+  // periods (30px) between its dots. Fit its checked prefix, but still
+  // draw the single complete walk so panning reveals the continuation.
+  if (detail && focus?.walk && selectedWalk && focus.walk !== selectedWalk.walk && !onPick) {
+    const distance = Math.hypot(focus.point.x - focus.stop.x, focus.point.y - focus.stop.y)
+    if (distance * detail.scale <= 40) {
+      const approach = fit(focus.walk, 24, size)
+      if (approach.scale > detail.scale) detail = approach
+    }
+  }
   const automatic = detail && detail.scale > overview.scale ? detail : overview
   const view = current?.view === 'overview' ? overview : current?.view ?? automatic
   const move = (next: View | 'overview') => setCamera({ journey, view: next, zone: active })
