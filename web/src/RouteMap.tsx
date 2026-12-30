@@ -203,6 +203,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
     restoreZone.current = null
     if (id !== null && document.activeElement === document.body) zoneButtons.current.get(id)?.focus()
   })
+  const [tileNotice, setTileNotice] = useState('')
   const [size, setSize] = useState({ width: 320, height: 280 })
   const { width, height } = size
   useLayoutEffect(() => {
@@ -319,7 +320,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   if (stopLabel) occupied.push(stopLabel)
   const clearOfStops = (p: XY) => carStops.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29) &&
     anchors.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29)
-  const bottomEdge = height - (tiled ? 38 : 22)
+  const bottomEdge = height - 22
   const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= bottomEdge &&
     clearOfControls(p, 22, 22)
   const onScreen = (p: XY) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height
@@ -477,7 +478,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
           }}
         >
           {crossings.length > 0 && <defs><PrivateRoadPaint id={paintId} /></defs>}
-          {tiled && <MapTiles centerX={base.x + view.x / world} centerY={base.y + view.y / world}
+          {tiled && <MapTiles onNotice={setTileNotice} centerX={base.x + view.x / world} centerY={base.y + view.y / world}
             scale={world * view.scale} width={width} height={height} />}
           <g fill="#475569" transform="translate(18,19)">
             <text textAnchor="middle" fontSize="12" fontWeight="bold">N</text>
@@ -591,8 +592,14 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
             <button type="button" className="block size-11" aria-label="Zoom out" onClick={() => zoom(0.5)}>−</button>
           </div>
         </div>
-        {tiled && <a className="absolute bottom-0 right-0 bg-white/90 px-1 text-[10px]" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>}
       </div>
+      {import.meta.env.VITE_LOCAL_MAP_TILES === 'true' && (
+        // Reserve two lines even when healthy so coverage never resizes the observed map.
+        <div className="grid min-h-9 shrink-0 grid-cols-[45%_55%] items-center bg-white px-2 text-slate-800">
+          <span role="status" className="text-sm leading-4 font-semibold">{tiled ? tileNotice : 'Map unavailable'}</span>
+          <a className="text-right text-xs leading-4 underline" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>
+        </div>
+      )}
       {markers.some(m => m.overflow) && (
         <div className="flex shrink-0 gap-2 overflow-x-auto bg-white px-2">
           {markers.map(({ overflow }, i) => overflow && (
