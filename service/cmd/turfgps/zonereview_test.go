@@ -62,9 +62,9 @@ func (m *zoneReviewMap) CurrentLoad(context.Context) (planner.AccessLoad, error)
 func (m *zoneReviewMap) ZonesInCorridor(context.Context, []corridor.Point, float64) ([]corridor.Zone, error) {
 	m.searches++
 	return []corridor.Zone{
-		{ID: 7, Name: "West", Latitude: 59, Longitude: 17.999, TypeID: new(int16(6))},
+		{ID: 7, Name: "West", Latitude: 59.000012, Longitude: 17.998989, TypeID: new(int16(6))},
 		{ID: 9, Name: "Marked", Latitude: 59, Longitude: 18, TypeID: new(int16(3))},
-		{ID: 8, Name: "East", Latitude: 59, Longitude: 18.001, TypeID: new(int16(8))},
+		{ID: 8, Name: "East", Latitude: 58.999981, Longitude: 18.001023, TypeID: new(int16(8))},
 	}, nil
 }
 
@@ -84,17 +84,27 @@ func zoneReviewHandler(t *testing.T, plans *planner.Planner, parking bool) http.
 	if err := planner.WithPromotionCap(3, "fixture")(plans); err != nil {
 		t.Fatal(err)
 	}
+	const tolerance = "4"
+	direct, err := planner.ParseDirectTolerance(tolerance, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := planner.WithDirectTolerance(direct)(plans); err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir("../../..")
 	const ground = "ground\tclear\tclear\tconflicts-clear\tknown-surface\tcomplete-compatible\tprofile-2\n" +
 		"way\t73\tarea:highway=service\tsurface=asphalt\n" +
 		"1\t58.999\t17.998\n2\t59.001\t17.998\n3\t59.001\t18.002\n4\t58.999\t18.002\n1\t58.999\t17.998\n"
 	evidence := "stops-v2\t1\t" + clearSHA256 + "\n"
-	for i, lon := range []string{"17.999", "18.001", "18"} {
-		if parking && i == 1 {
-			evidence += "8\t59\t18.001\t1\t59\t18.001\tparking-direct\tparking-or-rest\tfield-27\t88\n" + ground
-			continue
-		}
-		evidence += fmt.Sprintf("%d\t59\t%s\t1\t59\t%s\tservice-direct\troadside\tfield-27\n", 7+i, lon, lon) + ground
+	evidence += "7\t59.000012\t17.998989\t1\t59\t17.999\tservice-direct\troadside\tfield-27\n" + ground
+	evidence += "9\t59\t18\t1\t59\t18\tservice-direct\troadside\tfield-27\n" + ground
+	evidence += "10\t59.000016\t18.001511\t1\t59\t18.0015\tservice-direct\troadside\tfield-27\n" + ground
+	evidence += "8\t58.999981\t18.001023\t1\t59\t18.001\t"
+	if parking {
+		evidence += "parking-direct\tparking-or-rest\tfield-27\t88\n" + ground
+	} else {
+		evidence += "service-direct\troadside\tfield-27\n" + ground
 	}
 	path := filepath.Join(t.TempDir(), "stops.tsv")
 	if err := os.WriteFile(path, []byte(evidence), 0600); err != nil {
@@ -106,7 +116,7 @@ func zoneReviewHandler(t *testing.T, plans *planner.Planner, parking bool) http.
 		config.EnvAccessBarrierTolerance: "1", config.EnvAccessBarrierToleranceOrigin: "fixture",
 		config.EnvEndTolerance: "1", config.EnvEndToleranceOrigin: "fixture",
 		config.EnvCeilingMultiplier: "1", config.EnvCeilingMultiplierOrigin: "fixture",
-		config.EnvDirectTolerance: "0", config.EnvDirectToleranceOrigin: "fixture",
+		config.EnvDirectTolerance: tolerance, config.EnvDirectToleranceOrigin: "fixture",
 		config.EnvPromotionCap: "3", config.EnvPromotionCapOrigin: "fixture",
 		config.EnvCorridorFloor: "25", config.EnvCorridorCap: "50", config.EnvCorridorGrowth: "1", config.EnvCorridorOrigin: "fixture",
 		config.EnvGradient: "0.1", config.EnvGradientOrigin: "fixture",
@@ -128,6 +138,16 @@ func zoneReviewHandler(t *testing.T, plans *planner.Planner, parking bool) http.
 	return h
 }
 
+type reviewZone struct {
+	ID                  int32
+	Name                string
+	Latitude, Longitude float64
+	Stop                planner.Point
+}
+
+var westZone = reviewZone{7, "West", 59.000012, 17.998989, planner.Point{Latitude: 59, Longitude: 17.999}}
+var eastZone = reviewZone{8, "East", 58.999981, 18.001023, planner.Point{Latitude: 59, Longitude: 18.001}}
+
 type liveReviewReport struct {
 	Routes [][]struct {
 		Zone            int32
@@ -142,10 +162,7 @@ type liveReviewReport struct {
 			Locations json.RawMessage
 			Placed    []int `json:"placed_stop_indices"`
 			Legs      json.RawMessage
-			Zones     []struct {
-				ID   int32
-				Name string
-			}
+			Zones     []reviewZone
 		}
 	}
 	Review struct {
@@ -157,7 +174,7 @@ type liveReviewReport struct {
 	}
 }
 
-func reviewPost(t *testing.T, h http.Handler) func(string, string, int) liveReviewReport {
+func reviewPost(t *testing.T, h http.Handler, initialRoutes int) func(string, string, int) liveReviewReport {
 	return func(path, body string, status int) liveReviewReport {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
@@ -176,8 +193,12 @@ func reviewPost(t *testing.T, h http.Handler) func(string, string, int) liveRevi
 			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
-			if len(got.Routes) != 1 || len(got.RouteInfo) != 1 {
-				t.Fatalf("expected one route, got %v", got.Routes)
+			want := 1
+			if path == "/recommendations" {
+				want = initialRoutes
+			}
+			if len(got.Routes) != want || len(got.RouteInfo) != want {
+				t.Fatalf("expected %d routes, got %v", want, got.Routes)
 			}
 		}
 		return got
@@ -194,7 +215,7 @@ func TestLiveZoneReview(t *testing.T) {
 
 func testLiveZoneReview(t *testing.T) {
 	m := &zoneReviewMap{sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1}
-	post := reviewPost(t, zoneReviewHandler(t, reportInputsWithMap(t, m).Planner, false))
+	post := reviewPost(t, zoneReviewHandler(t, reportInputsWithMap(t, m).Planner, false), 1)
 	first := post("/recommendations", reviewSearch, 200)
 	searches := m.searches
 	original := first.RouteInfo[0]
@@ -226,10 +247,10 @@ func testLiveZoneReview(t *testing.T) {
 			}
 			return
 		}
-		name := map[int32]string{7: "West", 8: "East"}[shown]
+		want := map[int32]reviewZone{7: westZone, 8: eastZone}[shown]
 		if len(stops) != 1 || stops[0].Zone != shown || len(stops[0].AdditionalZones) != 0 ||
 			!slices.Equal(stops[0].Notices, []string{"We’re unsure whether you can stop here."}) ||
-			len(zones) != 1 || zones[0].ID != shown || zones[0].Name != name {
+			len(zones) != 1 || zones[0] != want {
 			t.Fatalf("revision %d: stops %v, map %v", rev, stops, zones)
 		}
 		if d, err := time.ParseDuration(info.AdditionalTimeSeconds + "s"); err != nil || d <= 0 || d > 120*time.Second {
@@ -321,11 +342,11 @@ func TestLiveParkingReplacement(t *testing.T) {
 			m := &parkingReviewMap{zoneReviewMap: zoneReviewMap{
 				sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1,
 			}, carNode: tc.carNode}
-			post := reviewPost(t, zoneReviewHandler(t, reportInputsWithMap(t, m).Planner, true))
+			post := reviewPost(t, zoneReviewHandler(t, reportInputsWithMap(t, m).Planner, true), 1)
 			start := func() liveReviewReport {
 				t.Helper()
 				r := post("/recommendations", reviewSearch, 200)
-				if r.Review.Token == "" || r.Review.Revision != 0 || len(r.Routes[0]) != 1 || r.Routes[0][0].Zone != 7 || r.RouteInfo[0].AdditionalTimeSeconds != "84" {
+				if r.Review.Token == "" || r.Review.Revision != 0 || len(r.Routes[0]) != 1 || r.Routes[0][0].Zone != 7 || !slices.Equal(r.RouteInfo[0].Map.Zones, []reviewZone{westZone}) || r.RouteInfo[0].AdditionalTimeSeconds != "84" {
 					t.Fatalf("expected a single 84s service stop, got %v at %s", r.Routes, r.RouteInfo[0].AdditionalTimeSeconds)
 				}
 				return r
@@ -357,7 +378,7 @@ func TestLiveParkingReplacement(t *testing.T) {
 			}
 			if len(stops) != 1 || stops[0].Zone != 8 || len(stops[0].AdditionalZones) != 0 ||
 				!slices.Equal(stops[0].Notices, []string{"We’re unsure whether you can stop here."}) ||
-				len(info.Map.Zones) != 1 || info.Map.Zones[0].ID != 8 || info.Map.Zones[0].Name != "East" {
+				len(info.Map.Zones) != 1 || info.Map.Zones[0] != eastZone {
 				t.Fatalf("unexpected parking replacement %v, map %v", stops, info.Map.Zones)
 			}
 			if d, err := time.ParseDuration(info.AdditionalTimeSeconds + "s"); err != nil || d != 114*time.Second || d > 120*time.Second {
@@ -376,5 +397,74 @@ func TestLiveParkingReplacement(t *testing.T) {
 			edit(pending, reject, 410)
 			edit(replaced, undo, 410)
 		})
+	}
+}
+
+type alternativeReviewMap struct{ zoneReviewMap }
+
+func (*alternativeReviewMap) SamePath(_ context.Context, a, b []planner.Point) (bool, error) {
+	return slices.Equal(a, b), nil
+}
+
+func (m *alternativeReviewMap) Routes(ctx context.Context, from, to planner.Point) ([]planner.Route, error) {
+	if to.Longitude != 18.01 {
+		r, err := m.Route(ctx, from, to, nil)
+		return []planner.Route{r}, err
+	}
+	road := func(d time.Duration, via ...planner.Point) planner.Route {
+		shape := append([]planner.Point{from}, via...)
+		return planner.Route{Duration: d, Edges: []planner.Edge{{WayID: 1, Shape: append(shape, to)}}}
+	}
+	// The middle road is too slow. Displayed B must use the third promotion.
+	return []planner.Route{
+		road(30*time.Second, planner.Point{Latitude: 59, Longitude: 17.999}, planner.Point{Latitude: 59.002, Longitude: 18.001}),
+		road(3*time.Minute, planner.Point{Latitude: 59.004, Longitude: 18}),
+		road(31*time.Second, planner.Point{Latitude: 58.998, Longitude: 17.999}, planner.Point{Latitude: 59, Longitude: 18.001}, planner.Point{Latitude: 59, Longitude: 18.0015}),
+	}, nil
+}
+
+func (*alternativeReviewMap) ZonesInCorridor(_ context.Context, line []corridor.Point, _ float64) ([]corridor.Zone, error) {
+	if line[len(line)-1].Longitude != 18.01 {
+		return nil, nil
+	}
+	// B costs a second more but offers the preferred type. Only B has a replacement.
+	switch line[1].Latitude {
+	case 59:
+		return []corridor.Zone{{ID: 7, Name: "West", Latitude: 59.000012, Longitude: 17.998989, TypeID: new(int16(6))}}, nil
+	case 58.998:
+		return []corridor.Zone{
+			{ID: 8, Name: "East", Latitude: 58.999981, Longitude: 18.001023, TypeID: new(int16(3))},
+			{ID: 10, Name: "Far East", Latitude: 59.000016, Longitude: 18.001511, TypeID: new(int16(9))},
+		}, nil
+	}
+	return nil, nil
+}
+
+func TestLiveAlternativeReview(t *testing.T) {
+	m := &alternativeReviewMap{zoneReviewMap{sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1}}
+	post := reviewPost(t, zoneReviewHandler(t, reportInputsWithMap(t, m).Planner, false), 2)
+	// An intermediate creates two budget legs, allowing B to retain a priced fallback.
+	const search = `{"origin":{"latitude":59,"longitude":17.99},"destination":{"latitude":59,"longitude":18.01},
+ "intermediates":[{"latitude":59,"longitude":17.995}],
+ "additional_time_seconds":120,"attribute_order":[3,6,8,9,13,14,15,16,21,22,23]}`
+	first := post("/recommendations", search, 200)
+	check := func(r liveReviewReport, i int, want reviewZone) {
+		t.Helper()
+		stops, zones := r.Routes[i], r.RouteInfo[i].Map.Zones
+		if len(stops) != 1 || stops[0].Zone != want.ID || len(stops[0].AdditionalZones) != 0 || !slices.Equal(zones, []reviewZone{want}) {
+			t.Fatalf("route %d: stops %v zones %v want %v", i, stops, zones, want)
+		}
+	}
+	check(first, 0, westZone)
+	check(first, 1, eastZone)
+	next := post("/recommendations/review", fmt.Sprintf(`{"token":%q,"revision":0,"route":1,"action":"reject","zone":8}`, first.Review.Token), 200)
+	check(next, 0, reviewZone{10, "Far East", 59.000016, 18.001511, planner.Point{Latitude: 59, Longitude: 18.0015}})
+	if next.Review.Removed != 8 || next.Review.Suggested != 10 || !next.Review.CanUndo || !slices.Equal(next.RouteInfo[0].Map.Legs, first.RouteInfo[1].Map.Legs) {
+		t.Fatal("replacement did not retain alternative B")
+	}
+	back := post("/recommendations/review", fmt.Sprintf(`{"token":%q,"revision":1,"route":0,"action":"undo"}`, first.Review.Token), 200)
+	check(back, 0, eastZone)
+	if !reflect.DeepEqual(back.RouteInfo, first.RouteInfo[1:]) || !reflect.DeepEqual(back.Routes, first.Routes[1:]) {
+		t.Fatal("Undo did not restore alternative B")
 	}
 }
