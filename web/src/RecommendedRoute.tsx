@@ -198,14 +198,15 @@ function SelectedRoute({ session, geometry, info, editor }: {
     panel.scrollTop = row ? saved.scrollTop : 0
     if (row && review.current?.parentElement) {
       // Rotation can reflow notices. Keep the focus outline clear of the sticky footer.
-      const top = panel.getBoundingClientRect().top + 4
-      const bottom = review.current.parentElement.getBoundingClientRect().top - 4
+      const bounds = panel.getBoundingClientRect()
+      const top = bounds.top + 4
+      const bottom = Math.min(bounds.bottom, review.current.parentElement.getBoundingClientRect().top) - 4
       const rect = row.getBoundingClientRect()
       if (rect.top < top || rect.height > bottom - top) panel.scrollTop += rect.top - top
       else if (rect.bottom > bottom) panel.scrollTop += rect.bottom - bottom
     }
     const offer = panel.querySelector<HTMLElement>('[data-reserve-offer]')
-    if (offer) panel.scrollTop += offer.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8
+    if (!row && offer) panel.scrollTop += offer.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8
     const launcher = row ?? offer ?? review.current ?? heading.current
     launcher?.focus({ preventScroll: true })
   }, [active, revision, pending, error, session.skipped])

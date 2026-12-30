@@ -326,6 +326,53 @@ function accepted() {
   }
 }
 
+test.each([
+  { width: 390, height: 844, offerHeight: 320, rowHeight: 84, reflow: 0 },
+  { width: 844, height: 390, offerHeight: 200, rowHeight: 64, reflow: 120 },
+])('Overview keeps the focused Lake notice visible with an optional reserve at $width × $height', async ({
+  width, height, offerHeight, rowHeight, reflow,
+}) => {
+  network().mockResolvedValueOnce(Response.json(offer()))
+  render(view(report([pier, lake])))
+  click('Review zones')
+  click(/Suggest another/)
+  await screen.findByRole('group', { name: 'Optional reserve Oak' })
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  const notice = () => screen.getByRole('button', { name: /Lake parking notice/ })
+
+  // The panel occupies 39dvh. With an offer, Review zones scrolls with the content.
+  const panelHeight = Math.round(height * 0.39)
+  const top = height - panelHeight
+  const offerTop = 112
+  const rowTop = offerTop + offerHeight + 44
+  const footerTop = rowTop + rowHeight + 8
+  // Landscape simulates a saved scroll position from before a rotation.
+  panel.scrollTop = footerTop + 60 - panelHeight - reflow
+  fireEvent.click(notice())
+  expect(screen.getByRole('heading', { name: 'Lake' })).toBeTruthy()
+
+  const original = HTMLElement.prototype.getBoundingClientRect
+  const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const contentTop = top - panel.scrollTop
+    if (this === panel) return new DOMRect(0, top, width, panelHeight)
+    if (this.hasAttribute('data-reserve-offer')) return new DOMRect(16, contentTop + offerTop, width - 32, offerHeight)
+    if (this.hasAttribute('data-notice')) return new DOMRect(16, contentTop + rowTop, width - 32, rowHeight)
+    if (this.textContent === 'Review zones') return new DOMRect(16, contentTop + footerTop, width - 32, 52)
+    return original.call(this)
+  })
+  try {
+    click('Overview')
+    expect(screen.getByRole('group', { name: 'Optional reserve Oak' })).toBeTruthy()
+    const row = notice()
+    expect(document.activeElement).toBe(row)
+    const rect = row.getBoundingClientRect()
+    expect(rect.top).toBeGreaterThanOrEqual(top)
+    expect(rect.bottom).toBeLessThanOrEqual(height)
+  } finally {
+    bounds.mockRestore()
+  }
+})
+
 test('only explicit consent adds the reserve, widens time and allows undo to the dropped route', async () => {
   const post = network().mockResolvedValueOnce(Response.json(offer()))
     .mockResolvedValueOnce(Response.json(accepted()))
