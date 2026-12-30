@@ -593,10 +593,10 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
           </div>
         </div>
         {import.meta.env.VITE_LOCAL_MAP_TILES === 'true' && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap-reverse justify-end text-[10px]">
-            <span role="status" className="mr-auto bg-white/90 px-1 font-semibold empty:hidden">{tiled ? tileNotice : 'Map unavailable'}</span>
-            {tiled && <a className="pointer-events-auto bg-white/90 px-1" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>}
-          </div>
+          <>
+            <span role="status" className="pointer-events-none absolute inset-x-14 top-2 mx-auto w-fit rounded bg-white/95 px-2 py-0.5 text-center text-sm font-semibold text-slate-800 empty:hidden">{tiled ? tileNotice : 'Map unavailable'}</span>
+            {tiled && <a className="absolute bottom-0 right-0 bg-white/90 px-1 text-[10px]" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>}
+          </>
         )}
       </div>
       {markers.some(m => m.overflow) && (

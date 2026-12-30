@@ -52,7 +52,7 @@ function visibleTiles({ centerX, centerY, scale, width, height }: View, results:
       }
     }
     if (budget >= 0 && tiles.size) {
-      const notice = pending || !gap ? '' : covered ? 'Map incomplete' : 'Map unavailable'
+      const notice = !gap ? '' : covered || pending ? 'Map incomplete' : 'Map unavailable'
       return { tiles, notice }
     }
     tiles.clear()
@@ -61,13 +61,25 @@ function visibleTiles({ centerX, centerY, scale, width, height }: View, results:
 }
 
 function Tile({ path, copies, report }: { path: string, copies: Placement[], report: Report }) {
-  const [href, setHref] = useState<string>()
+  const [image, setImage] = useState<{ href: string, loaded: () => void, failed: () => void }>()
   useEffect(() => {
     const controller = new AbortController()
     let url: string | undefined
 
+    // One deadline per attempt, including the body and SVG image decode.
+    const deadline = setTimeout(unavailable, 5000)
+    function loaded() {
+      if (controller.signal.aborted) return
+      clearTimeout(deadline)
+      report(path, 'loaded')
+    }
     function unavailable() {
       if (controller.signal.aborted) return
+      clearTimeout(deadline)
+      controller.abort()
+      setImage(undefined)
+      if (url) URL.revokeObjectURL(url)
+      url = undefined
       report(path, 'failed')
     }
     async function load() {
@@ -81,21 +93,21 @@ function Tile({ path, copies, report }: { path: string, copies: Placement[], rep
       if (blob.type !== 'image/png') return unavailable()
       if (controller.signal.aborted) return
       url = URL.createObjectURL(blob)
-      setHref(url)
+      setImage({ href: url, loaded, failed: unavailable })
     }
     // Skip transient tiles during pan and pinch. Missing tiles leave the base visible.
     const timer = setTimeout(() => { void load().catch(unavailable) }, 100)
     return () => {
       clearTimeout(timer)
+      clearTimeout(deadline)
       controller.abort()
       report(path)
       if (url) URL.revokeObjectURL(url)
     }
   }, [path, report])
-  return href && copies.map(({ x, y, size }, index) => (
-    <image key={index} href={href} x={x} y={y} width={size} height={size}
-      onLoad={() => report(path, 'loaded')}
-      onError={() => { setHref(undefined); report(path, 'failed') }} />
+  return image && copies.map(({ x, y, size }, index) => (
+    <image key={index} href={image.href} x={x} y={y} width={size} height={size}
+      onLoad={image.loaded} onError={image.failed} />
   ))
 }
 
