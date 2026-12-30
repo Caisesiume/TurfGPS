@@ -255,19 +255,38 @@ test('ignores a stale failure after panning away and back to the same tile', asy
   expect(screen.queryByText(/Map incomplete|Map unavailable/)).toBeNull()
 })
 
+test('omits the entire tile footer on the plain map', () => {
+  vi.stubEnv('VITE_LOCAL_MAP_TILES', 'false')
+  const locations = [quay(0.4, 0.55), quay(0.6, 0.45)]
+  render(<RouteMap journey={{ locations, legs: [{ shape: locations, warned: false }], zone_data_stale: false }} />)
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.queryByRole('link', { name: /OpenStreetMap/ })).toBeNull()
+  expect(screen.getByRole('img', { name: /Driving route/ }).parentElement!.nextElementSibling).toBeNull()
+})
+
 test('keeps credits and reports unavailable after failed requests and fallback', async () => {
   vi.stubEnv('VITE_LOCAL_MAP_TILES', 'true')
   vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(Error('offline'))
     .mockResolvedValue(new Response(null, { status: 503 })))
   const locations = [quay(0.4, 0.55), quay(0.6, 0.45)]
   const journey = { locations, legs: [{ shape: locations, warned: false }], zone_data_stale: false }
-  render(<RouteMap journey={journey} />)
+  const zone = { id: 1, name: 'Quay', ...quay(0.5, 0.5), stop: locations[0]! }
+  render(<RouteMap journey={journey} zones={[zone]} />)
+  const map = screen.getByRole('img', { name: /Driving route/ })
   const status = screen.getByRole('status')
+  const footer = status.parentElement!
+  expect(map.parentElement!.nextElementSibling).toBe(footer)
+  expect(footer.contains(screen.getByRole('link', { name: /OpenStreetMap/ }))).toBe(true)
+  expect(footer.classList.contains('min-h-9')).toBe(true)
   const points = screen.getByLabelText('Leg 1').getAttribute('points')
   expect(status.textContent).toBe('')
   await waitFor(() => expect(status.textContent).toBe('Map unavailable'))
   expect(screen.getByRole('link', { name: /OpenStreetMap/ })).toBeTruthy()
   expect(screen.getByLabelText('Leg 1').getAttribute('points')).toBe(points)
   expect(status.classList.contains('text-sm')).toBe(true)
-  expect(status.classList.contains('top-2')).toBe(true)
+  fireEvent.keyDown(map, { key: 'ArrowRight' })
+  expect(map.parentElement!.nextElementSibling).toBe(footer)
+  expect(screen.getByLabelText('Leg 1').getAttribute('points')).not.toBe(points)
+  expect(map.parentElement!.contains(screen.getByLabelText('Zone 1, Quay'))).toBe(true)
+  expect(screen.getByRole('status')).toBe(status)
 })
