@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
@@ -78,4 +79,66 @@ func (c *Client) PedestrianPath(ctx context.Context, from, to planner.Point) (pl
 		return empty, err
 	}
 	return planner.PedestrianPath{RequestedFrom: from, RequestedTo: to, Edges: edges}, nil
+}
+
+// Only a structurally complete trace can supply evidence of a mismatch.
+type traceMismatch struct {
+	shape []planner.Point
+	edges []planner.Edge
+}
+
+// Require the literal routed prefix, including any repeated vertices.
+// Neither a stationary prefix nor a stationary last pair proves travel.
+func (m *traceMismatch) missingLast(route []planner.Point) bool {
+	last := len(route) - 1
+	if last < 2 || route[last-1] == route[last] || !slices.Equal(route[:last], m.shape) {
+		return false
+	}
+	// tracedEdges expands a zero-index span into two identical points.
+	// Refuse any such extra vertex in the prefix we would publish.
+	segments := 0
+	for _, edge := range m.edges {
+		segments += len(edge.Shape) - 1
+	}
+	return segments == last-1 && slices.ContainsFunc(m.shape, func(p planner.Point) bool { return p != route[0] })
+}
+
+func (*traceMismatch) Error() string { return "the trace shape differs from the route" }
+
+type walkVertex struct {
+	Lat          float64 `json:"lat"`
+	Lon          float64 `json:"lon"`
+	SearchCutoff int     `json:"search_cutoff"`
+}
+
+// The first trace already identified every edge through the penultimate
+// vertex. A second request ending there can snap to a different incident
+// footway. Ask only for the remaining directed segment, without recursion.
+func (c *Client) matchWalkEndpoints(ctx context.Context, points []planner.Point, prior []planner.Edge) ([]planner.Edge, error) {
+	// Restrict both ends of the isolated approach to the smallest
+	// positive whole metre (Valhalla 3.9.1 src/worker.cc).
+	pair := points[len(points)-2:]
+	vertices := make([]walkVertex, len(pair))
+	for i, p := range pair {
+		vertices[i] = walkVertex{Lat: p.Latitude, Lon: p.Longitude, SearchCutoff: 1}
+	}
+	raw, err := c.post(ctx, c.traceURL, traceRequest{Shape: vertices, Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
+		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}})
+	if err != nil {
+		return nil, fmt.Errorf("requesting final walking segment: %w", err)
+	}
+	terminal, err := tracedEdges(raw, pair)
+	if err != nil {
+		return nil, fmt.Errorf("checking final walking segment: %w", err)
+	}
+	// tracedEdges verified full indexed coverage and sameWalk with two
+	// distinct points. Only stationary copies can remain. Even those
+	// must name the same way before collapsing them to the routed pair.
+	id := terminal[0].WayID
+	for _, edge := range terminal[1:] {
+		if edge.WayID != id {
+			return nil, errors.New("final walking segment names multiple ways")
+		}
+	}
+	return append(prior, planner.Edge{WayID: id, Shape: slices.Clone(pair)}), nil
 }

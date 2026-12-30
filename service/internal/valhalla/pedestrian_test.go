@@ -5,8 +5,10 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
@@ -50,6 +52,7 @@ func TestPedestrianPath(t *testing.T) {
 					return http.StatusOK, tc.route
 				},
 				trace: func(req map[string]any) (int, string) {
+
 					if req["costing"] != "pedestrian" || req["shape_match"] != "edge_walk" || req["encoded_polyline"] != shape || len(req) != 4 {
 						t.Errorf("trace %v", req)
 					}
@@ -90,5 +93,113 @@ func TestPedestrianFailures(t *testing.T) {
 	})
 	if path, err := c.PedestrianPath(t.Context(), traceA, traceB); !errors.Is(err, ErrWaysUnnamed) || !errors.As(err, &engine) || engine.code != 443 || len(path.Edges) > 0 {
 		t.Fatalf("failed trace returned %+v, %v", path, err)
+	}
+}
+
+func TestPedestrianEndpointMatch(t *testing.T) {
+	points := []planner.Point{traceA, traceB, traceB, traceC, traceD}
+	shape := encodeShape(points)
+	short := encodeShape(points[:4])
+	first := traceAnswer(short, traceEdge{WayID: 91, EndShapeIndex: 1}, traceEdge{WayID: 92, BeginShapeIndex: 1, EndShapeIndex: 3})
+	exact := traceAnswer(shape, traceEdge{WayID: 91, EndShapeIndex: 1}, traceEdge{WayID: 92, BeginShapeIndex: 1, EndShapeIndex: 4})
+	move := traceEdge{WayID: 93, EndShapeIndex: 1}
+	stop := traceEdge{WayID: 93, BeginShapeIndex: 1, EndShapeIndex: 2}
+	tail := encodeShape([]planner.Point{traceC, traceD, traceD})
+	last := traceAnswer(tail, move, stop)
+	for _, tc := range []struct {
+		name    string
+		replies []string
+		want    []int64
+	}{
+		{"exact", []string{exact}, []int64{91, 92}},
+		{"two missing", []string{traceAnswer(encodeShape(points[:2]), move)}, nil},
+		{"divergent end", []string{traceAnswer(encodeShape([]planner.Point{traceA, traceB, traceD}), traceEdge{WayID: 93, EndShapeIndex: 2})}, nil},
+		{"unrelated", []string{traceAnswer(encodeShape(points[3:]), move)}, nil},
+		{"extra stationary prefix edge", []string{traceAnswer(short, traceEdge{WayID: 91}, traceEdge{WayID: 92, EndShapeIndex: 3})}, nil},
+		{"changed prefix copies", []string{traceAnswer(encodeShape([]planner.Point{traceA, traceB, traceC}), traceEdge{WayID: 91, EndShapeIndex: 2})}, nil},
+		{"uncovered prefix", []string{traceAnswer(short, move)}, nil},
+		{"malformed initial", []string{traceAnswer(short, traceEdge{EndShapeIndex: 3})}, nil},
+		{"invalid earlier ID", []string{strings.Replace(first, "91", "0", 1)}, nil},
+		{"invalid last prefix ID", []string{strings.Replace(first, "92", "0", 1)}, nil},
+		{"initial error", []string{""}, nil},
+		{"recover", []string{first, last}, []int64{91, 92, 93}},
+		{"plain terminal", []string{first, traceAnswer(encodeShape(points[3:]), move)}, []int64{91, 92, 93}},
+		{"terminal error", []string{first, ""}, nil},
+		{"uncovered duplicate", []string{first, traceAnswer(tail, move)}, nil},
+		{"unrelated join", []string{first, traceAnswer(encodeShape([]planner.Point{traceB, traceD}), move)}, nil},
+		{"reverse", []string{first, traceAnswer(encodeShape([]planner.Point{traceD, traceC}), move)}, nil},
+		{"detour", []string{first, traceAnswer(encodeShape([]planner.Point{traceC, traceB, traceD}), move, stop)}, nil},
+		{"different stationary way", []string{first, traceAnswer(tail, move, traceEdge{WayID: 94, BeginShapeIndex: 1, EndShapeIndex: 2})}, nil},
+		{"different zero index way", []string{first, traceAnswer(tail, traceEdge{WayID: 94}, move, stop)}, nil},
+		{"unnamed stationary way", []string{first, traceAnswer(tail, move, traceEdge{BeginShapeIndex: 1, EndShapeIndex: 2})}, nil},
+		{"missing index", []string{first, strings.Replace(last, `"end_shape_index":2`, `"unused":2`, 1)}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			c := startFake(t, &fakeEngine{respond: func(map[string]any) (int, string) {
+				return 200, answer(leg{Shape: shape, Maneuvers: []maneuver{{TravelMode: "pedestrian", TravelType: "foot"}}})
+			}, trace: func(req map[string]any) (int, string) {
+				i := int(calls.Add(1)) - 1
+				if i >= len(tc.replies) {
+					t.Errorf("unexpected trace %v", req)
+					return 500, ""
+				}
+				if req["costing"] != "pedestrian" || req["shape_match"] != "edge_walk" || len(req) != 4 {
+					t.Errorf("wrong request %v", req)
+				}
+				if i == 0 {
+					if req["encoded_polyline"] != shape {
+						t.Errorf("initial %v", req)
+					}
+				} else {
+
+					var want []any
+					for _, p := range points[3:] {
+						want = append(want, map[string]any{"lat": p.Latitude, "lon": p.Longitude, "search_cutoff": float64(1)})
+					}
+					if !reflect.DeepEqual(req["shape"], want) {
+						t.Errorf("probe %v, want %v", req, want)
+					}
+				}
+				if tc.replies[i] == "" {
+					return 400, `{"error_code":443}`
+				}
+				return 200, tc.replies[i]
+			}})
+			path, err := c.PedestrianPath(t.Context(), traceA, traceD)
+			if int(calls.Load()) != len(tc.replies) {
+				t.Fatalf("%d traces, want %d", calls.Load(), len(tc.replies))
+			}
+			if tc.want == nil {
+				if !errors.Is(err, ErrWaysUnnamed) || len(path.Edges) != 0 {
+					t.Fatalf("path %+v, err %v", path, err)
+				}
+				var engine *engineFailure
+				if slices.Contains(tc.replies, "") && (!errors.As(err, &engine) || engine.code != 443) {
+					t.Fatalf("lost engine error %v", err)
+				}
+				return
+			}
+			var ways []int64
+			for _, edge := range path.Edges {
+				ways = append(ways, edge.WayID)
+			}
+			if err != nil || !slices.Equal(ways, tc.want) || !slices.Equal(joined(path.Edges), points) {
+				t.Fatalf("path %+v, err %v", path, err)
+			}
+		})
+	}
+}
+
+func TestCarDoesNotRecoverPrefix(t *testing.T) {
+	points := []planner.Point{traceA, traceB, traceC}
+	var calls atomic.Int32
+	c := startFake(t, &fakeEngine{trace: func(map[string]any) (int, string) {
+		calls.Add(1)
+		return http.StatusOK, traceAnswer(encodeShape(points[:2]), traceEdge{WayID: 91, EndShapeIndex: 1})
+	}})
+	edges, err := c.traceShape(t.Context(), encodeShape(points), points, costingCar)
+	if calls.Load() != 1 || !errors.Is(err, ErrWaysUnnamed) || len(edges) != 0 {
+		t.Fatalf("%d calls, edges %v, err %v", calls.Load(), edges, err)
 	}
 }

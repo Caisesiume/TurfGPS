@@ -120,7 +120,7 @@ func (r outboundOnlyBridge) PedestrianPath(_ context.Context, from, to planner.P
 	return planner.PedestrianPath{}, errors.New("unexpected bridge request")
 }
 
-// Valhalla 3.9.1, CI 52801448131 (#546). Neither crossing is verified.
+// Valhalla 3.9.1, CI 52801448131 (#546). Raw traces miss the approaches.
 func TestBrunnsparksbronRoundTrip(t *testing.T) {
 	want, sha := readBrunnsparksbron(t)
 	ctx := t.Context()
@@ -154,7 +154,7 @@ func TestBrunnsparksbronRoundTrip(t *testing.T) {
 		inset := want[2:5]
 		spans := checkCrossing(t, c, store, load, inset, inset)
 		if !t.Failed() {
-			measureRawInset(t, store, load, spans)
+			measureTracedInset(t, store, load, spans)
 		}
 	})
 	// Kungsgatan is independently exercised by TestPedestrianPathOnPinnedTiles.
@@ -199,18 +199,74 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 			}
 			checkBridgeTrace(t, c, encoded, trace, ways)
 
-			// Start each direction independently: the first refusal ends TraceWalk.
-			trip, err := planner.TraceWalk(t.Context(), c, store, load, from, to)
-			expected := fmt.Sprintf("%v: walking route: %v: the trace shape differs from the route", planner.ErrAccessUnchecked, ErrWaysUnnamed)
-			if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, ErrWaysUnnamed) || err.Error() != expected || !reflect.DeepEqual(trip, planner.WalkTrace{}) {
-				t.Fatalf("want empty walk and %q, got %+v, %v", expected, trip, err)
+			// Exercise each production request independently, even if the
+			// opposite direction would abort TraceWalk first.
+			path, err := c.PedestrianPath(t.Context(), from, to)
+			if len(request) != len(mapped) && i == 1 {
+				if !errors.Is(err, ErrWaysUnnamed) || len(path.Edges) != 0 {
+					t.Fatalf("divergent full return %+v: %v", path, err)
+				}
+				return
+			}
+			if err != nil || path.RequestedFrom != from || path.RequestedTo != to || !slices.Equal(joined(path.Edges), points) {
+				t.Fatalf("walking route %+v, want %v: %v", path, points, err)
+			}
+			var got []int64
+			for _, edge := range path.Edges {
+				for range edge.Shape[1:] {
+					got = append(got, edge.WayID)
+				}
+			}
+			if !slices.Equal(got, ids) {
+				t.Fatalf("directed ways %v, want %v", got, ids)
 			}
 		})
 		from, to = to, from
 		slices.Reverse(vertices)
 		slices.Reverse(ids)
 	}
-	return spans
+	if t.Failed() {
+		return nil
+	}
+	trip, err := planner.TraceWalk(t.Context(), c, store, load, from, to)
+	if len(request) != len(mapped) {
+		// The outbound route still stops short. Its exact recovery must
+		// preserve that gap. The divergent return invalidates the trip.
+		if spans[len(mapped)-1].To == to {
+			t.Fatal("expected a snapped outbound endpoint")
+		}
+		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, ErrWaysUnnamed) || !reflect.DeepEqual(trip, planner.WalkTrace{}) {
+			t.Fatalf("full crossing should be refused: %+v, %v", trip, err)
+		}
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []planner.WalkSpan
+	way := 0
+	for _, path := range []planner.PedestrianPath{trip.Outbound, trip.Return} {
+		if path.RequestedFrom != from || path.RequestedTo != to {
+			t.Fatalf("lost original request: %+v", path)
+		}
+		for _, edge := range path.Edges {
+			if way >= len(trip.Ways) || trip.Ways[way].WayID != edge.WayID || !trip.Ways[way].Checked {
+				t.Fatalf("missing published way for %+v: %+v", edge, trip.Ways)
+			}
+			way++
+			for j, end := range edge.Shape[1:] {
+				if start := edge.Shape[j]; start != end {
+					got = append(got, planner.WalkSpan{WayID: edge.WayID, From: start, To: end})
+				}
+			}
+		}
+		from, to = to, from
+	}
+	if way != len(trip.Ways) || !slices.Equal(got, spans) {
+		t.Fatalf("directed spans %v, want %v; ways %v", got, spans, trip.Ways)
+	}
+	t.Logf("TraceWalk directed spans %v; published ways %+v", got, trip.Ways)
+	return got
 }
 
 func bridgeVertex(a, b planner.Point) bool {
@@ -279,7 +335,7 @@ func checkBridgeTrace(t *testing.T, c *Client, encoded string, want []planner.Po
 	t.Logf("/trace_attributes %v on %v", points, ids)
 }
 
-func measureRawInset(t *testing.T, store *accessstore.Store, load planner.AccessLoad, spans []planner.WalkSpan) {
+func measureTracedInset(t *testing.T, store *accessstore.Store, load planner.AccessLoad, spans []planner.WalkSpan) {
 	t.Helper()
 	distances, err := store.WalkingDistances(t.Context(), load, spans)
 	if err != nil || len(distances) != 6 {
@@ -292,5 +348,5 @@ func measureRawInset(t *testing.T, store *accessstore.Store, load planner.Access
 		}
 		total += d
 	}
-	t.Logf("Unverified mapped raw inset round trip: %d directed spans, %.2f m", len(distances), total)
+	t.Logf("Way-checked inset round trip (terrain unverified): %d directed spans, %.2f m", len(distances), total)
 }
