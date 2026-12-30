@@ -116,7 +116,17 @@ Retain the source references and completeness review for audit.
 ### Prepare an offline source inventory
 
 Use a local, unchanged copy of the unfiltered extract and a fresh output
-path. Run the command in `service/` (see Architecture.md § D8).
+path. In `service/` (see Architecture.md § D8), set `PBF_SHA256` from the
+active map publication's independently recorded digest of the complete PBF.
+Supply it once as 64 lowercase hexadecimal digits.
+
+```sh
+GOPROXY=off go run ./cmd/turfgps obstacle-inventory -expected-sha256 "$PBF_SHA256" ./map.osm.pbf > candidates.jsonl
+```
+
+A mismatch fails without a digest trailer. Computing the expected value
+from the local copy would miss truncation at a valid block boundary.
+The original command still reports the local digest without verifying it.
 
 ```sh
 GOPROXY=off go run ./cmd/turfgps obstacle-inventory ./map.osm.pbf > candidates.jsonl

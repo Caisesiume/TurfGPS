@@ -4,6 +4,7 @@ package obstacleinventory
 import (
 	"bufio"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -21,7 +22,21 @@ func Run(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("obstacle-inventory", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	limit := flags.Int("max-refs", 5000000, "maximum distinct typed dependencies")
-	const usage = "usage: turfgps obstacle-inventory [-max-refs N] extract.osm.pbf"
+	var expected string
+	flags.Func("expected-sha256", "lowercase SHA-256 of the complete PBF", func(value string) error {
+		if expected != "" {
+			return fmt.Errorf("supply the expected digest only once")
+		}
+		if len(value) != 2*sha256.Size || strings.ToLower(value) != value {
+			return fmt.Errorf("expected 64 lowercase hexadecimal digits")
+		}
+		if _, err := hex.DecodeString(value); err != nil {
+			return err
+		}
+		expected = value
+		return nil
+	})
+	const usage = "usage: turfgps obstacle-inventory [-max-refs N] [-expected-sha256 HEX] extract.osm.pbf"
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%w: %s", err, usage)
 	}
@@ -34,7 +49,7 @@ func Run(args []string, out io.Writer) error {
 	}
 	defer func() { _ = f.Close() }()
 	buf := bufio.NewWriter(out)
-	if err := inventory(f, buf, *limit); err != nil {
+	if err := inventory(f, buf, *limit, expected); err != nil {
 		return err
 	}
 	return buf.Flush()
@@ -108,7 +123,7 @@ func newScan(w io.Writer, limit int) *scan {
 
 // Re-read instead of retaining the extract or assuming nodes precede ways.
 // Only the final pass writes objects. The digest trailer commits to all three reads.
-func inventory(f io.ReadSeeker, w io.Writer, limit int) error {
+func inventory(f io.ReadSeeker, w io.Writer, limit int, expected string) error {
 	s := newScan(w, limit)
 	var digest string
 	for s.phase = collectMembers; s.phase <= emit; s.phase++ {
@@ -120,6 +135,9 @@ func inventory(f io.ReadSeeker, w io.Writer, limit int) error {
 			return fmt.Errorf("pass %d: %w", s.phase+1, err)
 		}
 		current := fmt.Sprintf("%x", hash.Sum(nil))
+		if s.phase == collectMembers && expected != "" && current != expected {
+			return fmt.Errorf("PBF SHA-256 mismatch: expected %s, got %s", expected, current)
+		}
 		if digest != "" && current != digest {
 			return fmt.Errorf("PBF changed during scan")
 		}
