@@ -199,6 +199,28 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 			}
 			checkBridgeTrace(t, c, encoded, trace, ways)
 
+			// Exercise each production request independently, even if the
+			// opposite direction would abort TraceWalk first.
+			path, err := c.PedestrianPath(t.Context(), from, to)
+			if len(request) != len(mapped) && i == 1 {
+				if !errors.Is(err, ErrWaysUnnamed) || len(path.Edges) != 0 {
+					t.Fatalf("divergent full return %+v: %v", path, err)
+				}
+				return
+			}
+			if err != nil || path.RequestedFrom != from || path.RequestedTo != to || !slices.Equal(joined(path.Edges), points) {
+				t.Fatalf("walking route %+v, want %v: %v", path, points, err)
+			}
+			var got []int64
+			for _, edge := range path.Edges {
+				for range edge.Shape[1:] {
+					got = append(got, edge.WayID)
+				}
+			}
+			if !slices.Equal(got, ids) {
+				t.Fatalf("directed ways %v, want %v", got, ids)
+			}
+
 		})
 		from, to = to, from
 		slices.Reverse(vertices)
@@ -211,9 +233,8 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 	if len(request) != len(mapped) {
 		// The outbound route still stops short. Its exact recovery must
 		// preserve that gap. The divergent return invalidates the trip.
-		out, outErr := c.PedestrianPath(t.Context(), from, to)
-		if outErr != nil || out.RequestedTo != to || !sameWalk(joined(out.Edges), bridgeVertices(spans[:len(mapped)])) || spans[len(mapped)-1].To == to {
-			t.Fatalf("snapped outbound %+v: %v", out, outErr)
+		if spans[len(mapped)-1].To == to {
+			t.Fatal("expected a snapped outbound endpoint")
 		}
 		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, ErrWaysUnnamed) || !reflect.DeepEqual(trip, planner.WalkTrace{}) {
 			t.Fatalf("full crossing should be refused: %+v, %v", trip, err)

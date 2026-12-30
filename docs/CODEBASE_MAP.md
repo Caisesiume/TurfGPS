@@ -254,6 +254,14 @@ edge endpoints. Retrieve each direction independently. The planner still
 needs access, connectivity, endpoint and terrain evidence before pricing
 a walk. CI checks both directions on Kungsgatan using the pinned tiles.
 
+On Brunnsparksbron the engine can end a pedestrian way trace one
+segment early. Only a fully indexed exact prefix permits two more
+`edge_walk` calls under the same deadline. The first must reproduce the
+prefix edges and way IDs. The second checks the final directed pair of
+routed points and must identify one way, including any repeated endpoints.
+Neither check fills a gap between a routed endpoint and a requested point.
+A divergent trace still fails. Car matching is unchanged.
+
 **Pedestrian way checks (#417).** `planner.PedestrianPath.CheckWays`
 requests each distinct way once per direction on the same publication.
 It returns FR-075 evidence in trace order, including repeated ways.

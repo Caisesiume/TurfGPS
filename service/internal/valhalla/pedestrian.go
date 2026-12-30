@@ -87,22 +87,20 @@ type traceMismatch struct {
 	edges []planner.Edge
 }
 
-// Ignore only consecutive copies, just as sameWalk does. A stationary
-// prefix supplies no directed identity to corroborate.
+// Require the literal routed prefix, including any repeated vertices.
+// Neither a stationary prefix nor a stationary last pair proves travel.
 func (m *traceMismatch) missingLast(route []planner.Point) bool {
 	last := len(route) - 1
-	for last > 0 && route[last-1] == route[last] {
-		last--
-	}
-	if last < 2 || !sameWalk(route[:last], m.shape) {
+	if last < 2 || route[last-1] == route[last] || !slices.Equal(route[:last], m.shape) {
 		return false
 	}
-	for _, p := range route[1:last] {
-		if p != route[0] {
-			return true
-		}
+	// tracedEdges expands a zero-index span into two identical points.
+	// Refuse any such extra vertex in the prefix we would publish.
+	segments := 0
+	for _, edge := range m.edges {
+		segments += len(edge.Shape) - 1
 	}
-	return false
+	return segments == last-1 && slices.ContainsFunc(m.shape, func(p planner.Point) bool { return p != route[0] })
 }
 
 func (*traceMismatch) Error() string { return "the trace shape differs from the route" }
@@ -113,45 +111,48 @@ type walkVertex struct {
 	SearchCutoff int     `json:"search_cutoff,omitempty"`
 }
 
-func walkTraceRequest(points []planner.Point) traceRequest {
+// Probe only once per part. Calling traceShape here could recursively
+// repair a short probe instead of refusing it.
+func (c *Client) walkPart(ctx context.Context, points []planner.Point, cutoff int) ([]planner.Edge, error) {
 	vertices := make([]walkVertex, len(points))
 	for i, p := range points {
-		vertices[i] = walkVertex{Lat: p.Latitude, Lon: p.Longitude}
+		vertices[i] = walkVertex{Lat: p.Latitude, Lon: p.Longitude, SearchCutoff: cutoff}
 	}
-	// Only the destination is missing. Restrict its candidate search to
-	// the smallest positive whole metre (Valhalla 3.9.1 src/worker.cc).
-	// Changing the start search can lose a valid approach on the return.
-	vertices[len(vertices)-1].SearchCutoff = 1
-	return traceRequest{Shape: vertices, Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
-		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}}
+	raw, err := c.post(ctx, c.traceURL, traceRequest{Shape: vertices, Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
+		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}})
+	if err != nil {
+		return nil, err
+	}
+	return tracedEdges(raw, points)
 }
 
 func (c *Client) matchWalkEndpoints(ctx context.Context, points []planner.Point, prior []planner.Edge) ([]planner.Edge, error) {
-	raw, err := c.post(ctx, c.traceURL, walkTraceRequest(points))
+	prefix := points[:len(points)-1]
+	confirmed, err := c.walkPart(ctx, prefix, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("checking walking prefix: %w", err)
 	}
-	edges, err := tracedEdges(raw, points)
-	if err != nil {
-		return nil, err
+	if !slices.EqualFunc(prior, confirmed, func(a, b planner.Edge) bool {
+		return a.WayID == b.WayID && slices.Equal(a.Shape, b.Shape)
+	}) {
+		return nil, errors.New("walking traces disagree on prefix edges")
 	}
-	// Both shapes are now exact, so compare way IDs in traversal order,
-	// including repeated visits, independent of edge boundaries.
-	old, full := directedWays(prior), directedWays(edges)
-	if len(full) != len(old)+1 || !slices.Equal(old, full[:len(old)]) {
-		return nil, errors.New("walking traces disagree on a shared segment's way")
-	}
-	return edges, nil
-}
 
-func directedWays(edges []planner.Edge) []int64 {
-	var ways []int64
-	for _, edge := range edges {
-		for i, to := range edge.Shape[1:] {
-			if edge.Shape[i] != to {
-				ways = append(ways, edge.WayID)
-			}
+	// Restrict both ends of the isolated approach to the smallest
+	// positive whole metre (Valhalla 3.9.1 src/worker.cc).
+	pair := points[len(points)-2:]
+	terminal, err := c.walkPart(ctx, pair, 1)
+	if err != nil {
+		return nil, fmt.Errorf("checking final walking segment: %w", err)
+	}
+	// tracedEdges verified full indexed coverage and sameWalk with two
+	// distinct points. Only stationary copies can remain. Even those
+	// must name the same way before collapsing them to the routed pair.
+	id := terminal[0].WayID
+	for _, edge := range terminal[1:] {
+		if edge.WayID != id {
+			return nil, errors.New("final walking segment names multiple ways")
 		}
 	}
-	return ways
+	return append(prior, planner.Edge{WayID: id, Shape: slices.Clone(pair)}), nil
 }
