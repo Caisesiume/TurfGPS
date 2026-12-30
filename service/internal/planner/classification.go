@@ -83,6 +83,7 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // stop time except walking, including car exit and entry for park-and-walk.
 // The planner adds walking exactly once.
 type AccessChecks struct {
+	reserveOnly      bool // A recheck cannot turn a lost reserve into a priced stop.
 	coordinateScreen coordinateScreen
 	vertex           int
 

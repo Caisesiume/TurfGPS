@@ -154,11 +154,11 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 			c.traversal = &reserveTraversal{site: site, walk: c.walk}
 			return nil
 		}
-		if v.Class == required && c.screenCoordinate(checks, site, walking, verified) {
+		if v.Class == required && c.screenCoordinate(checks, site, walking, verified, v) {
 			return nil
 		}
 	}
-	if v.Class != required {
+	if v.Class != required || checks.reserveOnly {
 		return nil
 	}
 	if !checks.routeServices {

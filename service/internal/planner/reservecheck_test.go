@@ -35,6 +35,11 @@ func TestCheckReserveNeedsTraversal(t *testing.T) {
 // reviewed coordinate after a checked out-and-back on the same road.
 func reserveCheckOffer(t *testing.T) (PresentedAlternative, *changedPublication) {
 	t.Helper()
+	return reserveWithChecks(t, nil)
+}
+
+func reserveWithChecks(t *testing.T, configure func(*reviewIndex, *AccessChecks)) (PresentedAlternative, *changedPublication) {
+	t.Helper()
 	a, source := zoneReviewOffer(t)
 	b := a.review.base
 	c := a.review.candidates[6].candidate
@@ -66,15 +71,20 @@ func reserveCheckOffer(t *testing.T) (PresentedAlternative, *changedPublication)
 		t.Fatal("priced reserve")
 		return Stop{}, nil
 	}
+	if configure != nil {
+		configure(a.review, &checks)
+	}
 	candidates, err := b.ClassifyAccess(t.Context(), checks)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range candidates {
-		if d.candidate.zone.ID == c.zone.ID && d.candidate.reserveTraversalOK() {
-			a.review.candidates[c.zone.ID] = d
-			return a, source
+		if d.candidate.reserveTraversalOK() {
+			a.review.candidates[d.candidate.zone.ID] = d
 		}
+	}
+	if a.review.candidates[c.zone.ID].candidate.reserveTraversalOK() {
+		return a, source
 	}
 	t.Fatal("missing traversal proof")
 	return PresentedAlternative{}, nil
@@ -192,5 +202,119 @@ func TestCheckReserveStaleTraversal(t *testing.T) {
 		if got, err := z.CheckReserve(t.Context(), 2, 6, b); got != OfferWithheld || !errors.Is(err, ErrReviewStale) {
 			t.Errorf("wrong publication %+v: %v, %v", other, got, err)
 		}
+	}
+}
+
+func TestReserveCoordinateRevalidation(t *testing.T) {
+	for _, change := range []string{"withdrawn", "review source", "measurement", "missing measurement", "walk clearance", "walk surface", "stop excluded", "visit"} {
+		t.Run(change, func(t *testing.T) {
+			stale := false
+			a, _ := reserveWithChecks(t, func(_ *reviewIndex, checks *AccessChecks) {
+				screen := checks.coordinateScreen
+				checks.coordinateScreen.measure = func(site GroundSite) CoordinateMeasurement {
+					m := screen.measure(site)
+					if stale && change == "measurement" {
+						m.Metres++
+					}
+					if stale && change == "missing measurement" {
+						return CoordinateMeasurement{}
+					}
+					return m
+				}
+				checks.coordinateScreen.review = func(s CoordinateScreen) CoordinateReview {
+					r := screen.review(s)
+					if stale && change == "withdrawn" {
+						return CoordinateReview{}
+					}
+					if stale && change == "review source" {
+						r.Source += "-new"
+					}
+					return r
+				}
+				terrain := checks.walkTerrain
+				checks.walkTerrain = func(ctx context.Context, site GroundSite, spans []WalkSpan) (WalkTerrain, error) {
+					w, err := terrain(ctx, site, spans)
+					if stale && change == "walk clearance" {
+						w.AreasClear = false
+					}
+					if stale && change == "walk surface" {
+						w.Samples[0].Surface = "stone"
+					}
+					return w, err
+				}
+				excluded := checks.Excluded
+				checks.Excluded = func(ctx context.Context, z corridor.Zone, pos StoppingPosition) (bool, error) {
+					if stale && change == "stop excluded" {
+						return true, nil
+					}
+					return excluded(ctx, z, pos)
+				}
+			})
+			z, id := exhaustPriced(t, NewZoneReviewWithBound(a, reserveCheckBound(t, 42*time.Second)))
+			next, _ := rejectZone(t, z, id)
+			if got, err := next.RecheckReserve(t.Context()); got != 6 || err != nil {
+				t.Fatalf("control: %d %v", got, err)
+			}
+			stale = true
+			if change == "visit" {
+				d := z.index.candidates[6]
+				d.candidate.routeIndex++
+				d.candidate.traversal.visit++
+				z.index.candidates[6] = d
+			}
+			if got, err := next.RecheckReserve(t.Context()); got != 0 || err != nil {
+				t.Errorf("recheck: %d %v", got, err)
+			}
+			retry, _ := rejectZone(t, z, id)
+			if retry.reserve != 0 {
+				t.Errorf("reject: %d", retry.reserve)
+			}
+		})
+	}
+}
+
+func TestReserveCoordinateDirectGround(t *testing.T) {
+	b, checks := directSiteFixture(t)
+	clear := true
+	checks = checks.WithRouteServiceStops(func(ctx context.Context, site GroundSite) (GroundEvidence, error) {
+		g, err := sampleGround(ctx, site)
+		g.CompleteProfile = clear
+		return g, err
+	}).WithCoordinateScreen("copy", func(site GroundSite) CoordinateMeasurement {
+		return measuredCoordinate(site, b.road.direct.metres)
+	}, reviewedCoordinate)
+	d := reviewCandidate(t, b, checks)
+	r := reviewIndex{reviewPool: reviewPool{base: b}}
+	if got, err := r.reserveAccess(t.Context(), d); got != OfferEligible || err != nil {
+		t.Fatalf("control: %v %v", got, err)
+	}
+	clear = false
+	if got, err := r.reserveAccess(t.Context(), d); got != OfferWithheld || err != nil {
+		t.Fatalf("lost ground: %v %v", got, err)
+	}
+}
+
+func TestReserveCoordinateCapturedTarget(t *testing.T) {
+	a, _ := reserveCheckOffer(t)
+	z, id := exhaustPriced(t, NewZoneReviewWithBound(a, reserveCheckBound(t, 42*time.Second)))
+	next, _ := rejectZone(t, z, id)
+	// The held zone and feed still agree with each other, but no longer
+	// describe the visit for which the reserve was classified.
+	store := z.index.base.planner.zones.(*promotionCopy)
+	target := z.index.terms.zones[6]
+	target.Point.Latitude += .001
+	z.index.terms.zones[6] = target
+	for _, set := range store.sets {
+		for i, zone := range set {
+			if zone.ID == 6 {
+				set[i].Latitude = target.Point.Latitude
+			}
+		}
+	}
+	if current, err := store.ReviewTargetsCurrent(t.Context(), []MapZone{target}); !current || err != nil {
+		t.Fatalf("feed control: %v %v", current, err)
+	}
+	if got, err := next.RecheckReserve(t.Context()); got != 0 || !errors.Is(err, ErrReviewStale) {
+		t.Fatalf("changed target: %d %v", got, err)
 	}
 }

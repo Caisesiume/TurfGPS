@@ -13,6 +13,10 @@ const (
 // CheckReviewAccess filters system picks by position access only. Passing
 // grants no permission to display, accept, price or serve a stop.
 func (b DetourBase) CheckReviewAccess(ctx context.Context, c DetourCandidate, use ReviewUse) (StopOffer, error) {
+	return b.checkReviewAccess(ctx, c, use, false)
+}
+
+func (b DetourBase) checkReviewAccess(ctx context.Context, c DetourCandidate, use ReviewUse, traversal bool) (StopOffer, error) {
 	if ctx == nil {
 		return OfferWithheld, ErrAccessUnchecked
 	}
@@ -35,7 +39,7 @@ func (b DetourBase) CheckReviewAccess(ctx context.Context, c DetourCandidate, us
 	if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
 		return OfferWithheld, err
 	}
-	offer, err := b.reviewPositionOffer(ctx, c.candidate, source)
+	offer, err := b.reviewPositionOffer(ctx, c.candidate, source, traversal)
 	if err != nil {
 		return OfferWithheld, err
 	}
@@ -68,7 +72,7 @@ func (c ClassifiedCandidate) matchesReviewUse(use ReviewUse) bool {
 	}
 }
 
-func (b DetourBase) reviewPositionOffer(ctx context.Context, c ClassifiedCandidate, source stoppingWays) (StopOffer, error) {
+func (b DetourBase) reviewPositionOffer(ctx context.Context, c ClassifiedCandidate, source stoppingWays, traversal bool) (StopOffer, error) {
 	// Rediscover with fresh evidence, including parking on other visits.
 	// A different feature, road or vertex cannot replace the original.
 	checks := AccessChecks{road: publishedRoad(source, b.load)}
@@ -80,6 +84,12 @@ func (b DetourBase) reviewPositionOffer(ctx context.Context, c ClassifiedCandida
 		if _, ok := source.(parkingSites); !ok {
 			return OfferWithheld, ErrAccessUnchecked
 		}
+	}
+	if traversal && c.uncertainty.CoordinateBorderline {
+		if !c.reserveTraversalOK() {
+			return OfferWithheld, nil
+		}
+		return b.recheckCoordinate(ctx, c, source)
 	}
 	car, err := b.road.resolve(ctx, *pos)
 	if err != nil || !car.matchesPosition(*pos) {
