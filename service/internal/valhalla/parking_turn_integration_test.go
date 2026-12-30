@@ -116,66 +116,26 @@ func TestParkingTurnAcrossIndependentLegs(t *testing.T) {
 		t.Fatalf("expected refusal of unverified approach trace, got %v", err)
 	}
 
-	// Allow polyline6 rounding but no snap across even the 4.9 m exit.
-	at := func(p planner.Point, id int64) bool {
-		return metresFrom(points[id], []planner.Point{p}) <= .25
-	}
-	drive := func(a, b int64) []planner.Point {
-		t.Helper()
-		from, to := points[a], points[b]
-		raw, err := client.post(ctx, client.routeURL, routeRequest{
-			Locations: []location{{Lat: from.Latitude, Lon: from.Longitude}, {Lat: to.Latitude, Lon: to.Longitude}},
-			Costing:   costingCar, DirectionsType: directionsManeuvers,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var trip routeResponse
-		if err := json.Unmarshal(raw, &trip); err != nil {
-			t.Fatal(err)
-		}
-		encoded, _, err := driven(trip)
-		if err != nil {
-			t.Fatal(err)
-		}
-		shape, err := decodeShape(encoded)
-		if err != nil || len(shape) < 2 || !at(shape[0], a) || !at(shape[len(shape)-1], b) {
-			t.Fatalf("route %d to %d: %v, %v", a, b, shape, err)
-		}
-		return slices.Compact(shape)
-	}
-	// Match the entire ordered arm, never just proximity to a junction.
-	matches := func(shape []planner.Point, ids ...int64) bool {
-		if len(shape) != len(ids) {
-			return false
-		}
-		for i, id := range ids {
-			if !at(shape[i], id) {
-				return false
-			}
-		}
-		return true
-	}
-	in := drive(turnOrigin, turnVia)
-	if !matches(in, turnOrigin, turnMid, turnVia) {
+	in := turnRouteShape(t, client, points, turnOrigin, turnVia)
+	if !matchesTurnShape(points, in, turnOrigin, turnMid, turnVia) {
 		t.Fatalf("unexpected approach: %v", in)
 	}
 	// The first left arm is just 4.9 m long. Valhalla can snap its
 	// endpoint back onto the junction and return a stationary leg.
 	// Drive the full one-way continuation and require the short arm too.
 	for _, end := range []int64{turnStraightEnd, turnExitEnd} {
-		out := drive(turnVia, end)
+		out := turnRouteShape(t, client, points, turnVia, end)
 		arm := []int64{turnVia, end}
 		if end == turnExitEnd {
 			arm = []int64{turnVia, turnLeftEnd, turnExitMid, end}
 		}
-		if !matches(out, arm...) {
+		if !matchesTurnShape(points, out, arm...) {
 			t.Fatalf("unexpected independent departure: %v", out)
 		}
-		whole := drive(turnOrigin, end)
+		whole := turnRouteShape(t, client, points, turnOrigin, end)
 		t.Logf("exit %d, split %v + %v, uninterrupted %v", end, in, out, whole)
 		if end == turnStraightEnd {
-			if !matches(whole, turnOrigin, turnMid, turnVia, end) {
+			if !matchesTurnShape(points, whole, turnOrigin, turnMid, turnVia, end) {
 				t.Fatalf("straight control differs from split: %v", whole)
 			}
 			continue
@@ -183,7 +143,7 @@ func TestParkingTurnAcrossIndependentLegs(t *testing.T) {
 		// The no-left-turn must displace the drive from the split path.
 		// Check every visit in case the uninterrupted drive loops back.
 		for i := 3; i < len(whole); i++ {
-			if matches(whole[i-3:i+1], turnOrigin, turnMid, turnVia, turnLeftEnd) {
+			if matchesTurnShape(points, whole[i-3:i+1], turnOrigin, turnMid, turnVia, turnLeftEnd) {
 				t.Fatal("uninterrupted drive took the prohibited turn")
 			}
 		}
@@ -193,4 +153,42 @@ func TestParkingTurnAcrossIndependentLegs(t *testing.T) {
 			t.Fatal("no detour away from the prohibited split path")
 		}
 	}
+}
+
+func turnRouteShape(t *testing.T, client *Client, points map[int64]planner.Point, a, b int64) []planner.Point {
+	t.Helper()
+	from, to := points[a], points[b]
+	raw, err := client.post(t.Context(), client.routeURL, routeRequest{
+		Locations: []location{{Lat: from.Latitude, Lon: from.Longitude}, {Lat: to.Latitude, Lon: to.Longitude}},
+		Costing:   costingCar, DirectionsType: directionsManeuvers,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trip routeResponse
+	if err := json.Unmarshal(raw, &trip); err != nil {
+		t.Fatal(err)
+	}
+	encoded, _, err := driven(trip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shape, err := decodeShape(encoded)
+	if err != nil || len(shape) < 2 || !matchesTurnShape(points, []planner.Point{shape[0], shape[len(shape)-1]}, a, b) {
+		t.Fatalf("route %d to %d: %v, %v", a, b, shape, err)
+	}
+	return slices.Compact(shape)
+}
+
+// Match the entire ordered arm, never just proximity to a junction.
+func matchesTurnShape(points map[int64]planner.Point, shape []planner.Point, ids ...int64) bool {
+	if len(shape) != len(ids) {
+		return false
+	}
+	for i, id := range ids {
+		if metresFrom(points[id], []planner.Point{shape[i]}) > .25 {
+			return false
+		}
+	}
+	return true
 }

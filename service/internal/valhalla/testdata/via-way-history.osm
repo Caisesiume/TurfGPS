@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="TurfGPS">
+  <!-- Synthetic #300 via-way history case. No OpenStreetMap data. -->
+  <node id="9000000000000300001" lat="57.2300000" lon="11.8000000"/>
+  <node id="9000000000000300002" lat="57.2270000" lon="11.8060000"/>
+  <node id="9000000000000300003" lat="57.2300000" lon="11.8060000"/>
+  <node id="9000000000000300004" lat="57.2303000" lon="11.8090000"/>
+  <node id="9000000000000300005" lat="57.2300000" lon="11.8120000"/>
+  <node id="9000000000000300006" lat="57.2330000" lon="11.8120000"/>
+  <node id="9000000000000300007" lat="57.2300000" lon="11.8180000"/>
+  <node id="9000000000000300008" lat="57.2330000" lon="11.8180000"/>
+  <node id="9000000000000300009" lat="57.2360000" lon="11.8120000"/>
+  <way id="9000000000000300011">
+    <nd ref="9000000000000300001"/>
+    <nd ref="9000000000000300003"/>
+    <tag k="highway" v="residential"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="9000000000000300012">
+    <nd ref="9000000000000300002"/>
+    <nd ref="9000000000000300003"/>
+    <tag k="highway" v="residential"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="9000000000000300013">
+    <nd ref="9000000000000300003"/>
+    <nd ref="9000000000000300004"/>
+    <nd ref="9000000000000300005"/>
+    <tag k="highway" v="residential"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="9000000000000300014">
+    <nd ref="9000000000000300005"/>
+    <nd ref="9000000000000300006"/>
+    <tag k="highway" v="residential"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="9000000000000300015">
+    <nd ref="9000000000000300005"/>
+    <nd ref="9000000000000300007"/>
+    <tag k="highway" v="residential"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="9000000000000300016">
+    <nd ref="9000000000000300007"/>
+    <nd ref="9000000000000300008"/>
+    <nd ref="9000000000000300006"/>
+    <tag k="highway" v="residential"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="9000000000000300017">
+    <nd ref="9000000000000300006"/>
+    <nd ref="9000000000000300009"/>
+    <tag k="highway" v="residential"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <relation id="9000000000000300021">
+    <member type="way" ref="9000000000000300011" role="from"/>
+    <member type="way" ref="9000000000000300013" role="via"/>
+    <member type="way" ref="9000000000000300014" role="to"/>
+    <tag k="type" v="restriction"/>
+    <tag k="restriction" v="no_left_turn"/>
+  </relation>
+</osm>
