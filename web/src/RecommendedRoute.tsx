@@ -219,7 +219,8 @@ function SelectedRoute({ session, geometry, info, editor }: {
   }), [geometry, info])
   return (
     <>
-      <RouteMap journey={journey} zones={zones} active={active} onZone={editor?.editing || pending ? undefined : setActive} {...(pending ? {} : editor?.map)} />
+      <RouteMap journey={journey} zones={zones} visits={numbered} active={active}
+        onZone={editor?.editing || pending ? undefined : setActive} {...(pending ? {} : editor?.map)} />
       <div className={editor?.editing ? 'review-panel contents' : 'review-panel zone-details contents'}>
         {editor?.notices}
         {editor?.editing && <div className="mx-auto max-h-[15dvh] w-full max-w-xl overflow-y-auto px-4 text-sm">

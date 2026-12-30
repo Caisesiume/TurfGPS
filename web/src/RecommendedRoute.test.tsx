@@ -383,3 +383,35 @@ test('shows a matching walk key only on the alternative with a visible walk', ()
   choose(1)
   expect(key().queryByText('Walk')).toBeNull()
 })
+
+test('selecting either shared zone highlights the same complete walk and preserves its notice', () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+  const report = parse(JSON.stringify({
+    candidateLimitNotice: '',
+    routes: [[{ zone: 810, additionalZones: [102], notices: [shared] }]],
+    routeInfo: [{ stretch: false, zoneDataStale: false, map: {
+      legs: [{ shape: [start, quay] }, { shape: [quay, end] }],
+      zones: [
+        { id: 810, name: 'Pier', ...hill, stop: quay, walk: { outbound: [quay, hill], return: [hill, quay] } },
+        { id: 102, name: 'Beacon', ...park, stop: quay, walk: { outbound: [quay, hill, park], return: [park, hill, quay] } },
+      ],
+    } }],
+  }), 'service')
+  const { container } = render(<RecommendedRoute report={report} onEdit={vi.fn()} />)
+  const label = 'Walk to zones 1–2 and back'
+  expect(screen.getByLabelText(label).getAttribute('stroke-width')).toBe('3')
+  click('Zone 1, Pier')
+  const detail = screen.getByLabelText(label).getAttribute('points')
+  for (const name of ['Pier', 'Beacon']) {
+    if (name === 'Beacon') click('Next zone')
+    expect(screen.getByText(shared)).toBeTruthy()
+    expect(container.querySelectorAll('polyline[stroke-dasharray]:not([aria-hidden])')).toHaveLength(1)
+    expect(screen.getByRole('img', { name: /Walk to zones 1–2 and back/ })).toBeTruthy()
+    const trace = screen.getByLabelText(label)
+    expect(trace.getAttribute('points')).toBe(detail)
+    expect(trace.getAttribute('stroke-width')).toBe('4')
+    const anchors = ['circle[r="5"]', '[data-zone-id="810"]', '[data-zone-id="102"]']
+    expect(trace.getAttribute('points')!.split(' ')).toEqual(anchors.map(selector =>
+      ['cx', 'cy'].map(attr => container.querySelector(selector)!.getAttribute(attr)).join(',')))
+  }
+})

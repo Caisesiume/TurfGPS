@@ -8,7 +8,7 @@ const zone = { id: 1, name: 'One', ...target, stop }
 const walk = { outbound: [stop, bend, target], return: [target, bend, stop] }
 
 function report(zones: unknown[]) {
-  const visit = { zone: 1, notices: [], additionalZones: zones.length === 2 ? [2] : [] }
+  const visit = { zone: 1, notices: [], additionalZones: zones.slice(1).map((_, i) => i + 2) }
   const map = { legs: [{ shape: [bend, stop] }], zones }
   return JSON.stringify({
     routes: [[visit]], candidateLimitNotice: '',
@@ -41,9 +41,31 @@ test('requires two exact reversed traces anchored at this stop and target', () =
   }
 })
 
-test('rejects a walk on either member of a shared visit', () => {
+test('rejects a walk on only one member of a shared visit', () => {
   const second = { ...zone, id: 2 }
   for (const zones of [[{ ...zone, walk }, second], [zone, { ...second, walk }]]) {
     expect(() => parse(report(zones), 'service')).toThrow()
   }
+})
+
+test('requires a strict chain of checked walks in visit order', () => {
+  function member(id: number, outbound: typeof stop[]) {
+    return { id, name: String(id), stop: outbound[0]!, ...outbound.at(-1)!,
+      walk: { outbound, return: [...outbound].reverse() } }
+  }
+  const first = member(1, [stop, bend])
+  const middle = member(2, walk.outbound)
+  const end = { ...target, latitude: 57.002 }
+  const last = member(3, [...walk.outbound, end])
+  const zones = [first, middle, last]
+  expect(parse(report(zones), 'service').routeInfo?.[0]?.map?.zones).toEqual(zones)
+  for (const invalid of [
+    [first, { ...middle, walk: undefined }, last],
+    [first, member(2, [stop, bend])],
+    [first, member(2, [stop, target, bend, end])],
+    [first, middle, member(3, [stop, bend, end])],
+    [first, member(2, [end, bend, target])],
+    [member(1, walk.outbound), member(2, [stop, bend])],
+    [first, { ...middle, walk: { ...walk, return: [target, stop] } }, last],
+  ]) expect(() => parse(report(invalid), 'service')).toThrow()
 })

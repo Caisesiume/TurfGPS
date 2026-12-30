@@ -102,7 +102,7 @@ function samePoint(a: Point, b: Point) {
   return a.latitude === b.latitude && a.longitude === b.longitude
 }
 
-function validWalk(value: unknown, stop: Point, target: Point) {
+function validWalk(value: unknown, stop: Point, target: Point): value is NonNullable<MapZone['walk']> {
   if (!exactFields(value, 'outbound', 'return')) return false
   const { outbound, return: back } = value
   if (!Array.isArray(outbound) || !Array.isArray(back) || outbound.length < 2 ||
@@ -134,13 +134,21 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho) 
   let index = 0
   for (const visit of visits) {
     let stop: Point | undefined
+    let previous: Point[] | undefined
     for (const id of [visit.zone, ...visit.additionalZones ?? []]) {
       const zone: unknown = zones[index++]
       const hasWalk = !!zone && Object.hasOwn(zone, 'walk')
       if (!exactFields(zone, 'id', 'name', 'latitude', 'longitude', 'stop', ...(hasWalk ? ['walk'] : [])) ||
         zone.id !== id || typeof zone.name !== 'string' || !zone.name.trim() ||
         !coordinates(zone) || !validPoint(zone.stop)) return false
-      if (hasWalk && (visit.additionalZones?.length || !validWalk(zone.walk, zone.stop, zone))) return false
+      if (stop && hasWalk !== (previous !== undefined)) return false
+      if (hasWalk) {
+        if (!validWalk(zone.walk, zone.stop, zone)) return false
+        const { outbound } = zone.walk
+        if (previous && (previous.length >= outbound.length ||
+          !previous.every((p, i) => samePoint(p, outbound[i]!)))) return false
+        previous = outbound
+      }
       if (stop && !samePoint(stop, zone.stop)) return false
       stop = zone.stop
     }
