@@ -2,30 +2,37 @@ package planner
 
 import "slices"
 
-// warnedProofStop is planner evidence at one join, never client input.
-// verifiedSystemStop requires the original system choice resolved to this
-// position on both drives, including proof that each otherAreas outline
-// also establishes this stop in the same publication. Matching coordinates
-// or an eligible feature alone cannot establish that provenance.
-type warnedProofStop struct {
+// The planner supplies both states from the same verified user start.
+// Different first atoms may establish different restriction histories.
+type warnedStart struct {
+	load                 AccessLoad
+	comparison, proposed parkingTurnState
+}
+
+// The planner independently resolves the original system choice on both
+// sides of this visit, including each additional supporting outline. At a
+// shared node the chosen way need not be either adjacent driving way.
+type warnedJoin struct {
 	load               AccessLoad
-	verifiedSystemStop bool
-	position           StoppingPosition
+	original           StoppingPosition
+	arrival, departure parkingTurnState
 	otherAreas         []StopFeature
+}
+
+type warnedProofStop struct {
+	position StoppingPosition
+	join     warnedJoin
 }
 
 // provesBound checks only FR-129's combined bound. The caller must supply
 // the fixed warned comparison between consecutive user locations and the
 // complete ordered drives through the stops, before any parking deductions.
 // Supply every part as an atom on the common partition, conservatively
-// charging even public travel. The caller must establish the first atom's
-// restriction state independently for the comparison and the first drive
-// from the verified start context and each route's first directed atom.
-// A positive history ID alone cannot establish that context. This proof
-// neither chooses a route nor grants a warning.
-func (g warnedParkingGraph) provesBound(base warnedTraversal, stops []warnedProofStop, drives []warnedTraversal) bool {
+// charging even public travel. This proof neither chooses a route nor grants a warning.
+func (g warnedParkingGraph) provesBound(start warnedStart, base warnedTraversal, stops []warnedProofStop, drives []warnedTraversal) bool {
 	if len(stops) == 0 || len(drives) != len(stops)+1 || !g.complete ||
-		!g.followsTurns([]warnedTraversal{base}) || !g.followsTurns(drives) {
+		!g.followsTurns([]warnedTraversal{base}) || !g.followsTurns(drives) ||
+		start.load != g.load || start.comparison != base.turns[0] || start.proposed != drives[0].turns[0] {
 		return false
 	}
 	for _, seed := range g.stretch {
@@ -33,8 +40,11 @@ func (g warnedParkingGraph) provesBound(base warnedTraversal, stops []warnedProo
 			return false
 		}
 	}
-	for _, stop := range stops {
-		if !stop.verifiedSystemStop || stop.load != base.load || stop.position.offer() != OfferEligible {
+	for i, stop := range stops {
+		in := drives[i].turns
+		j := stop.join
+		if j.load != g.load || j.original != stop.position || stop.position.offer() != OfferEligible ||
+			j.arrival != in[len(in)-1] || j.departure != drives[i+1].turns[0] {
 			return false
 		}
 	}
@@ -45,7 +55,7 @@ func (g warnedParkingGraph) provesBound(base warnedTraversal, stops []warnedProo
 		var areas []StopFeature
 		for _, stop := range stops[max(0, i-1):min(i+1, len(stops))] {
 			areas = append(areas, stop.position.Feature)
-			areas = append(areas, stop.otherAreas...)
+			areas = append(areas, stop.join.otherAreas...)
 		}
 		allowed := g.allowed(base, areas)
 		if allowed == nil {
