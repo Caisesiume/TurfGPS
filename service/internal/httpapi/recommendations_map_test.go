@@ -45,7 +45,7 @@ func TestRecommendationMapRefusals(t *testing.T) {
 			{Journey: planner.Journey{Locations: []planner.Point{{}, p}, Legs: []planner.Leg{{Shape: []planner.Point{{}, p}}}}},
 			{Journey: planner.Journey{Locations: []planner.Point{p, {}}, Legs: []planner.Leg{tc.leg}}},
 		}
-		err := mappedReport(&out, 0)(t.Context(), offers, "")
+		err := mappedReport(&out, 0, false)(t.Context(), offers, "")
 		if err == nil || errors.Is(err, errWarning) != tc.private || out.Len() != 0 {
 			t.Errorf("leg %+v: %v, %s", tc.leg, err, &out)
 		}
@@ -58,7 +58,7 @@ func TestRecommendationMapRequiresCheckedPlacement(t *testing.T) {
 		Locations: []planner.Point{a, b}, Legs: []planner.Leg{{Shape: []planner.Point{a, b}}},
 	}}}
 	var out bytes.Buffer
-	show := mappedReport(&out, 1)
+	show := mappedReport(&out, 1, false)
 	if err := show(t.Context(), offers, ""); !errors.Is(err, errRouteMap) || out.Len() != 0 {
 		t.Fatal("missing placement", err, &out)
 	}
@@ -119,7 +119,7 @@ func TestRecommendationMapZoneOrder(t *testing.T) {
 		{ID: 3, Name: "Shared", Point: planner.Point{Latitude: 57, Longitude: 11.002}, Stop: stop},
 		{ID: 6, Name: "Last", Point: next, Stop: next},
 	}
-	m, err := encodeRecommendationMap(j, zones, 0)
+	m, err := encodeRecommendationMap(j, zones, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestRecommendationMapZoneOrder(t *testing.T) {
 	if err := safeReport(&plain)(t.Context(), offers, ""); err != nil || !bytes.Contains(plain.Bytes(), []byte("unverified")) {
 		t.Fatal(err, &plain)
 	}
-	if err := mappedReport(&mapped, 0)(t.Context(), offers, ""); err == nil || mapped.Len() != 0 {
+	if err := mappedReport(&mapped, 0, false)(t.Context(), offers, ""); err == nil || mapped.Len() != 0 {
 		t.Fatal("missing zone evidence", err, &mapped)
 	}
 }

@@ -9,6 +9,12 @@ type Info = NonNullable<Report['routeInfo']>[number]
 const action = 'min-h-12 rounded-full bg-[#2256dd] px-5 font-semibold text-white active:bg-blue-800'
 const secondary = 'grid min-h-11 min-w-11 place-items-center rounded-full bg-[#f1f4f8] font-semibold'
 
+function walkDistance(metres: number) {
+  if (metres < 1) return '<1 m'
+  const rounded = Math.round(metres)
+  return rounded < 1000 ? rounded + ' m' : rounded / 1000 + ' km'
+}
+
 function addedTime(seconds?: string) {
   if (!seconds) return 'Time unavailable'
   const [whole, fraction] = seconds.replace(/^-/, '').split('.')
@@ -208,6 +214,9 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const placed = geometry.placed_stop_indices?.length ?? 0
   const selected = active === undefined ? undefined : zones[active]
   const at = active === undefined ? undefined : numbered.findIndex(({ first, count }) => active < first + count)
+  // Shared walks overlap. Only the last path covers the full visit.
+  const group = at === undefined ? undefined : numbered[at]
+  const metres = group && zones[group.first + group.count - 1]?.walk?.outbound_metres
   const visit = at === undefined ? undefined : stops[at]
   // Use only the selected alternative's original checked legs, never the
   // general route or a line connecting the centres of the zones.
@@ -262,10 +271,13 @@ function SelectedRoute({ session, geometry, info, editor }: {
           </div>
           {report.review && <ReviewUpdate session={session} />}
           <div className="space-y-1.5 text-sm text-slate-700 empty:hidden">
-            {selected?.walk && at !== undefined && (
-              <p>Walk toward {visit?.additionalZones?.length
-                ? `zones ${numbered[at]!.first + 1}–${numbered[at]!.first + numbered[at]!.count} in order`
-                : `zone ${active! + 1}`}, then return to the car.</p>
+            {selected?.walk && group && (
+              <p className="text-balance wrap-anywhere">
+                {metres !== undefined && <><strong>{walkDistance(metres)} each way</strong> · </>}
+                <span>Walk toward {visit?.additionalZones?.length
+                  ? `zones ${group.first + 1}–${group.first + group.count} in order`
+                  : `zone ${active! + 1}`}, then return to the car.</span>
+              </p>
             )}
             {info.stretch && <p className="font-medium text-amber-900">Stretch route exceeds your additional-time limit. {report.reasons?.[route]}</p>}
             {info.zoneDataStale && <p>Zone data is stale. Details may have changed.</p>}

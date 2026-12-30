@@ -21,6 +21,7 @@ type checkedWalkPath struct {
 	site           GroundSite
 	outbound, back []Point
 	retraced       []WalkSpan
+	outboundMetres float64
 }
 
 func (t WalkTrace) mapPath(site GroundSite) *checkedWalkPath {
@@ -35,10 +36,24 @@ func (t WalkTrace) mapPath(site GroundSite) *checkedWalkPath {
 	return &checkedWalkPath{site: site, outbound: out, back: back}
 }
 
+func (z MapZone) matchesPath() bool {
+	p := z.path
+	return p != nil && p.site.ZoneID == z.ID && p.site.Stop.At == z.Stop && p.site.Target == z.Point
+}
+
+// OutboundMetres reports the priced car-to-zone distance for this checked
+// visit. Shared visits each retain their own prefix of the retraced path.
+func (z MapZone) OutboundMetres() (float64, bool) {
+	if !z.matchesPath() || !positiveFinite(z.path.outboundMetres) {
+		return 0, false
+	}
+	return z.path.outboundMetres, true
+}
+
 // Walk returns independent copies of the checked paths for this visit.
 func (z MapZone) Walk() (outbound, back []Point) {
 	p := z.path
-	if p == nil || p.site.ZoneID != z.ID || p.site.Stop.At != z.Stop || p.site.Target != z.Point {
+	if !z.matchesPath() {
 		return nil, nil
 	}
 	return slices.Clone(p.outbound), slices.Clone(p.back)

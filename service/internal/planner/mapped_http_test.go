@@ -25,7 +25,7 @@ func TestMappedWalkingHTTP(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			want := !tc.missingReturn && !tc.barred
 			req, open, evaluate, ranking, path := planner.MappedHTTPFixture(t, tc.missingReturn, tc.barred)
-			// Measurements stay server-side. Inspect the actual evaluation used by the report.
+			// Inspect the actual evaluation used by the report.
 			evaluated := false
 			handler := reportHandler(req, open, func(ctx context.Context, b planner.DetourBase) ([]planner.DetourCandidate, error) {
 				candidates, err := evaluate(ctx, b)
@@ -46,7 +46,7 @@ func TestMappedWalkingHTTP(t *testing.T) {
 			}, ranking)
 			request := httptest.NewRequest(http.MethodPost, "/recommendations", strings.NewReader(`{"origin":{"latitude":57,"longitude":11},"destination":{"latitude":57,"longitude":11.1},"additional_time_seconds":1800}`))
 			request.Header.Set("Content-Type", "application/json")
-			request.Header.Set("Accept", "application/vnd.turfgps.route+json")
+			request.Header.Set("Accept", "application/vnd.turfgps.route+json, application/vnd.turfgps.walk-distance+json")
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, request)
 			var got struct {
@@ -54,7 +54,11 @@ func TestMappedWalkingHTTP(t *testing.T) {
 					Map struct {
 						Zones []struct {
 							ID   int32
-							Walk *struct{ Outbound, Return []planner.Point }
+							Walk *struct {
+								Outbound, Return []planner.Point
+								OutboundMetres   float64 `json:"outbound_metres"`
+								ReturnMetres     float64 `json:"return_metres"`
+							}
 						}
 					}
 				}
@@ -76,7 +80,7 @@ func TestMappedWalkingHTTP(t *testing.T) {
 				for _, z := range zones {
 					back := slices.Clone(path)
 					slices.Reverse(back)
-					if z.ID != 1 || z.Walk == nil || !slices.Equal(z.Walk.Outbound, path) || !slices.Equal(z.Walk.Return, back) {
+					if z.ID != 1 || z.Walk == nil || z.Walk.OutboundMetres != 12 || z.Walk.ReturnMetres != 12 || !slices.Equal(z.Walk.Outbound, path) || !slices.Equal(z.Walk.Return, back) {
 						t.Fatal(rec.Body)
 					}
 				}

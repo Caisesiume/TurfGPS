@@ -214,7 +214,9 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	stop.walk = c.walk
 	stop.path = nil
 	if walking && verified && v.path != nil && v.path.site == site {
-		stop.path = v.path
+		path := *v.path
+		path.outboundMetres = c.walk.OutboundMetres
+		stop.path = &path
 	}
 	estimate, err := NewAccessEstimate(stop, level)
 	if err != nil {

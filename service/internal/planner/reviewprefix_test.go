@@ -101,6 +101,9 @@ func TestPrefixReviewRetainedGroup(t *testing.T) {
 		}
 		for i, v := range visits {
 			out, back := v.Walk()
+			if metres, ok := v.OutboundMetres(); !ok || metres != [...]float64{0, 20, 30, 35}[ids[i]] {
+				t.Fatalf("removed %d, zone %d has %g metres", removed, ids[i], metres)
+			}
 			if len(out) != int(ids[i])+1 || len(back) != len(out) {
 				t.Fatal(v, out, back)
 			}
