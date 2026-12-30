@@ -15,9 +15,25 @@ import (
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
+	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
+
+func pinObstacles(t *testing.T, env map[string]string, rows ...string) {
+	t.Helper()
+	data := fmt.Sprintf("obstacles-v1\t1\t%s\t%d\n", clearSHA256, 1+len(rows)) +
+		"coverage\tsurvey-1\tPOLYGON ((17.99 58.99,18.01 58.99,18.01 59.01,17.99 59.01,17.99 58.99))\n"
+	for _, row := range rows {
+		data += row + "\n"
+	}
+	path := filepath.Join(t.TempDir(), "obstacles.tsv")
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env[config.EnvObstaclesFile] = path
+	env[config.EnvObstaclesSHA256] = fmt.Sprintf("%x", sha256.Sum256([]byte(data)))
+}
 
 type parkingReportMap struct {
 	reportMap
@@ -51,10 +67,17 @@ func (m sameWayParking) PedestrianWays(ctx context.Context, load planner.AccessL
 	return planner.PedestrianWayBatch{Load: load, Ways: map[int64]osmpbf.Way{1: w.Way}}, err
 }
 
+type nearBankMap struct{ reportMap }
+
+func (nearBankMap) ZonesInCorridor(context.Context, []corridor.Point, float64) ([]corridor.Zone, error) {
+	return []corridor.Zone{{ID: 8, Latitude: 59.00008, Longitude: 18, TypeID: new(int16(6))}}, nil
+}
+
 // The map and zone store are local doubles. Everything from the release
 // timing document through the files, request, planning and report is real.
 func TestLiveRecommendations(t *testing.T) {
 	plans := reportInputs(t).Planner
+	near := reportInputsWithMap(t, nearBankMap{}).Planner
 	parking := reportInputsWithMap(t, sameWayParking{parkingReportMap{highway: "residential"}}).Planner
 	markedParking := reportInputsWithMap(t, sameWayParking{parkingReportMap{highway: "residential", marked: true}}).Planner
 	markedService := reportInputsWithMap(t, parkingReportMap{highway: "service", marked: true}).Planner
@@ -83,16 +106,18 @@ func TestLiveRecommendations(t *testing.T) {
 		env[key+"_FILE"] = path
 		env[key+"_SHA256"] = fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 	}
-	pinWalk := func(feature string, way int64) {
+	pinWalkAt := func(feature string, way int64, lat string) {
 		t.Helper()
-		pin("TURFGPS_GROUND_SURVEY", fmt.Sprintf("ground-grade-v1\t1\t%s\tEGM2008\n%d\t59\t18\t59.0001\t18\t10\t10\tfield-27\n", clearSHA256, way))
+		pin("TURFGPS_GROUND_SURVEY", fmt.Sprintf("ground-grade-v1\t1\t%s\tEGM2008\n%d\t59\t18\t"+lat+"\t18\t10\t10\tfield-27\n", clearSHA256, way))
 		pin("TURFGPS_WALK_CLEARANCE", fmt.Sprintf("terrain-clearance-v1\t1\t%s\n"+
-			"site\t8\t59.0001\t18\t1\t59\t18\t%s\tnone\tyes\n"+
-			"out\tfield-A\tyes\tyes\tclear\tclear\t1\n%d\t59\t18\t59.0001\t18\tstone\n"+
-			"back\tfield-B\tyes\tyes\tclear\tclear\t1\n%d\t59.0001\t18\t59\t18\tstone\n", clearSHA256, feature, way, way))
+			"site\t8\t"+lat+"\t18\t1\t59\t18\t%s\tnone\tyes\n"+
+			"out\tfield-A\tyes\tyes\tclear\tclear\t1\n%d\t59\t18\t"+lat+"\t18\tstone\n"+
+			"back\tfield-B\tyes\tyes\tclear\tclear\t1\n%d\t"+lat+"\t18\t59\t18\tstone\n", clearSHA256, feature, way, way))
 	}
+	pinWalk := func(feature string, way int64) { pinWalkAt(feature, way, "59.0001") }
 	pinWalk("service-road\tw\t1", 2)
 	const row = "8\t59.0001\t18\t1\t59\t18\tservice-walk\troadside\tfield-27\n"
+	pinObstacles(t, env)
 	header := "stops-v1\t1\t" + clearSHA256 + "\n"
 	pin("TURFGPS_STOP_EVIDENCE", header+row)
 	lookup := lookupOnly(env)
@@ -183,6 +208,12 @@ func TestLiveRecommendations(t *testing.T) {
 	}
 	total(checkCap(capped, walkFirst), 8)
 	before := total(post(h, order, 200), 8)
+	const canal = "barrier\tcanal\tPOLYGON ((17.999 59.00004,18.001 59.00004,18.001 59.00006,17.999 59.00006,17.999 59.00004))"
+	pinObstacles(t, env, canal)
+	if body := post(open(plans), order, 200); strings.Contains(body, `"zone":`) {
+		t.Errorf("walk across water offered: %s", body)
+	}
+	pinObstacles(t, env)
 	v3 := "stops-v3\t1\t" + clearSHA256 + "\n"
 	pin("TURFGPS_STOP_EVIDENCE", v3+row)
 	total(post(open(plans), order, 200), 8)
@@ -240,7 +271,33 @@ func TestLiveRecommendations(t *testing.T) {
 		"ground\tclear\tclear\tconflicts-clear\tknown-surface\tcomplete-compatible\tprofile-2\n" +
 		"way\t73\tarea:highway=service\tsurface=asphalt\n" +
 		"1\t58.999\t17.999\n2\t59.001\t17.999\n3\t59.001\t18.001\n4\t58.999\t18.001\n1\t58.999\t17.999\n"
+	// Keep the target, car, reviewed ground and routing identical. Only
+	// the independent obstacle vectors and crossing evidence change.
+	pinWalkAt("service-road\tw\t1", 2, "59.00008")
+	directRange, err := planner.ParseDirectTolerance("10", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := planner.WithDirectTolerance(directRange)(near); err != nil {
+		t.Fatal(err)
+	}
+	across := strings.Replace(direct, "7\t59\t18", "8\t59.00008\t18", 1)
+	pin("TURFGPS_STOP_EVIDENCE", header+across)
+	driveOnly := total(post(open(near), order, 200), 8)
+	pinObstacles(t, env, canal)
+	if body := post(open(near), order, 200); strings.Contains(body, `"zone":`) {
+		t.Fatalf("clear review overrode canal: %s", body)
+	}
+	pinObstacles(t, env, canal, "crossing\tbridge-1\tcanal\t2\t59\t18\t59.00008\t18")
+	if viaBridge := total(post(open(near), order, 200), 8); viaBridge-driveOnly != (4+2*12+5)*time.Second {
+		t.Fatalf("expected exit, both 12 m traversals and re-entry, got %v over direct", viaBridge-driveOnly)
+	}
+	pinWalk("service-road\tw\t1", 2)
 	pin("TURFGPS_STOP_EVIDENCE", header+row+direct)
+	// The same canal leaves the direct stop on the near bank clear.
+	pinObstacles(t, env, canal)
+	total(post(open(plans), order, 200), 7)
+	pinObstacles(t, env)
 	// With both stops verified, changing only the rank changes the visit.
 	capped = open(&limited)
 	total(checkCap(capped, order), 7)
@@ -254,6 +311,24 @@ func TestLiveRecommendations(t *testing.T) {
 	if got := total(post(open(plans), order, 200), 7); got >= before {
 		t.Fatalf("direct stop charged %v, walk %v", got, before)
 	}
+	pin("TURFGPS_OBSTACLES", "obstacles-v1\t2\t"+clearSHA256+"\t1\ncoverage\told\tPOLYGON ((17 58,19 58,19 60,17 60,17 58))\n")
+	post(open(plans), order, 503)
+	pinObstacles(t, env)
+	env[config.EnvObstaclesSHA256] = strings.Repeat("0", 64)
+	post(open(plans), order, 503)
+	for _, key := range []string{config.EnvObstaclesSHA256, config.EnvObstaclesFile} {
+		delete(env, key)
+		if _, err := newLiveHandler(lookup, cfg, plans); err == nil {
+			t.Fatalf("enabled without %s", key)
+		}
+	}
+	for _, kind := range []string{"unknown", "barrier"} {
+		pinObstacles(t, env, kind+"\tfence\tPOINT (18 59)")
+		if body := post(open(plans), order, 200); strings.Contains(body, `"zone":`) {
+			t.Errorf("direct stop offered despite %s: %s", kind, body)
+		}
+	}
+	pinObstacles(t, env)
 	pin("TURFGPS_STOP_EVIDENCE", strings.Replace(header, "\t1\t", "\t2\t", 1)+row)
 	post(open(plans), order, 503)
 	env["TURFGPS_STOP_EVIDENCE_SHA256"] = strings.Repeat("0", 64)

@@ -18,8 +18,9 @@ import (
 type reportProvider func(context.Context, planner.Request, planner.AccessLoad, *elevation.Stops) (recommendationInputs, error)
 
 type mapEvidence struct {
-	terrain *elevation.Terrain
-	stops   *elevation.Stops
+	terrain   *elevation.Terrain
+	stops     *elevation.Stops
+	obstacles *elevation.Obstacles
 }
 
 func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, stops *config.EvidenceFile, provider reportProvider) (http.Handler, error) {
@@ -30,6 +31,16 @@ func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, stops *
 	clearance, err := config.LoadWalkClearance(lookup)
 	if err != nil {
 		return nil, err
+	}
+	var obstacles *config.EvidenceFile
+	if stops != nil {
+		obstacles, err = config.LoadObstacles(lookup)
+		if err != nil {
+			return nil, err
+		}
+		if obstacles == nil {
+			return nil, errors.New("live recommendations require TURFGPS_OBSTACLES_FILE and TURFGPS_OBSTACLES_SHA256")
+		}
 	}
 	if plans == nil || provider == nil || (survey == nil && clearance == nil && stops == nil) {
 		return newHandler(lookup, httpapi.WithPlanner(plans))
@@ -49,6 +60,10 @@ func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, stops *
 				return nil, err
 			}
 			snapshot.stops = reviews
+			snapshot.obstacles, err = elevation.OpenObstacles(obstacles.Path, obstacles.SHA256, load)
+			if err != nil {
+				return nil, err
+			}
 		}
 		grades, err := openGroundSurvey(survey, load)
 		if err != nil {
@@ -85,6 +100,10 @@ func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, stops *
 		}
 		in.Planner = pinned
 		in.Walks = snapshot.terrain
+		if stops != nil {
+			in.Ground = snapshot.obstacles.CheckGround(in.Ground)
+			in.Walks = snapshot.obstacles.CheckWalks(in.Walks)
+		}
 		in.Checks.Walking.Threshold = threshold
 		return in, nil
 	})
