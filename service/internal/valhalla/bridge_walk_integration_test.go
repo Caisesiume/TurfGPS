@@ -78,7 +78,13 @@ func readBrunnsparksbron(t *testing.T) ([]planner.WalkSpan, string, map[int64]os
 			}
 		}
 	}
-	return spans, fmt.Sprintf("%x", sha256.Sum256(data)), b.ways
+	// Source snapshot documented in testdata/README.md. Changing it
+	// requires checking the independently pinned inset controls again.
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	if digest != "5de875e4739bde9a90528e7fb2f68a019a083a143e876358e7800fdd86c3fb97" {
+		t.Fatalf("unexpected Brunnsparksbron extract %s", digest)
+	}
+	return spans, digest, b.ways
 }
 
 func bridgeVertices(spans []planner.WalkSpan) []planner.Point {
