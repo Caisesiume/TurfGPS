@@ -204,3 +204,82 @@ func TestReviewKeepsInventoryGaps(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestReviewSplitOuter(t *testing.T) {
+	a := newAudit(20)
+	if err := a.link("osm:relation:1", "POLYGON ((0 0, 3 0, 5 0, 5 5, 0 5, 0 0), (1 1, 2 1, 1 2, 1 1))"); err != nil {
+		t.Fatal(err)
+	}
+	r := osmpbf.Relation{ID: 1, Tags: map[string]string{"type": "multipolygon"}, Members: []osmpbf.Member{
+		{Type: osmpbf.MemberWay, Ref: 1, Role: "outer"},
+		{Type: osmpbf.MemberWay, Ref: 4, Role: "inner"},
+		{Type: osmpbf.MemberWay, Ref: 2, Role: "outer"},
+		{Type: osmpbf.MemberWay, Ref: 3, Role: "outer"},
+	}}
+	if err := a.Relation(r); err != nil {
+		t.Fatal(err)
+	}
+	a.phase = collectNodes
+	for i, refs := range [][]int64{{1, 5}, {1, 2, 3}, {3, 4, 5}, {6, 7, 8, 6}} {
+		if err := a.Way(osmpbf.Way{ID: int64(i + 1), Nodes: refs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.phase = emit
+	for i, xy := range [][2]float64{{0, 0}, {3, 0}, {5, 0}, {5, 5}, {0, 5}, {1, 1}, {2, 1}, {1, 2}} {
+		if err := a.Node(osmpbf.Node{ID: int64(i + 1), Longitude: xy[0], Latitude: xy[1]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := a.compare(a.links[0]); got != "match" {
+		t.Fatal(got)
+	}
+	// Distinct IDs with identical coordinates must never close a gap.
+	a.nodes[9] = a.nodes[3]
+	a.nodes[10] = a.nodes[1]
+	for _, tc := range []struct {
+		name string
+		way  int64
+		refs []int64
+		want string
+	}{
+		{"missing way", 2, nil, "unresolved missing outer way"},
+		{"missing node", 2, []int64{1, 11, 3}, "unresolved missing node"},
+		{"short", 2, []int64{1}, "unresolved invalid"},
+		{"closed member", 1, []int64{1, 5, 1}, "unresolved invalid"},
+		{"disconnected", 2, []int64{10, 2, 9}, "unresolved conflicting"},
+		{"open", 2, []int64{1, 2}, "mismatch incomplete"},
+		{"fork", 3, []int64{3, 1, 5}, "mismatch edge"},
+		{"backtrack", 3, []int64{3, 4, 3, 4, 5}, "unresolved repeated"},
+		{"shortcut", 2, []int64{1, 3}, "mismatch edge"},
+		{"reversed hole", 4, []int64{6, 8, 7, 6}, "mismatch vertex 2 on inner way"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := a.ways[tc.way]
+			a.ways[tc.way] = tc.refs
+			got := a.compare(a.links[0])
+			a.ways[tc.way] = old
+			if !strings.HasPrefix(got, tc.want) {
+				t.Fatalf("got %q, want prefix %q", got, tc.want)
+			}
+		})
+	}
+	a.nodes[2].X += 0.0000001
+	if got := a.compare(a.links[0]); got != "mismatch node 2 on outer way 2" {
+		t.Fatal(got)
+	}
+	for _, conflict := range []bool{true, false} {
+		b := newAudit(20)
+		b.relations[1] = nil
+		r.ConflictingTags = conflict
+		if !conflict {
+			r.Members = append(r.Members, r.Members[0])
+		}
+		if err := b.Relation(r); err != nil {
+			t.Fatal(err)
+		}
+		if b.relations[1].problem == "" {
+			t.Fatalf("accepted conflicting tags or repeated member (conflict=%v)", conflict)
+		}
+	}
+}

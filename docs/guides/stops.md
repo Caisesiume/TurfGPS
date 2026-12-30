@@ -249,12 +249,19 @@ GOPROXY=off go run ./cmd/turfgps obstacle-inventory -expected-sha256 "$PBF_SHA25
 
 Links bypass candidate tag selection. Compare node points and way lines
 or single-ring polygons in exact decoded XY order, including closure by
-node ID for rings. No reversal, rotation, rounding or simplification is
-allowed. A multipolygon requires one closed outer way and one closed
-way per hole in inner member order. Split rings, nested relations,
-conflicting tags on relations, repeated members, missing dependencies
-and unsupported roles cannot match. Duplicate linked objects or dependencies
-abort the audit. In addition to the inventory dependency limit, the same
+node ID for rings. For a multipolygon with one outer way, preserve its
+start and direction. Each hole still requires one closed way in inner
+member order, with its original start and direction.
+
+Several open outer ways may form one simple ring. Match every consecutive
+node pair to exactly one review edge and vice versa. Member order, ring
+start and traversal direction may vary for this split outer only. Joins
+require identical node IDs. Equal coordinates alone cannot join ways.
+Reject forks, gaps, disconnected cycles, repeated vertices except closure,
+and repeated edges. Never round or simplify. Nested relations, conflicting
+relation tags, repeated members, missing dependencies and unsupported
+roles cannot match. Duplicate linked objects or dependencies abort the audit.
+In addition to the inventory dependency limit, the same
 `-max-refs` value independently caps retained relation member and way node
 references combined, counting repeated references.
 
