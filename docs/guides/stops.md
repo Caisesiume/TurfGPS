@@ -283,3 +283,59 @@ with one across the example stream. The latter must never go direct, even
 with the crossing row. Check that changing the way or shortening the span
 loses the crossing and that an unknown or uncovered endpoint gap blocks
 the walk. Missing or mismatched evidence must never yield a direct stop.
+
+### Check a planned direct link or walk offline
+
+Run once per candidate from `service/`. Use the publication ID and PBF
+digest recorded independently of the files. First run the linked inventory
+audit above to check source geometry. The preflight compares publications
+and reviewed evidence. It does not read the PBF, call a router or decide
+eligibility.
+
+```sh
+GOPROXY=off go run ./cmd/coverage-preflight \
+  -load-id "$LOAD_ID" -expected-sha256 "$PBF_SHA256" \
+  -stops stops.tsv -stops-sha256 "$STOPS_SHA256" \
+  -survey grades.tsv -survey-sha256 "$SURVEY_SHA256" \
+  -clearance clearance.tsv -clearance-sha256 "$CLEARANCE_SHA256" \
+  -obstacles obstacles.tsv -obstacles-sha256 "$OBSTACLES_SHA256" < plan.tsv
+```
+
+Use literal tabs and LF or CRLF in the plan (4 MiB maximum). This
+**synthetic control** probes two vertices of Bremen pond way 11560561.
+Load, site and way IDs are placeholders. The segment represents neither
+a real walk nor a reviewed stop.
+
+```text
+walk	1	b53c65d27317d7f6743c0ee8a414f544ec4ca79be4c3a4b322fed60af0006576
+site	1	53.1582896	8.6672971	1	53.158209	8.6668577	service-road	w	1	unknown
+1	53.158209	8.6668577	53.1582896	8.6672971
+```
+
+Use the [clearance site row](clearance.md) without its final drivability
+field. Copy exact stop and target coordinates, feature and restriction
+from the plan. For `walk`, supply 1–4,096 contiguous outbound spans,
+including endpoint extensions, in traversal order. Each row holds way ID,
+from latitude, from longitude, to latitude and to longitude. Use the same
+round-trip decimals as clearance. For `direct`, end after the site row.
+
+Omit both flags for an unavailable layer. A direct link needs its stop
+ground profile. A walk needs the exact two-direction clearance and directed
+survey grades. Supplying stops also checks the walk site against the stop
+publication. Both modes check obstacles independently, even without terrain.
+A supplied invalid file, wrong pin or changed publication aborts without a
+report. Preserve the plan, pins and JSON together.
+
+Findings return a nonzero exit. Span numbers start at one in outbound
+order, direction steps in their own traversal order. An unresolved obstacle
+can mean insufficient coverage, ambiguous contact or unknown geometry.
+Inspect the source at the reported segment. A vector block contradicting
+a clear review requires reconciliation. An empty findings list establishes
+neither source completeness, acceptable gradient, access nor permission.
+
+For the Bremen control, the local sample obstacle file with SHA-256
+`6aa4ab759d42dd87ca38b1e04aaead8185613e5fef55d0c03074d30ee508306f`
+has **synthetic coverage**. With only this file, expect no exact clearance,
+a missing grade and a blocked first span. The linked audit matches the
+pond geometry, while the coverage row remains unlinked. Never publish
+this control as evidence.
