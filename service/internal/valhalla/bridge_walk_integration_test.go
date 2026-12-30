@@ -41,7 +41,7 @@ func (b bridgeExtract) Way(w osmpbf.Way) error {
 	return nil
 }
 
-func readBrunnsparksbron(t *testing.T) ([]planner.WalkSpan, string) {
+func readBrunnsparksbron(t *testing.T) ([]planner.WalkSpan, string, map[int64]osmpbf.Way) {
 	t.Helper()
 	data, err := os.ReadFile("testdata/goteborg-inom-vallgraven.osm.pbf")
 	if err != nil {
@@ -78,7 +78,7 @@ func readBrunnsparksbron(t *testing.T) ([]planner.WalkSpan, string) {
 			}
 		}
 	}
-	return spans, fmt.Sprintf("%x", sha256.Sum256(data))
+	return spans, fmt.Sprintf("%x", sha256.Sum256(data)), b.ways
 }
 
 func bridgeVertices(spans []planner.WalkSpan) []planner.Point {
@@ -90,7 +90,7 @@ func bridgeVertices(spans []planner.WalkSpan) []planner.Point {
 }
 
 func TestBrunnsparksbronFixture(t *testing.T) {
-	out, _ := readBrunnsparksbron(t)
+	out, _, _ := readBrunnsparksbron(t)
 	vertices := bridgeVertices(out)
 	decoded, err := decodeShape(encodeShape(vertices))
 	if err != nil || !slices.EqualFunc(decoded, vertices, bridgeVertex) {
@@ -122,7 +122,7 @@ func (r outboundOnlyBridge) PedestrianPath(_ context.Context, from, to planner.P
 
 // Valhalla 3.9.1, CI 52801448131 (#546). Raw traces miss the approaches.
 func TestBrunnsparksbronRoundTrip(t *testing.T) {
-	want, sha := readBrunnsparksbron(t)
+	want, sha, _ := readBrunnsparksbron(t)
 	ctx := t.Context()
 	c, err := New(engineUnderTest(t), 30*time.Second)
 	if err != nil {
@@ -152,9 +152,10 @@ func TestBrunnsparksbronRoundTrip(t *testing.T) {
 	})
 	t.Run("one span on each approach", func(t *testing.T) {
 		inset := want[2:5]
-		spans := checkCrossing(t, c, store, load, inset, inset)
+		trip, spans := checkCrossing(t, c, store, load, inset, inset)
 		if !t.Failed() {
 			measureTracedInset(t, store, load, spans)
+			checkBridgeProfile(t, load, trip, store, spans[:len(inset)])
 		}
 	})
 	// Kungsgatan is independently exercised by TestPedestrianPathOnPinnedTiles.
@@ -171,7 +172,7 @@ func TestBrunnsparksbronRoundTrip(t *testing.T) {
 	})
 }
 
-func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load planner.AccessLoad, request, mapped []planner.WalkSpan) []planner.WalkSpan {
+func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load planner.AccessLoad, request, mapped []planner.WalkSpan) (planner.WalkTrace, []planner.WalkSpan) {
 	t.Helper()
 	from, to := request[0].From, request[len(request)-1].To
 	vertices := bridgeVertices(mapped)
@@ -226,7 +227,7 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 		slices.Reverse(ids)
 	}
 	if t.Failed() {
-		return nil
+		return planner.WalkTrace{}, nil
 	}
 	trip, err := planner.TraceWalk(t.Context(), c, store, load, from, to)
 	if len(request) != len(mapped) {
@@ -238,7 +239,7 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, ErrWaysUnnamed) || !reflect.DeepEqual(trip, planner.WalkTrace{}) {
 			t.Fatalf("full crossing should be refused: %+v, %v", trip, err)
 		}
-		return nil
+		return planner.WalkTrace{}, nil
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +267,7 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 		t.Fatalf("directed spans %v, want %v; ways %v", got, spans, trip.Ways)
 	}
 	t.Logf("TraceWalk directed spans %v; published ways %+v", got, trip.Ways)
-	return got
+	return trip, got
 }
 
 func bridgeVertex(a, b planner.Point) bool {
