@@ -16,9 +16,9 @@ type warnedParkingGraph struct {
 	// All proven legal car transitions, including those past marked
 	// barriers. Only the clear subset can establish parking reachability.
 	legalTurns map[parkingTurnState][]parkingTurnState
-	// Actual no-stop states proved marked or reachable only across a marking.
-	// A merely precautionary charge in base.roads does not qualify.
-	stretch []parkingTurnState
+	origins    warnedOrigins
+	// A non-nil inventory lists every marked node in the graph.
+	markedBarriers map[int64]bool
 }
 
 type parkingTurnState struct {
@@ -27,8 +27,8 @@ type parkingTurnState struct {
 }
 
 type warnedParkingPart struct {
-	unmarked bool
-	within   []StopFeature // whole atom inside each listed parking outline
+	marked, unmarked bool          // both false means unknown
+	within           []StopFeature // whole atom inside each listed parking outline
 }
 
 func (g warnedParkingGraph) atom(b warnedInterval) bool {
@@ -50,19 +50,48 @@ func (g warnedParkingGraph) adjacent(a, b warnedInterval) bool {
 // followsTurns checks one continuous drive through all stops. A stop
 // does not reset a via-way restriction or bridge a gap in the partition.
 func (g warnedParkingGraph) followsTurns(legs []warnedTraversal) bool {
+	if g.markedBarriers == nil {
+		return false
+	}
 	var prev parkingTurnState
 	for _, leg := range legs {
 		if !leg.complete || leg.load != g.load || len(leg.roads) == 0 || len(leg.turns) != len(leg.roads) {
 			return false
 		}
+		// Match partitionWarnedDrive: count the initial node and every
+		// arrival, including a stop seam only on its incoming leg.
+		gates := leg.gates
+		visit := func(node int64) bool {
+			if !g.markedBarriers[node] {
+				return true
+			}
+			if len(gates) == 0 || gates[0] != node {
+				return false
+			}
+			gates = gates[1:]
+			return true
+		}
 		for i, next := range leg.turns {
 			if next.part != leg.roads[i] || next.history <= 0 || !g.atom(next.part) {
 				return false
 			}
-			if prev.history != 0 && (!g.adjacent(prev.part, next.part) || !slices.Contains(g.legalTurns[prev], next)) {
+			if prev.history != 0 {
+				if !g.adjacent(prev.part, next.part) || !slices.Contains(g.legalTurns[prev], next) ||
+					(g.crossesBarrier(prev.part) && slices.Contains(g.clearTurns[prev], next)) {
+					return false
+				}
+			}
+			p := next.part
+			if prev.history == 0 && p.lo == 0 && !visit(p.arc.from) {
+				return false
+			}
+			if p.hi == g.lastCut[p.arc] && !visit(p.arc.to) {
 				return false
 			}
 			prev = next
+		}
+		if len(gates) != 0 {
+			return false
 		}
 	}
 	return true
@@ -71,19 +100,7 @@ func (g warnedParkingGraph) followsTurns(legs []warnedTraversal) bool {
 // allowed returns only the parking exception for ONE leg. Supply only
 // areas establishing system stops at that leg's endpoints. Never exempt
 // gate passages or use the result for a different leg or publication.
-func (g warnedParkingGraph) allowed(base warnedTraversal, areas []StopFeature) map[warnedInterval]bool {
-	// Validate the full comparison with the same checks as the count proof.
-	if !g.complete || g.load != base.load || !withinWarnedBound(base, []warnedTraversal{base}) {
-		return nil
-	}
-	for _, state := range g.stretch {
-		p := state.part
-		if state.history <= 0 || !g.atom(p) || !slices.ContainsFunc(base.roads, func(r warnedInterval) bool {
-			return r.arc == p.arc && r.lo <= p.lo && p.hi <= r.hi && r.hi <= g.lastCut[r.arc]
-		}) {
-			return nil
-		}
-	}
+func (g warnedParkingGraph) allowed(seeds []parkingTurnState, areas []StopFeature) map[warnedInterval]bool {
 	allowed := make(map[warnedInterval]bool)
 	for _, area := range areas {
 		if !area.identified() || area.Kind != MappedParking || area.OSMType == "n" ||
@@ -93,14 +110,14 @@ func (g warnedParkingGraph) allowed(base warnedTraversal, areas []StopFeature) m
 		// Intersect with this outline at every step. Unioning outlines
 		// before the search would let an overlap bypass an interior gate.
 		seen := make(map[parkingTurnState]bool)
-		queue := slices.Clone(g.stretch)
+		queue := slices.Clone(seeds)
 		for len(queue) > 0 {
 			at := queue[0]
 			queue = queue[1:]
 			for _, next := range g.clearTurns[at] {
 				p := g.parts[next.part]
 				if seen[next] || !slices.Contains(g.legalTurns[at], next) ||
-					!p.unmarked || next.history <= 0 || !g.atom(next.part) ||
+					!p.unmarked || g.crossesBarrier(at.part) || next.history <= 0 || !g.knownPart(next.part) ||
 					!g.adjacent(at.part, next.part) || !slices.Contains(p.within, area) {
 					continue
 				}

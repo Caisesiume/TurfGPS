@@ -23,17 +23,19 @@ func TestWarnedParking(t *testing.T) {
 	// entrance reaches only the first few metres before an internal gate.
 	state := func(p warnedInterval) parkingTurnState { return parkingTurnState{p, 1} }
 	g := warnedParkingGraph{
-		stretch: []parkingTurnState{state(stretch)},
-		load:    load, complete: true,
+
+		load: load, complete: true, markedBarriers: map[int64]bool{2: true},
 		parts: map[warnedInterval]warnedParkingPart{
-			x: {true, []StopFeature{X}}, link: {true, []StopFeature{X, Y}},
-			y: {true, []StopFeature{Y, Z}}, entry: {true, []StopFeature{Y}},
-			before: {true, []StopFeature{Y}}, z: {true, []StopFeature{Z}},
+			stretch: {marked: true}, public: {unmarked: true},
+			x: {unmarked: true, within: []StopFeature{X}}, link: {unmarked: true, within: []StopFeature{X, Y}},
+			y: {unmarked: true, within: []StopFeature{Y, Z}}, entry: {unmarked: true, within: []StopFeature{Y}},
+			before: {unmarked: true, within: []StopFeature{Y}}, z: {unmarked: true, within: []StopFeature{Z}},
 		},
 		clearTurns: map[parkingTurnState][]parkingTurnState{
 			state(public): {state(before)}, state(before): {state(y)}, state(stretch): {state(x), state(entry), state(z)}, state(x): {state(link)}, state(link): {state(y)},
 		},
 	}
+	base.turns = []parkingTurnState{state(stretch)}
 	g.legalTurns = maps.Clone(g.clearTurns)
 	g.lastCut = map[warnedArc]int{}
 	for _, p := range []warnedInterval{public, stretch, x, link, y, entry, z, before} {
@@ -41,7 +43,7 @@ func TestWarnedParking(t *testing.T) {
 	}
 	check := func(name string, areas []StopFeature, want ...warnedInterval) {
 		t.Helper()
-		got := g.allowed(base, areas)
+		got := g.allowed(g.parkingSeeds(base), areas)
 		if len(got) != len(want) {
 			t.Fatalf("%s: allowed %v, want %v", name, got, want)
 		}
@@ -67,18 +69,18 @@ func TestWarnedParking(t *testing.T) {
 	g.clearTurns[state(entry)] = []parkingTurnState{state(y)}
 	g.legalTurns[state(entry)] = []parkingTurnState{state(y)}
 	check("open Y", []StopFeature{Y}, entry, y)
-	g.parts[entry] = warnedParkingPart{false, []StopFeature{Y}}
+	g.parts[entry] = warnedParkingPart{marked: true, within: []StopFeature{Y}}
 	check("AC15 marked entrance", []StopFeature{Y})
-	g.parts[y] = warnedParkingPart{true, []StopFeature{Y, X}}
+	g.parts[y] = warnedParkingPart{unmarked: true, within: []StopFeature{Y, X}}
 	check("AC16 outer X reaches nested stop", []StopFeature{X, Y}, x, link, y)
 	g.lastCut[stretch.arc] = 2
 	check("turn before reaching junction", []StopFeature{X})
 	g.lastCut[stretch.arc] = 1
-	g.stretch = nil
+	g.parts[stretch] = warnedParkingPart{}
 	check("unproven stretch", []StopFeature{X})
-	g.stretch = []parkingTurnState{state(public)}
+	g.parts[public] = warnedParkingPart{marked: true}
 	check("off baseline", []StopFeature{Y})
-	g.stretch = []parkingTurnState{state(stretch)}
+	g.parts[stretch] = warnedParkingPart{marked: true}
 	g.load.ID++
 	check("different publication", []StopFeature{X})
 }

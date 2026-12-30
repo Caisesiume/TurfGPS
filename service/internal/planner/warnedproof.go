@@ -1,7 +1,5 @@
 package planner
 
-import "slices"
-
 // The planner supplies both states from the same verified user start.
 // Different first atoms may establish different restriction histories.
 type warnedStart struct {
@@ -30,16 +28,12 @@ type warnedProofStop struct {
 // Supply every part as an atom on the common partition, conservatively
 // charging even public travel. This proof neither chooses a route nor grants a warning.
 func (g warnedParkingGraph) provesBound(start warnedStart, base warnedTraversal, stops []warnedProofStop, drives []warnedTraversal) bool {
-	if len(stops) == 0 || len(drives) != len(stops)+1 || !g.complete ||
-		!g.followsTurns([]warnedTraversal{base}) || !g.followsTurns(drives) ||
+	if len(stops) == 0 || len(drives) != len(stops)+1 ||
+		!g.validComparison(base) || !g.followsTurns(drives) ||
 		start.load != g.load || start.comparison != base.turns[0] || start.proposed != drives[0].turns[0] {
 		return false
 	}
-	for _, seed := range g.stretch {
-		if !slices.Contains(base.turns, seed) {
-			return false
-		}
-	}
+	seeds := g.comparisonSeeds(base)
 	for i, stop := range stops {
 		in := drives[i].turns
 		j := stop.join
@@ -57,10 +51,7 @@ func (g warnedParkingGraph) provesBound(start warnedStart, base warnedTraversal,
 			areas = append(areas, stop.position.Feature)
 			areas = append(areas, stop.join.otherAreas...)
 		}
-		allowed := g.allowed(base, areas)
-		if allowed == nil {
-			return false
-		}
+		allowed := g.allowed(seeds, areas)
 
 		// Preserve every gate and the original evidence for later comparisons.
 		charged[i] = warnedTraversal{load: drive.load, complete: drive.complete, gates: drive.gates}

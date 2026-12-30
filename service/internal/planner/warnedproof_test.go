@@ -27,7 +27,8 @@ func TestWarnedProof(t *testing.T) {
 	x, backX := road(3, 3, 4, X), road(4, 4, 3, X)
 	y, backY := road(5, 4, 5, Y), road(6, 5, 4, Y)
 	direct, z, backZ := road(11, 3, 4, Z), road(7, 4, 6, Z), road(8, 6, 3, Z)
-	g.stretch = []parkingTurnState{state(site)}
+	legal(state(public), state(site))
+	g.markedBarriers = map[int64]bool{2: true}
 	connect(site, x)
 	connect(x, backX)
 	connect(x, y)
@@ -67,7 +68,22 @@ func TestWarnedProof(t *testing.T) {
 	}
 	arrive, leave := gated(site, x), leg(backX)
 	one := []warnedProofStop{sx}
+	check("no evidence site is behind a marking", false, one, arrive, leave)
+	g.parts[site] = warnedParkingPart{marked: true}
+	check("marked comparison without public origins", true, one, arrive, leave)
+	g.parts[site] = warnedParkingPart{unmarked: true}
+	g.origins = warnedOrigins{load, true, []parkingTurnState{state(public)}}
 	check("AC13 X", true, one, arrive, leave)
+	base.gates = []int64{2, 3}
+	arrive.gates = []int64{2, 3}
+	leave.gates = []int64{3}
+	check("reported gate at clear parking turn", false, one, arrive, leave)
+	leave.gates = nil
+	check("unmapped gate on both approaches", false, one, arrive, leave)
+	arrive.gates = []int64{2}
+	check("extra comparison gate", false, one, arrive, leave)
+	base.gates = []int64{2}
+	check("missing proposed gate", false, one, leg(site, x), leave)
 	foreign := sx
 	foreign.position.DrivingWayID = 999
 	check("foreign stop road", false, []warnedProofStop{foreign}, arrive, leave)
@@ -124,10 +140,13 @@ func TestWarnedProof(t *testing.T) {
 	missing.turns = nil
 	check("missing exempt state", false, one, arrive, missing)
 	check("empty middle drive", false, both, arrive, leg(), leg(backX))
+	fromX, fromZ := g.legalTurns[state(x)], g.legalTurns[state(z)]
 	legal(state(x), state(backZ))
 	check("disjoint seam despite graph entry", false, both, arrive, leg(backZ), leg(x, backX))
+	g.legalTurns[state(x)] = fromX
 	legal(state(z), state(direct))
 	check("disjoint order inside drive", false, both, arrive, leg(z, direct, z), leg(backZ))
+	g.legalTurns[state(z)] = fromZ
 	base.turns[0].history = 2
 	start.comparison = base.turns[0]
 	check("stretch history absent from comparison", false, one, arrive, leave)
@@ -165,22 +184,32 @@ func TestWarnedProof(t *testing.T) {
 		t.Helper()
 		check(name, want, []warnedProofStop{toY, sy, returnX}, arrive, leg(y), leg(backY), leave)
 	}
-	before := road(9, 2, 4, Y)
-	connect(public, before)
+	approach, before := road(13, 10, 1), road(9, 1, 4, Y)
+	connect(approach, public)
+	connect(approach, before)
+	g.origins.states = []parkingTurnState{state(approach)}
+	base = gated(approach, public, site)
+	start.comparison = state(approach)
 	connect(before, y)
 	sandwich("AC15 public approach", false)
-	entry := road(10, 3, 4, Y)
+	base = gated(site)
+	start.comparison = state(site)
+	entry, inside := road(10, 3, 7, Y), road(14, 7, 4, Y)
 	connect(site, entry)
+	connect(inside, y)
+	g.markedBarriers[7] = true
+	legal(state(entry), state(inside))
 	sandwich("AC17 interior gate blocks entry to y", false)
-	connect(entry, y)
+	delete(g.markedBarriers, 7)
+	g.clearTurns[state(entry)] = []parkingTurnState{state(inside)}
 	sandwich("AC17 clear entrance permits shortcut via X", true)
 	check("AC17 first arrival reused on return", false, []warnedProofStop{toY, sy, sx}, arrive, leg(y), leg(backY), leave)
 	delete(g.legalTurns, state(entry))
 	sandwich("AC17 clear alternate entrance lacks legal turn", false)
-	legal(parkingTurnState{entry, 2}, state(y))
+	legal(parkingTurnState{entry, 2}, state(inside))
 	sandwich("AC17 alternate entrance wrong history", false)
-	legal(state(entry), state(y))
-	g.parts[entry] = warnedParkingPart{within: []StopFeature{Y}}
+	legal(state(entry), state(inside))
+	g.parts[entry] = warnedParkingPart{marked: true, within: []StopFeature{Y}}
 	sandwich("AC15 marked entrance", false)
 
 	nested := sy
@@ -193,16 +222,34 @@ func TestWarnedProof(t *testing.T) {
 
 	// The gate at node 2 is counted on both drives. Its legal transition
 	// is deliberately absent from the clear parking graph.
-	legal(state(public), state(site))
 	base = gated(public, site)
 	start = warnedStart{load, state(public), state(public)}
 	check("legal marked crossing", true, one, gated(public, site, x), leave)
+	seam := []warnedProofStop{stop(public, site, StopFeature{Kind: MappedServiceRoad, OSMType: "w", OSMID: 1, Restriction: NoRestrictionRecorded})}
+	check("gate at stop counted on arrival", true, seam, gated(public), leg(site))
+	g.clearTurns[state(public)] = []parkingTurnState{state(site)}
+	check("seam gate contradicts clear turn", false, seam, gated(public), leg(site))
+	delete(g.clearTurns, state(public))
+	check("missing seam gate", false, seam, leg(public), leg(site))
+	check("misplaced seam gate", false, seam, leg(public), gated(site))
+	g.markedBarriers[1] = true
+	base.gates = []int64{1, 2}
+	ordered := gated(public)
+	ordered.gates = []int64{1, 2}
+	check("start and seam gates", true, seam, ordered, leg(site))
+	ordered.gates = []int64{2, 1}
+	check("reordered proposed gates", false, seam, ordered, leg(site))
+	base.gates = []int64{2, 1}
+	check("both drives reorder gates", false, seam, ordered, leg(site))
+	delete(g.markedBarriers, 1)
+	base.gates = []int64{2}
 	base.turns[0].history = 2
 	legal(base.turns[0], state(site))
 	check("unverified comparison start with legal continuation", false, one, gated(public, site, x), leave)
 	base.turns[0] = state(public)
 	out := road(12, 2, 1)
 	base = gated(out, public, site)
+	base.gates = []int64{2, 2}
 	base.turns[0].history = 2
 	legal(base.turns[0], state(public))
 	start = warnedStart{load, parkingTurnState{out, 2}, state(site)}
@@ -214,6 +261,7 @@ func TestWarnedProof(t *testing.T) {
 	middle.lo, middle.hi = 1, 2
 	last.lo, last.hi = 2, 3
 	g.lastCut[site.arc] = 3
+	g.parts[middle], g.parts[last] = g.parts[first], g.parts[first]
 	legal(state(first), state(middle))
 	legal(state(middle), state(last))
 	legal(state(first), state(last))
