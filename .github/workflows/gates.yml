@@ -269,8 +269,83 @@ jobs:
           pkgs=(./internal/zonestore ./internal/syncstore ./internal/accessload ./internal/accessstore)
           psql -v ON_ERROR_STOP=1 -q -d postgres -c "CREATE DATABASE \"$db\" TEMPLATE template0"
           trap 'psql -q -d postgres -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)"' EXIT
+          test -s migrations/0016_parking_area.sql
           find migrations -maxdepth 1 -type f -name '[0-9]*.sql' ! -name '*.verify.sql' ! -name '*.down.sql' | sort |
             while IFS= read -r f; do
+              if [[ "$f" == migrations/0016_parking_area.sql ]]; then
+                # Keep the legacy snapshot across both commits. Reapply with
+                # real rows so the audit and trigger preservation are exercised.
+                psql -X -v ON_ERROR_STOP=1 -d "$db" <<'SQL'
+          SELECT table_name,column_name,udt_name,is_nullable FROM information_schema.columns
+            WHERE table_schema='public' AND table_name IN ('parking_area','parking_publication','access_area','osm_extract_load');
+          SELECT pg_get_constraintdef(oid) FROM pg_constraint
+            WHERE conrelid IN ('public.access_area'::regclass,'public.osm_extract_load'::regclass);
+          SELECT pg_get_triggerdef(oid) FROM pg_trigger
+            WHERE tgrelid IN ('public.access_area'::regclass,'public.osm_extract_load'::regclass);
+          INSERT INTO public.osm_extract_load
+            (extract_sha256,way_features,way_rows,barrier_features,barrier_rows,barrier_way_rows,
+             way_exit_rows,area_features,area_rows,current,classification_revision,site_member_rows)
+          VALUES (repeat('e',64),0,0,0,0,0,0,1,1,true,'RD-088',0);
+          INSERT INTO public.access_area(osm_type,osm_id,access,geom,parking_restricted,parking_outline)
+          SELECT 'r',300,'customers',shape,true,shape FROM
+            (SELECT ST_Multi(ST_MakeEnvelope(10,60,11,61,4326))::geography AS shape) s;
+          CREATE TEMP TABLE old_load AS SELECT * FROM public.osm_extract_load WHERE current;
+          CREATE TEMP TABLE old_notice AS SELECT * FROM public.access_area WHERE osm_id=300;
+          \i migrations/0016_parking_area.sql
+          DO $$
+          BEGIN
+            SET CONSTRAINTS ALL IMMEDIATE;
+            IF EXISTS (SELECT FROM public.parking_area) OR EXISTS (SELECT FROM public.parking_publication) THEN
+              RAISE EXCEPTION '0016 backfilled legacy parking evidence';
+            END IF;
+          END $$;
+          BEGIN;
+          INSERT INTO public.parking_area
+            SELECT id,'w',300,ST_Multi(ST_MakeEnvelope(12,60,13,61,4326)) FROM old_load;
+          INSERT INTO public.parking_publication SELECT id,1 FROM old_load;
+          COMMIT;
+          \i migrations/0016_parking_area.sql
+          \i migrations/0016_parking_area.verify.sql
+          DO $$
+          BEGIN
+            SET CONSTRAINTS ALL IMMEDIATE;
+            IF NOT EXISTS (SELECT FROM public.parking_area a JOIN public.parking_publication p USING (load_id)
+                            JOIN old_load l ON l.id=a.load_id WHERE p.area_rows=1 AND a.osm_type='w' AND a.osm_id=300
+                              AND ST_Equals(a.geom,ST_MakeEnvelope(12,60,13,61,4326)))
+               OR EXISTS (SELECT * FROM old_load EXCEPT SELECT * FROM public.osm_extract_load)
+               OR EXISTS (SELECT * FROM old_notice EXCEPT SELECT * FROM public.access_area) THEN
+              RAISE EXCEPTION '0016 reapply or verify changed sealed outlines, load or notices';
+            END IF;
+          END $$;
+          -- Same trigger and function OID, but an ineffective body. The
+          -- shifted outline still agrees with the seal's row count.
+          CREATE OR REPLACE FUNCTION public.invalidate_parking_publication()
+          RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
+          AS $$ BEGIN RETURN NULL; END $$;
+          UPDATE public.parking_area SET geom=ST_Translate(geom,1,0);
+          DO $$
+          BEGIN
+            SET CONSTRAINTS ALL IMMEDIATE;
+            IF NOT EXISTS (SELECT FROM public.parking_area a JOIN public.parking_publication p USING (load_id)
+                            WHERE p.area_rows=1 AND ST_Equals(a.geom,ST_MakeEnvelope(13,60,14,61,4326))) THEN
+              RAISE EXCEPTION 'drift fixture failed to retain a stale seal';
+            END IF;
+          END $$;
+          \i migrations/0016_parking_area.sql
+          DO $$
+          BEGIN
+            SET CONSTRAINTS ALL IMMEDIATE;
+            IF EXISTS (SELECT FROM public.parking_publication) THEN
+              RAISE EXCEPTION 'reapply trusted a stale seal after function body drift';
+            END IF;
+          END $$;
+          \i migrations/0016_parking_area.verify.sql
+          DELETE FROM public.parking_area;
+          DELETE FROM public.access_area WHERE osm_id=300;
+          DELETE FROM public.osm_extract_load WHERE id IN (SELECT id FROM old_load);
+          SQL
+                continue
+              fi
               if [[ "$f" == migrations/0014_parking_nodes.sql ]]; then
                 # Upgrade a published way twice without turning unknown parking into checked absence.
                 verify=migrations/0014_parking_nodes.verify.sql
@@ -355,6 +430,80 @@ jobs:
             go test -tags postgis -race -count=1 -v ./cmd/turfgps -run "^($(IFS='|'; echo "${root[*]}"))\$" 2>&1 | tee -a "$log"
           for t in "${root[@]}"; do grep -q -- "--- PASS: $t " "$log" || { echo "::error::$t did not pass against the migrated schema"; exit 1; }; done
           if grep -q -- '--- SKIP' "$log"; then echo '::error::a test skipped against the migrated schema, so it measured nothing'; exit 1; fi
+
+      - name: Rehearse populated parking downgrade and guarded full-file reload
+        run: |
+          db=turfgps_parking_downgrade
+          psql -X -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE \"$db\" TEMPLATE template0"
+          trap 'psql -X -d postgres -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)"' EXIT
+          sql=(psql -X -v ON_ERROR_STOP=1 -d "$db")
+          find migrations -maxdepth 1 -type f -name '[0-9]*.sql' ! -name '*.verify.sql' ! -name '*.down.sql' | sort |
+            while IFS= read -r f; do "${sql[@]}" -q -f "$f"; done
+          extract="$PWD/service/internal/valhalla/testdata/goteborg-inom-vallgraven.osm.pbf"
+          digest=$(sha256sum "$extract" | cut -d' ' -f1)
+          reload_parking_fixture() (
+            cd service
+            export TURFGPS_DATABASE_URL="postgres://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/$db?sslmode=disable"
+            export TURFGPS_ACCESS_SKIP_MARGIN=0 TURFGPS_ACCESS_SKIP_MARGIN_ORIGIN='CI reload of the identical fixture'
+            go run ./cmd/turfgps load-access-markings -extract "$extract"
+          )
+          reload_parking_fixture
+          "${sql[@]}" -v digest="$digest" <<'SQL'
+          CREATE TABLE before_downgrade AS
+            SELECT l.id, l.extract_sha256, p.area_rows, a.osm_type, a.osm_id, ST_AsEWKB(a.geom) AS outline
+            FROM public.osm_extract_load l JOIN public.parking_publication p ON p.load_id=l.id
+            JOIN public.parking_area a ON a.load_id=l.id
+            WHERE l.current AND l.extract_sha256=:'digest' AND l.classification_revision='RD-088'
+              AND l.site_member_rows=(SELECT count(*) FROM public.access_site_member);
+          DO $$
+          BEGIN
+            SET CONSTRAINTS ALL IMMEDIATE;
+            IF NOT EXISTS (SELECT FROM before_downgrade WHERE area_rows=(SELECT count(*) FROM before_downgrade)) THEN
+              RAISE EXCEPTION 'expected a nonempty sealed full-file publication';
+            END IF;
+          END $$;
+          \i migrations/0016_parking_area.down.sql
+          DO $$
+          BEGIN
+            SET CONSTRAINTS ALL IMMEDIATE;
+            IF to_regclass('public.parking_area') IS NOT NULL OR to_regclass('public.parking_publication') IS NOT NULL
+               OR to_regprocedure('public.invalidate_parking_publication()') IS NOT NULL
+               OR to_regprocedure('public.check_parking_publication()') IS NOT NULL
+               OR NOT EXISTS (SELECT FROM public.osm_extract_load JOIN before_downgrade USING (id,extract_sha256)
+                              WHERE current) THEN
+              RAISE EXCEPTION 'populated downgrade left parking objects or lost the current load';
+            END IF;
+          END $$;
+          \i migrations/0016_parking_area.sql
+          DO $$
+          BEGIN
+            SET CONSTRAINTS ALL IMMEDIATE;
+            IF EXISTS (SELECT FROM public.parking_area) OR EXISTS (SELECT FROM public.parking_publication) THEN
+              RAISE EXCEPTION 'reapplication restored parking evidence without a reload';
+            END IF;
+          END $$;
+          SQL
+          reload_parking_fixture
+          "${sql[@]}" <<'SQL'
+          DO $$
+          BEGIN
+            SET CONSTRAINTS ALL IMMEDIATE;
+            IF (SELECT count(*) FROM public.parking_publication) <> 1
+               OR (SELECT count(*) FROM public.parking_area) <> (SELECT count(*) FROM before_downgrade)
+               OR EXISTS (
+                 SELECT extract_sha256,area_rows,osm_type,osm_id,outline FROM before_downgrade
+                 EXCEPT
+                 SELECT l.extract_sha256,p.area_rows,a.osm_type,a.osm_id,ST_AsEWKB(a.geom)
+                 FROM public.osm_extract_load l JOIN public.parking_publication p ON p.load_id=l.id
+                 JOIN public.parking_area a ON a.load_id=l.id
+                 WHERE l.current AND l.id > (SELECT max(id) FROM before_downgrade)
+                   AND l.classification_revision='RD-088'
+                   AND l.site_member_rows=(SELECT count(*) FROM public.access_site_member)
+               ) THEN
+              RAISE EXCEPTION 'guarded reload failed to restore identical sealed outlines on a new load';
+            END IF;
+          END $$;
+          SQL
 
       # Any part whose output carried a query plan, from the logs directory
       # each result names — the EXPLAIN (ANALYZE, BUFFERS) evidence.
