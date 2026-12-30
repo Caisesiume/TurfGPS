@@ -98,7 +98,7 @@ func parseReview(data []byte) (reviewRequest, error) {
 		return reviewRequest{}, planner.ErrReviewChange
 	}
 	_, zoneAbsent := fields["zone"]
-	if (q.action == "reject" && q.zone > 0) || (q.action == "undo" && zoneAbsent) {
+	if ((q.action == "reject" || q.action == "accept") && q.zone > 0) || (q.action == "undo" && zoneAbsent) {
 		return q, nil
 	}
 	return reviewRequest{}, planner.ErrReviewChange
@@ -112,9 +112,18 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 	var next *planner.ZoneReview
 	var offer planner.PresentedAlternative
 	var err error
-	if q.action == "undo" {
+	if !q.reserve && selected.RequiresReserveMedia(q.action == "undo") {
+		return reviewState{}, nil, planner.ErrReviewChange
+	}
+	switch q.action {
+	case "accept":
+		if !q.reserve || state.disclosed != q.zone {
+			return reviewState{}, nil, planner.ErrReviewChange
+		}
+		next, offer, err = selected.AcceptReserve(ctx, q.zone)
+	case "undo":
 		next, offer, err = selected.Undo(ctx)
-	} else {
+	default:
 		next, offer, err = selected.Reject(ctx, q.zone)
 	}
 	if err != nil {
@@ -127,6 +136,7 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 	// Even the last removal leaves an editable route for Undo.
 	meta := wireReview{Token: q.token, Revision: q.revision + 1, Routes: []bool{true}}
 	meta.Removed, meta.Suggested, meta.CanUndo = next.Change()
+	state.disclosed = 0
 	if q.reserve && q.action == "reject" && meta.Suggested == 0 {
 		proposal, err := next.ReserveProposal(ctx)
 		if err != nil {
@@ -137,6 +147,7 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 			if err != nil {
 				return reviewState{}, nil, err
 			}
+			state.disclosed = zone.ID
 			meta.Reserve = &wireReserve{Zone: zone, CoordinateBorderline: true, StoppingUnverified: true, UpperBoundSeconds: proposal.UpperBoundSeconds}
 		}
 	}
@@ -195,6 +206,8 @@ func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
 			http.Error(w, "review revision changed", http.StatusConflict)
 		case errors.Is(err, errReviewExpired) || errors.Is(err, planner.ErrReviewStale):
 			http.Error(w, "review expired; plan again", http.StatusGone)
+		case errors.Is(err, planner.ErrReviewBudget):
+			http.Error(w, "The stop could exceed the journey’s additional-time ceiling.", http.StatusUnprocessableEntity)
 		case errors.Is(err, planner.ErrReviewChange):
 			http.Error(w, "invalid review change", http.StatusBadRequest)
 		case err != nil:

@@ -22,9 +22,10 @@ var (
 const maxReviewSessions = 32
 
 type reviewState struct {
-	routes []*planner.ZoneReview
-	notice string
-	placed int
+	disclosed int32 // Only the proposal actually sent at this revision.
+	routes    []*planner.ZoneReview
+	notice    string
+	placed    int
 }
 
 func (state reviewState) clone() reviewState {

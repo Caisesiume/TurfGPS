@@ -12,6 +12,8 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   const [route, setRoute] = useState(0)
   const [updated, setUpdated] = useState<Report>()
   const [previous, setPrevious] = useState<Snapshot>()
+  const [undidReserve, setUndidReserve] = useState(false)
+  const [skipped, setSkipped] = useState(false)
   const [active, setActive] = useState<number>()
   const [pending, setPending] = useState<ReviewAction['action']>()
   const [error, setError] = useState<Error>()
@@ -22,6 +24,15 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   const review = report.review
   const unavailable = error instanceof ReviewUnavailableError
   const editable = !unavailable && !!review?.routes[route]
+
+  const proposal = editable && !report.routeInfo?.[route]?.zoneDataStale ? review?.reserve : undefined
+
+  function dismissReserve() {
+    if (!review || request.current) return
+    setSkipped(true)
+    setError(undefined)
+    setUpdated({ ...report, review: { ...review, reserve: undefined } })
+  }
 
   function choose(index: number) {
     setRoute(index)
@@ -40,15 +51,31 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
         ? await editReview(report, route, action, controller.signal, previous)
         : await editReview(report, route, action, controller.signal)
       if (controller.signal.aborted) return
-      const focus = action.action === 'undo' ? review.removed : next.review!.suggested
+      const focus = action.action === 'accept' ? action.zone :
+        action.action === 'undo' ? review.removed : next.review!.suggested
       const index = next.routeInfo![0]!.map!.zones.findIndex(zone => zone.id === focus)
       editor?.rememberReview?.(next)
       setPrevious(action.action === 'undo' ? undefined : { report, route })
+      setUndidReserve(action.action === 'undo' && !review.removed)
+      setSkipped(false)
       setUpdated(next)
       setRoute(0)
       setActive(index < 0 ? undefined : index)
     } catch (reason) {
       if (!controller.signal.aborted) {
+        if (reason instanceof ReviewUnavailableError) {
+          setPrevious(undefined)
+          if (report.routeInfo?.[route]?.additionalTimeRangeSeconds) {
+            // Do not synthesize a route by stripping unpriced stops from a stale edit.
+            setError(new ReviewUnavailableError(reason.message + ' Showing the original plan.'))
+            setUpdated(undefined)
+            setRoute(0)
+            setActive(undefined)
+            return
+          } else if (review.reserve) {
+            setUpdated({ ...report, review: { ...review, reserve: undefined } })
+          }
+        }
         setError(reason instanceof Error ? reason : new Error('Replan your journey to review zones again.'))
       }
     } finally {
@@ -59,6 +86,6 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
     }
   }
 
-  return { report, route, choose, active, setActive, editable, edit, pending, error: error?.message,
+  return { report, route, proposal, skipped, undidReserve, dismissReserve, choose, active, setActive, editable, edit, pending, error: error?.message,
     canUndo: !unavailable && !!previous && review?.canUndo, revision: review?.revision ?? 0 }
 }

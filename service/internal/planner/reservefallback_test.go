@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -118,7 +119,8 @@ func TestReserveProposalCheckedWalk(t *testing.T) {
 	}
 }
 
-func TestReviewReserveFallbackOrder(t *testing.T) {
+func twoReserveOffer(t *testing.T) (PresentedAlternative, *changedPublication) {
+	t.Helper()
 	// Classify both visits independently so each has its own reviewed screen and walk.
 	a, source := reserveWithChecks(t, func(r *reviewIndex, checks *AccessChecks) {
 		zone := r.candidates[6].candidate.zone
@@ -134,6 +136,10 @@ func TestReviewReserveFallbackOrder(t *testing.T) {
 		}
 	})
 	a.review.order = append([]int32{7}, a.review.order...)
+	return a, source
+}
+func TestReviewReserveFallbackOrder(t *testing.T) {
+	a, source := twoReserveOffer(t)
 	z, id := exhaustPriced(t, NewZoneReviewWithBound(a, reserveCheckBound(t, 42*time.Second)))
 	next, _ := rejectZone(t, z, id)
 	if got, err := next.RecheckReserve(t.Context()); got != 7 || err != nil {
@@ -186,6 +192,66 @@ func TestReviewReserveFallbackErrors(t *testing.T) {
 			}
 			if next, _, err := z.Reject(ctx, id); next != nil || !errors.Is(err, want) {
 				t.Fatalf("successor %v error %v", next != nil, err)
+			}
+		})
+	}
+}
+
+func TestAcceptedReserveCumulativeCeiling(t *testing.T) {
+	for _, bound := range []time.Duration{36 * time.Second, 36*time.Second + 1} {
+		t.Run(bound.String(), func(t *testing.T) {
+			a, _ := twoReserveOffer(t)
+			z, id := exhaustPriced(t, NewZoneReviewWithBound(a, reserveCheckBound(t, bound)))
+			pending, _ := rejectZone(t, z, id)
+			first, report, err := pending.AcceptReserve(t.Context(), 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.JourneyTotal != 95*time.Second || report.JourneyUpper == nil || *report.JourneyUpper != report.JourneyTotal+bound || len(report.Stops) != 3 || report.Stops[2].Time != 0 || report.Stops[2].ReserveUpperBound != bound || report.Stretch || len(report.Gain) != 0 {
+				t.Fatal("reserve priced or lost")
+			}
+			zones, err := report.MapZones()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out, back := zones[2].Walk(); len(out) < 2 || len(back) < 2 {
+				t.Fatal("lost reviewed traversal")
+			}
+			second, _, err := first.Reject(t.Context(), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := second.ReserveProposal(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bound > 36*time.Second {
+				if p != nil || second.reserve != 0 {
+					t.Fatal("offered second reserve beyond ceiling")
+				}
+				return
+			}
+			if p == nil || p.Zone.ID != 6 {
+				t.Fatal("missing second reserve at ceiling")
+			}
+			both, report, err := second.AcceptReserve(t.Context(), 6)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.JourneyTotal != 65*time.Second || report.JourneyUpper == nil || *report.JourneyUpper != 137*time.Second || len(report.Stops) != 3 || report.Stops[0].Zone != 5 || report.Stops[1].Zone != 7 || report.Stops[2].Zone != 6 {
+				t.Fatal("wrong cumulative range or visit order")
+			}
+			removed, one, err := both.Reject(t.Context(), 7)
+			if err != nil || one.JourneyUpper == nil || *one.JourneyUpper != 101*time.Second || removed.reserve != 0 {
+				t.Fatal("wrong remaining reserve", err)
+			}
+			_, back, err := removed.Undo(t.Context())
+			if err != nil || !reflect.DeepEqual(back, report) {
+				t.Fatal("undo changed accepted selection", err)
+			}
+			second.bound.duration++
+			if _, _, err := second.AcceptReserve(t.Context(), 6); !errors.Is(err, ErrReviewBudget) {
+				t.Fatal("approval ignored ceiling", err)
 			}
 		})
 	}

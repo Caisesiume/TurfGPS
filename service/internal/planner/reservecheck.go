@@ -31,15 +31,14 @@ func (z *ZoneReview) CheckReserve(ctx context.Context, rejectedZone, candidateZo
 	if err != nil {
 		return OfferWithheld, err
 	}
-	kept := slices.Delete(slices.Clone(z.selected.ids), pos, pos+1)
+	kept := z.selected.without(pos)
 	// Verify the projected selection too. A retained walk may now start
 	// the group, or be the only remaining capture.
-	projected, err := r.reviewReport(ctx, kept, checked)
+	projected, err := r.reviewReport(ctx, kept, z.bound, checked)
 	if err != nil {
 		return OfferWithheld, reviewFailure(ctx, err)
 	}
-	// This review can retain only priced stops. The proposal is the sole reserve.
-	if !bound.fits(r.terms.budget, projected.JourneyTotal, 1) {
+	if len(kept.accepted) > 0 && z.bound != bound || !bound.fits(r.terms.budget, projected.JourneyTotal, len(kept.accepted)+1) {
 		return OfferWithheld, nil
 	}
 	offer, err := r.reserveAccess(ctx, d)
@@ -86,7 +85,7 @@ func (r *reviewIndex) reserveAccess(ctx context.Context, d DetourCandidate) (Sto
 // Reject has already verified the outgoing and retained visits. Reserves
 // share one bound and have no ranking, so keep discovery order.
 func (z *ZoneReview) firstReserve(ctx context.Context, current map[int32]bool, retained time.Duration) (int32, error) {
-	if !z.bound.fits(z.index.terms.budget, retained, 1) {
+	if !z.bound.fits(z.index.terms.budget, retained, len(z.selected.accepted)+1) {
 		return 0, nil
 	}
 	for _, id := range z.index.order {
@@ -123,7 +122,7 @@ func (z *ZoneReview) RecheckReserve(ctx context.Context) (int32, error) {
 	if z.reserve == 0 || z.previous == nil {
 		return 0, nil
 	}
-	before := ZoneReview{index: z.index, selected: *z.previous}
+	before := ZoneReview{index: z.index, selected: *z.previous, bound: z.bound}
 	offer, err := before.CheckReserve(ctx, z.removed, z.reserve, z.bound)
 	if err != nil || offer != OfferEligible {
 		return 0, err

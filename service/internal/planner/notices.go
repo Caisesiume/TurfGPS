@@ -12,28 +12,46 @@ import (
 // read-only stop report. Preserve visit order and supplied disclosure text.
 // Do not export locations, journey geometry, user information or component costs.
 func WriteStopNotices(w io.Writer) func(context.Context, []PresentedAlternative, string) error {
+	type timeRange struct {
+		Lower string `json:"lower"`
+		Upper string `json:"upper"`
+	}
+	type reserveNotice struct {
+		CoordinateBorderline bool   `json:"coordinateBorderline"`
+		StoppingUnverified   bool   `json:"stoppingUnverified"`
+		UpperBoundSeconds    string `json:"upperBoundSeconds"`
+	}
 	type routeInfo struct {
-		ZoneDataStale         bool    `json:"zoneDataStale"`
-		Stretch               bool    `json:"stretch"`
-		AdditionalTimeSeconds string  `json:"additionalTimeSeconds"`
-		Gain                  []int32 `json:"gain,omitempty"`
+		ZoneDataStale              bool       `json:"zoneDataStale"`
+		Stretch                    bool       `json:"stretch"`
+		AdditionalTimeSeconds      string     `json:"additionalTimeSeconds,omitempty"`
+		AdditionalTimeRangeSeconds *timeRange `json:"additionalTimeRangeSeconds,omitempty"`
+		Gain                       []int32    `json:"gain,omitempty"`
 	}
 	type visit struct {
-		Zone            int32    `json:"zone"`
-		AdditionalZones []int32  `json:"additionalZones,omitempty"`
-		Notices         []string `json:"notices"`
+		Reserve         *reserveNotice `json:"reserve,omitempty"`
+		Zone            int32          `json:"zone"`
+		AdditionalZones []int32        `json:"additionalZones,omitempty"`
+		Notices         []string       `json:"notices"`
 	}
 	return func(ctx context.Context, offers []PresentedAlternative, notice string) error {
 		routes := make([][]visit, len(offers))
 		info := make([]routeInfo, len(offers))
 		for i, a := range offers {
-			info[i].AdditionalTimeSeconds = journeySeconds(a.JourneyTotal)
+			if a.JourneyUpper != nil {
+				info[i].AdditionalTimeRangeSeconds = &timeRange{Lower: journeySeconds(a.JourneyTotal), Upper: journeySeconds(*a.JourneyUpper)}
+			} else {
+				info[i].AdditionalTimeSeconds = journeySeconds(a.JourneyTotal)
+			}
 			info[i].Stretch = a.Stretch
 			info[i].ZoneDataStale = a.Journey.ZoneDataStale
 			info[i].Gain = a.Gain
 			routes[i] = make([]visit, len(a.Stops))
 			for j, s := range a.Stops {
 				routes[i][j] = visit{Zone: s.Zone, AdditionalZones: s.ZoneIDs()[1:], Notices: append([]string{}, s.AccessNotices...)}
+				if s.ReserveUpperBound > 0 {
+					routes[i][j].Reserve = &reserveNotice{CoordinateBorderline: true, StoppingUnverified: true, UpperBoundSeconds: journeySeconds(s.ReserveUpperBound)}
+				}
 			}
 		}
 		if err := ctx.Err(); err != nil {

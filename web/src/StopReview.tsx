@@ -14,14 +14,21 @@ export type RouteGeometry = {
   placed_stop_indices?: number[]
 }
 
-type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
-type RouteInfo = { stretch: boolean; gain?: number[]; zoneDataStale?: boolean; additionalTimeSeconds?: string; map?: RouteGeometry }
-export type ReserveProposal = {
-  zone: MapZone
+type StopNotice = { zone: number; additionalZones?: number[]; notices: string[]; reserve?: SelectedReserve }
+type RouteInfo = {
+  stretch: boolean
+  gain?: number[]
+  zoneDataStale?: boolean
+  additionalTimeSeconds?: string
+  additionalTimeRangeSeconds?: { lower: string; upper: string }
+  map?: RouteGeometry
+}
+type SelectedReserve = {
   coordinateBorderline: true
   stoppingUnverified: true
   upperBoundSeconds: string
 }
+export type ReserveProposal = SelectedReserve & { zone: MapZone }
 export type Review = {
   token: string
   revision: number
@@ -33,14 +40,14 @@ export type Review = {
 }
 export type Report = { routes: StopNotice[][]; routeInfo?: RouteInfo[]; candidateLimitNotice: string; review?: Review }
 
-function validSeconds(value: unknown) {
-  if (typeof value !== 'string' || value === '-0') return false
+function durationNanos(value: unknown) {
+  if (typeof value !== 'string' || value === '-0') return
   const match = /^(-?)(0|[1-9]\d{0,9})(?:\.(\d{0,8}[1-9]))?$/.exec(value)
-  if (!match) return false
+  if (!match) return
   // The grammar bounds the conversion. Reject any wrap in Go's signed time.Duration.
   const [, sign, whole, fraction = ''] = match
   const nanos = BigInt(`${sign}${whole}${fraction.padEnd(9, '0')}`)
-  return BigInt.asIntN(64, nanos) === nanos
+  if (BigInt.asIntN(64, nanos) === nanos) return nanos
 }
 
 function JourneyTime({ seconds }: { seconds?: string }) {
@@ -127,12 +134,13 @@ function validZone(zone: unknown): zone is MapZone {
     (!hasWalk || validWalk(zone.walk, zone.stop, zone))
 }
 
-function validReserve(value: unknown): value is ReserveProposal {
-  if (!exactFields(value, 'zone', 'coordinateBorderline', 'stoppingUnverified', 'upperBoundSeconds')) return false
-  const { zone, upperBoundSeconds } = value
-  return value.coordinateBorderline === true && value.stoppingUnverified === true &&
-    validZone(zone) && zone.id <= 2147483647 && typeof upperBoundSeconds === 'string' &&
-    validSeconds(upperBoundSeconds) && !upperBoundSeconds.startsWith('-') && upperBoundSeconds !== '0'
+function reserveBound(value: unknown, proposal: boolean) {
+  if (!exactFields(value, 'coordinateBorderline', 'stoppingUnverified', 'upperBoundSeconds',
+    ...(proposal ? ['zone'] : []))) return
+  if (value.coordinateBorderline !== true || value.stoppingUnverified !== true ||
+    (proposal && (!validZone(value.zone) || value.zone.id > 2147483647))) return
+  const nanos = durationNanos(value.upperBoundSeconds)
+  if (nanos !== undefined && nanos > 0n) return nanos
 }
 
 type PlacementEcho = Pick<ReturnType<typeof journeyRequest>, 'locations' | 'indices'>
@@ -181,7 +189,7 @@ function decodeServiceReport(text: string, placed: boolean, requestedReserve: bo
   let members = 0
   let invalidInteger = false
   const report = JSON.parse(text, function (this: unknown, key, value: unknown, context?: { source?: string }) {
-    if (key === 'reserve' && !requestedReserve) throw new Error('Unsolicited reserve')
+    if (!requestedReserve && (key === 'reserve' || key === 'additionalTimeRangeSeconds')) throw new Error('Unsolicited reserve')
     if (value && typeof value === 'object' && !Array.isArray(value)) members += Object.keys(value).length
     if (typeof value === 'number' && (Array.isArray(this) || ['revision', 'removed', 'suggested', 'id', 'zone'].includes(key)) &&
       !/^\d+$/.test(context?.source ?? '')) {
@@ -194,7 +202,27 @@ function decodeServiceReport(text: string, placed: boolean, requestedReserve: bo
   return report
 }
 
-type EditMode = 'legacy' | 'reserve'
+type EditMode = 'legacy' | 'reserve' | 'accept'
+
+function validEditRoute(info: RouteInfo, visits: StopNotice[], mode: EditMode, suggested: number) {
+  let bound = 0n
+  for (const visit of visits) {
+    if (visit.reserve === undefined) {
+      if (!exactFields(visit, 'zone', 'notices', ...(visit.additionalZones ? ['additionalZones'] : []))) return false
+    } else {
+      const nanos = reserveBound(visit.reserve, false)
+      if (!nanos || !visit.notices.length || visit.zone === suggested ||
+        !exactFields(visit, 'zone', 'notices', 'reserve')) return false
+      bound += nanos
+    }
+  }
+  if (!bound) return mode !== 'accept' && exactFields(info, 'stretch', 'zoneDataStale', 'additionalTimeSeconds', 'map')
+  const range = info.additionalTimeRangeSeconds
+  if (!exactFields(info, 'stretch', 'zoneDataStale', 'additionalTimeRangeSeconds', 'map') ||
+    !exactFields(range, 'lower', 'upper')) return false
+  const lower = durationNanos(range.lower)
+  return lower !== undefined && lower >= 0n && lower + bound === durationNanos(range.upper)
+}
 
 function validReview(report: Report, edit?: EditMode) {
   const review = report.review
@@ -207,15 +235,15 @@ function validReview(report: Report, edit?: EditMode) {
     !Number.isSafeInteger(revision) || !Array.isArray(routes) || !routes.length ||
     routes.length !== report.routes.length || !routes.every(flag => typeof flag === 'boolean') ||
     ![removed, suggested].every(id => Number.isInteger(id) && id >= 0 && id <= 2147483647) ||
-    canUndo !== (removed > 0) || (!canUndo && suggested !== 0)) return false
+    canUndo !== (removed > 0 || edit === 'accept') || (!removed && suggested !== 0) ||
+    (edit === 'accept' && removed !== 0)) return false
   if (edit ? revision <= 0 || routes.length !== 1 || !routes[0] : revision !== 0 || canUndo) return false
-  if (offered && (!canUndo || suggested !== 0 || !validReserve(reserve) || reserve.zone.id === removed)) return false
-  if (edit && (!exactFields(report, 'routes', 'routeInfo', 'candidateLimitNotice', 'review') ||
-    !report.routes.every(route => route.every(visit =>
-      exactFields(visit, 'zone', 'notices', ...(visit.additionalZones ? ['additionalZones'] : [])))))) return false
-  return report.routeInfo?.every(info => {
-    if (!info.map || info.additionalTimeSeconds === undefined) return false
-    if (edit && !exactFields(info, 'stretch', 'zoneDataStale', 'additionalTimeSeconds', 'map')) return false
+  if (offered && (!canUndo || suggested !== 0 || !reserve ||
+    !reserveBound(reserve, true) || reserve.zone.id === removed)) return false
+  if (edit && !exactFields(report, 'routes', 'routeInfo', 'candidateLimitNotice', 'review')) return false
+  return report.routeInfo?.every((info, i) => {
+    if (!info.map) return false
+    if (edit ? !validEditRoute(info, report.routes[i]!, edit, suggested) : info.additionalTimeSeconds === undefined) return false
     const ids = new Set(info.map.zones.map(zone => zone.id))
     return ids.size === info.map.zones.length && info.map.zones.every(zone => zone.id <= 2147483647) &&
       !ids.has(removed) && (!suggested || ids.has(suggested)) && (!reserve || !ids.has(reserve.zone.id))
@@ -235,14 +263,16 @@ export function parseReviewEdit(text: string, previous: RouteGeometry, mode: Edi
 
 function readReport(text: string, source: 'file' | 'service', placed?: PlacementEcho, edit?: EditMode) {
   const report: Partial<Report> | null = source === 'service'
-    ? decodeServiceReport(text, !!placed, edit === 'reserve') : JSON.parse(text)
+    ? decodeServiceReport(text, !!placed, edit === 'reserve' || edit === 'accept') : JSON.parse(text)
   if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
     (report.candidateLimitNotice !== '' && (!report.candidateLimitNotice.trim() || /\p{Number}/u.test(report.candidateLimitNotice))) ||
-    !report.routes.every(route => Array.isArray(route) && route.every(validVisit)) ||
+    !report.routes.every(route => Array.isArray(route) && route.every(visit =>
+      validVisit(visit) && (edit || visit.reserve === undefined))) ||
     (report.routeInfo !== undefined && (!Array.isArray(report.routeInfo) ||
       report.routeInfo.length !== report.routes.length ||
       !report.routeInfo.every(info => typeof info?.stretch === 'boolean' &&
-        ((!placed && info.additionalTimeSeconds === undefined) || validSeconds(info.additionalTimeSeconds)) &&
+        (info.additionalTimeRangeSeconds !== undefined ? !!edit :
+          (!placed && info.additionalTimeSeconds === undefined) || durationNanos(info.additionalTimeSeconds) !== undefined) &&
         (typeof info.zoneDataStale === 'boolean' || (source === 'file' && info.zoneDataStale === undefined))))) ||
     (source === 'service' && !report.routeInfo)) {
     throw new Error('Unsupported report')

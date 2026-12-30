@@ -20,13 +20,15 @@ type AccessUncertainty struct {
 // PresentedStop pairs a surviving stop with its own access disclosures.
 type PresentedStop struct {
 	Stop
-	AccessNotices []string
-	mapZones      []MapZone
+	AccessNotices     []string
+	mapZones          []MapZone
+	ReserveUpperBound time.Duration
 }
 
 // PresentedAlternative keeps the curated route and visit order.
 type PresentedAlternative struct {
-	JourneyTotal time.Duration
+	JourneyTotal time.Duration // Priced subtotal when JourneyUpper is set.
+	JourneyUpper *time.Duration
 	Stretch      bool
 	Gain         []int32
 	Journey      Journey

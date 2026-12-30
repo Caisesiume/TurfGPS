@@ -52,7 +52,8 @@ function checkRequest(post: ReturnType<typeof network>, index: number, body?: ob
   expect(url).toBe(apiBaseUrl + '/recommendations' + (body ? '/review' : ''))
   expect(init.method).toBe('POST')
   const headers = new Headers(init.headers)
-  expect(headers.get('accept')).toBe(accept)
+  const optIn = body && 'action' in body && body.action !== 'undo'
+  expect(headers.get('accept')).toBe(accept + (optIn ? ', application/vnd.turfgps.reserve+json' : ''))
   expect(headers.get('content-type')).toBe('application/json')
   if (body) expect(JSON.parse(String(init.body))).toEqual({ token, ...body })
 }
@@ -307,4 +308,122 @@ test('cancelling placement keeps edits, confirming starts a new review and retai
   click(/Suggest another/)
   await screen.findByRole('alert')
   checkRequest(post, 2, { token: fresh.review.token, revision: 0, route: 0, action: 'reject', zone: pier.id })
+})
+
+const bound = { coordinateBorderline: true, stoppingUnverified: true, upperBoundSeconds: '120.5' }
+function offer() {
+  const dropped = report([lake], 1, pier.id)
+  return { ...dropped, review: { ...dropped.review, reserve: { ...bound, zone: { ...oak, ...oak.stop } } } }
+}
+
+function accepted() {
+  const data = report([oak, lake], 2)
+  return {
+    ...data, review: { ...data.review, canUndo: true },
+    routes: [[{ zone: oak.id, notices: [uncertainty], reserve: bound }, data.routes[0]![1]]],
+    routeInfo: [{ ...data.routeInfo[0], additionalTimeSeconds: undefined,
+      additionalTimeRangeSeconds: { lower: '60', upper: '180.5' } }],
+  }
+}
+
+test('only explicit consent adds the reserve, widens time and allows undo to the dropped route', async () => {
+  const post = network().mockResolvedValueOnce(Response.json(offer()))
+    .mockResolvedValueOnce(Response.json(accepted()))
+    .mockResolvedValueOnce(Response.json(report([lake], 3)))
+  render(view(report([pier, lake])))
+  click('Review zones')
+  click(/Suggest another/)
+  const add = await screen.findByRole('button', { name: 'Accept reserve Oak' })
+  expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Optional reserve Oak' }))
+  expect(screen.getByText(/coordinates/i)).toBeTruthy()
+  expect(screen.getByText(/upper bound/i)).toBeTruthy()
+  pins('Lake')
+  expect(post).toHaveBeenCalledTimes(1)
+  fireEvent.click(add)
+  await screen.findByRole('heading', { name: 'Oak' })
+  pins('Oak', 'Lake')
+  checkRequest(post, 1, { revision: 1, route: 0, action: 'accept', zone: oak.id })
+  expect(screen.getByText('+1 min to +3 min 0.5 s')).toBeTruthy()
+  expect(screen.getByText(uncertainty)).toBeTruthy()
+  click('Overview')
+  expect(screen.getByText(/Stop 1 · Zone 1 · Reserve · Oak/)).toBeTruthy()
+  expect(screen.getByText('+1 min to +3 min 0.5 s')).toBeTruthy()
+  expect(screen.queryByText(/Within time limit|Zone restored|Time unavailable/)).toBeNull()
+  click('Undo')
+  await screen.findByText('+1 min')
+  pins('Lake')
+  expect(screen.queryByRole('button', { name: /Accept reserve|Undo/ })).toBeNull()
+})
+
+test.each([409, 410])('HTTP %i clears the pending reserve and blocks stale consent', async status => {
+  network().mockResolvedValueOnce(Response.json(offer())).mockResolvedValueOnce(new Response(null, { status }))
+  render(view(report([pier, lake])))
+  click('Review zones')
+  click(/Suggest another/)
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept reserve Oak' }))
+  await screen.findByRole('alert')
+  pins('Lake')
+  expect(screen.queryByRole('button', { name: /Accept reserve|Undo/ })).toBeNull()
+  expect(document.body.textContent).not.toContain('Oak')
+})
+
+test('skip keeps the dropped route and its undo without accepting or placing a stop', async () => {
+  const post = network().mockResolvedValueOnce(Response.json(offer()))
+    .mockResolvedValueOnce(Response.json(report([pier, lake], 2)))
+  render(view(report([pier, lake])))
+  click('Review zones')
+  click(/Suggest another/)
+  fireEvent.click(await screen.findByRole('button', { name: 'Skip' }))
+  pins('Lake')
+  expect(screen.queryByRole('button', { name: /Accept reserve/ })).toBeNull()
+  expect(post).toHaveBeenCalledTimes(1)
+  click('Undo')
+  await screen.findByRole('heading', { name: 'Pier' })
+  pins('Pier', 'Lake')
+})
+
+test('stale data never enables consent', async () => {
+  const data = report([pier, lake])
+  const dropped = offer()
+  data.routeInfo[0]!.zoneDataStale = dropped.routeInfo[0]!.zoneDataStale = true
+  network().mockResolvedValueOnce(Response.json(dropped))
+  render(view(data))
+  click('Review zones')
+  click(/Suggest another/)
+  await screen.findByRole('button', { name: 'Undo' })
+  pins('Lake')
+  expect(screen.queryByRole('button', { name: /Accept reserve/ })).toBeNull()
+})
+
+test('a late acceptance cannot add a stop to another solve', async () => {
+  let finish!: (response: Response) => void
+  const post = network().mockResolvedValueOnce(Response.json(offer()))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const { rerender } = render(view(report([pier, lake])))
+  click('Review zones')
+  click(/Suggest another/)
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept reserve Oak' }))
+  pins('Lake')
+  const fresh = report([hill])
+  fresh.review.token = 'B'.repeat(42) + 'A'
+  rerender(view(fresh))
+  expect(post.mock.calls[1]![1].signal?.aborted).toBe(true)
+  await act(async () => { finish(Response.json(accepted())) })
+  pins('Hill')
+  expect(screen.queryByText(/upper bound/i)).toBeNull()
+})
+
+test('expiry clears accepted reserves and identifies the original solve', async () => {
+  network().mockResolvedValueOnce(Response.json(offer())).mockResolvedValueOnce(Response.json(accepted()))
+    .mockResolvedValueOnce(new Response(null, { status: 410 }))
+  render(view(report([pier, lake])))
+  click('Review zones')
+  click(/Suggest another/)
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept reserve Oak' }))
+  await screen.findByRole('heading', { name: 'Oak' })
+  click('Undo')
+  expect((await screen.findByRole('alert')).textContent).toMatch(/expired.*original plan/)
+  pins('Pier', 'Lake')
+  expect(screen.queryByText(/upper bound/i)).toBeNull()
+  expect(screen.queryByRole('button', { name: /Accept reserve|Undo/ })).toBeNull()
 })
