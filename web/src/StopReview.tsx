@@ -1,7 +1,12 @@
 import { useId, useRef, useState } from 'react'
 import { journeyRequest, type Input, type Point } from './journey'
 
-export type MapZone = { id: number; name: string; latitude: number; longitude: number; stop: Point }
+export type MapZone = Point & {
+  id: number
+  name: string
+  stop: Point
+  walk?: { outbound: Point[]; return: Point[] }
+}
 export type RouteGeometry = {
   legs: { shape: Point[] }[]
   zones: MapZone[]
@@ -83,13 +88,28 @@ function exactFields(value: unknown, ...keys: string[]): value is Record<string,
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
 }
 
-function coordinates({ latitude, longitude }: Record<string, unknown>) {
+function coordinates(value: Record<string, unknown>): value is Record<string, unknown> & Point {
+  const { latitude, longitude } = value
   return typeof latitude === 'number' && Math.abs(latitude) <= 90 &&
     typeof longitude === 'number' && Math.abs(longitude) <= 180
 }
 
 function validPoint(value: unknown): value is Point {
   return exactFields(value, 'latitude', 'longitude') && coordinates(value)
+}
+
+function samePoint(a: Point, b: Point) {
+  return a.latitude === b.latitude && a.longitude === b.longitude
+}
+
+function validWalk(value: unknown, stop: Point, target: Point) {
+  if (!exactFields(value, 'outbound', 'return')) return false
+  const { outbound, return: back } = value
+  if (!Array.isArray(outbound) || !Array.isArray(back) || outbound.length < 2 ||
+    outbound.length !== back.length || !outbound.every(validPoint) || !back.every(validPoint)) return false
+  return samePoint(outbound[0]!, stop) && samePoint(outbound.at(-1)!, target) &&
+    outbound.every((p, i) => samePoint(p, back[back.length - 1 - i]!) &&
+      (!i || !samePoint(p, outbound[i - 1]!)))
 }
 
 type PlacementEcho = Pick<ReturnType<typeof journeyRequest>, 'locations' | 'indices'>
@@ -116,10 +136,12 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho) 
     let stop: Point | undefined
     for (const id of [visit.zone, ...visit.additionalZones ?? []]) {
       const zone: unknown = zones[index++]
-      if (!exactFields(zone, 'id', 'name', 'latitude', 'longitude', 'stop') ||
+      const hasWalk = !!zone && Object.hasOwn(zone, 'walk')
+      if (!exactFields(zone, 'id', 'name', 'latitude', 'longitude', 'stop', ...(hasWalk ? ['walk'] : [])) ||
         zone.id !== id || typeof zone.name !== 'string' || !zone.name.trim() ||
         !coordinates(zone) || !validPoint(zone.stop)) return false
-      if (stop && (stop.latitude !== zone.stop.latitude || stop.longitude !== zone.stop.longitude)) return false
+      if (hasWalk && (visit.additionalZones?.length || !validWalk(zone.walk, zone.stop, zone))) return false
+      if (stop && !samePoint(stop, zone.stop)) return false
       stop = zone.stop
     }
   }
@@ -188,7 +210,12 @@ function readReport(text: string, source: 'file' | 'service', placed?: Placement
     throw new Error('Unsupported report')
   }
   const data = report as Report
-  if (source === 'file') delete data.review
+  if (source === 'file') {
+    delete data.review
+    for (const { map } of data.routeInfo ?? []) {
+      if (Array.isArray(map?.zones)) for (const zone of map.zones) delete zone?.walk
+    }
+  }
   if (placed && !data.routeInfo?.length) throw new Error('Missing route map')
   if (source === 'service' && data.routeInfo && (placed || data.routeInfo.some(info => info.map !== undefined))) {
     if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed))) {

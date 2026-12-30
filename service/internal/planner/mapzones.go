@@ -2,6 +2,7 @@ package planner
 
 import (
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -11,6 +12,35 @@ type MapZone struct {
 	Name  string
 	Point Point
 	Stop  Point
+	path  *checkedWalkPath
+}
+
+// Keep both checked directions private and immutable across stop copies.
+// Called only after retracedSpans and the full terrain check succeeded.
+type checkedWalkPath struct {
+	site           GroundSite
+	outbound, back []Point
+}
+
+func (t WalkTrace) mapPath(site GroundSite) *checkedWalkPath {
+	out, err := joinEdges(t.Outbound.Edges)
+	if err != nil || out[0] != site.Stop.At || out[len(out)-1] != site.Target {
+		return nil
+	}
+	back, err := joinEdges(t.Return.Edges)
+	if err != nil || back[0] != site.Target || back[len(back)-1] != site.Stop.At {
+		return nil
+	}
+	return &checkedWalkPath{site, out, back}
+}
+
+// Walk returns independent copies of the checked paths for this visit.
+func (z MapZone) Walk() (outbound, back []Point) {
+	p := z.path
+	if p == nil || p.site.ZoneID != z.ID || p.site.Stop.At != z.Stop || p.site.Target != z.Point {
+		return nil, nil
+	}
+	return slices.Clone(p.outbound), slices.Clone(p.back)
 }
 
 type promotedZones map[int32]MapZone
@@ -63,6 +93,9 @@ func (a PresentedAlternative) MapZones() ([]MapZone, error) {
 			z := s.mapZones[i]
 			if id <= 0 || seen[id] || z.ID != id || strings.TrimSpace(z.Name) == "" || !validPoint(z.Point) || z.Stop != s.At || !validPoint(z.Stop) {
 				return nil, errors.New("invalid or ambiguous map zone")
+			}
+			if len(ids) == 1 && s.access == AccessParkAndWalk {
+				z.path = s.path
 			}
 			seen[id] = true
 			out = append(out, z)

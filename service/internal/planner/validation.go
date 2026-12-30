@@ -35,6 +35,7 @@ type ValidateAccess func(context.Context, corridor.Zone, StoppingPosition) (Acce
 // AccessValidation reports evidence for the selected regime. AccessExcluded
 // is reserved for an independent hard exclusion. A missing fact is unknown.
 type AccessValidation struct {
+	path        *checkedWalkPath
 	checkedWalk *GroundSite // Only after matching both traces and verifying terrain on this publication.
 	Class       AccessClass
 	Connection  *AccessConnection
@@ -146,9 +147,9 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 		}
 		return nil
 	}
+	site := GroundSite{Load: checks.load, Stop: pos, ZoneID: c.zone.ID, Target: target}
+	verified := !walking || (v.checkedWalk != nil && *v.checkedWalk == site)
 	if checks.routeServices && level == checks.Labels.Supported {
-		site := GroundSite{Load: checks.load, Stop: pos, ZoneID: c.zone.ID, Target: target}
-		verified := !walking || (v.checkedWalk != nil && *v.checkedWalk == site)
 		if verified && v.Class == AccessUncertain {
 			c.traversal = &reserveTraversal{site: site, walk: c.walk}
 			return nil
@@ -211,6 +212,10 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	}
 	stop.access = required
 	stop.walk = c.walk
+	stop.path = nil
+	if walking && verified && v.path != nil && v.path.site == site {
+		stop.path = v.path
+	}
 	estimate, err := NewAccessEstimate(stop, level)
 	if err != nil {
 		return err

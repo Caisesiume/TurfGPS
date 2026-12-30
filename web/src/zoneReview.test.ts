@@ -57,6 +57,30 @@ test('rejects on selected route, then sends undo for route zero and verifies the
   expect(JSON.parse(String(restored.mock.calls[0]![1].body))).toEqual({ token, revision: 1, route: 0, action: 'undo' })
 })
 
+test('reject and undo preserve checked walks regardless of point key order', async () => {
+  function checked(revision: number, bend?: typeof via) {
+    const data = revision === 1 ? body([1, 3], 1, 2) : body(undefined, revision)
+    const first = data.routeInfo[0]!.map.zones[0]!
+    first.stop = origin
+    if (bend) Object.assign(first, { walk: { outbound: [origin, bend, via], return: [via, bend, origin] } })
+    return data
+  }
+  const bend = { latitude: 57.1, longitude: 11.2 }
+  const reordered = { longitude: bend.longitude, latitude: bend.latitude }
+  const report = parse(JSON.stringify(checked(0, bend)), 'service', input)
+  const snapshot = { report, route: 0 }
+  reply(checked(1, reordered))
+  const next = await editReview(report, 0, reject, signal)
+  for (const change of [undefined, { ...bend, latitude: 57.2 }]) {
+    reply(checked(1, change))
+    await expect(editReview(report, 0, reject, signal)).rejects.toThrow(/plan/i)
+    reply(checked(2, change))
+    await expect(editReview(next, 0, undo, signal, snapshot)).rejects.toThrow(/plan/i)
+  }
+  reply(checked(2, reordered))
+  expect((await editReview(next, 0, undo, signal, snapshot)).routeInfo).toEqual(report.routeInfo)
+})
+
 test('no suggestion still supports one exact undo', async () => {
   const report = initial()
   reply(body([1, 3], 1, 2))

@@ -1,4 +1,5 @@
 import { apiBaseUrl, recommendationHeaders } from './api'
+import type { Point } from './journey'
 import { parseReviewEdit, type parse, type RouteGeometry } from './StopReview'
 
 export type { Review } from './StopReview'
@@ -23,14 +24,16 @@ function sameDrive(a: RouteGeometry, b: RouteGeometry) {
 }
 
 // Compare visits in order, ignoring only the one changed zone on each side.
-// Include shared-walk boundaries, notices and the actual car stop for each zone.
+// Use numeric tuples so JSON member order cannot change a checked walk.
 function visits(report: Report, route: number, omit = 0) {
+  const coordinates = ({ latitude, longitude }: Point) => [latitude, longitude]
   const zones = report.routeInfo![route]!.map!.zones
   let index = 0
   return report.routes[route]!.flatMap(visit => {
     const kept = [visit.zone, ...visit.additionalZones ?? []].flatMap(id => {
       const zone = zones[index++]!
-      return id === omit ? [] : [[id, zone.name, zone.latitude, zone.longitude, zone.stop.latitude, zone.stop.longitude]]
+      return id === omit ? [] : [[id, zone.name, coordinates(zone), coordinates(zone.stop),
+        zone.walk?.outbound.map(coordinates), zone.walk?.return.map(coordinates)]]
     })
     return kept.length ? [{ kept, notices: visit.notices }] : []
   })

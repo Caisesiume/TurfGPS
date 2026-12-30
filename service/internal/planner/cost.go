@@ -75,6 +75,7 @@ type Stop struct {
 	// Classification evidence for checking a user limit on a later request.
 	access AccessClass
 	walk   WalkMeasurement
+	path   *checkedWalkPath
 }
 
 // Keep shared captures immutable across copies of a checked stop.

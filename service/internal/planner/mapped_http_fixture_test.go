@@ -12,10 +12,11 @@ import (
 )
 
 // MappedHTTPFixture exposes one synthetic service stop to the external HTTP test.
-func MappedHTTPFixture(t *testing.T, missingReturn, barred bool) (Request, func() *Planner, EvaluatePromoted, AttributeRanking) {
+func MappedHTTPFixture(t *testing.T, missingReturn, barred bool) (Request, func() *Planner, EvaluatePromoted, AttributeRanking, []Point) {
 	t.Helper()
 	b, checks := chainFixture(t, 1)
 	zones := b.road.Zones
+	zones[0].Name = "Walk"
 	zones[0].TypeID = new(int16(23))
 	p, req := presentationFixture(t, nil, zones, nil)
 	p.direct, p.stopping = b.planner.direct, b.planner.stopping
@@ -123,5 +124,52 @@ func MappedHTTPFixture(t *testing.T, missingReturn, barred bool) (Request, func(
 	checks.Walking.SegmentMPS = func(float64, float64, string) float64 { return 1 }
 	checks = checks.WithRouteServiceStops(sampleGround).WithMappedApproaches(provider)
 	evaluate := WalkingRecommendations(checks, func(_ context.Context, a, z corridor.Zone) (WalkingLeg, error) { return verifiedLink(a, z), nil }, timings, nil, false)
-	return req, open, evaluate, fixtureRanking(t, []int16{23, 22, 21, 16, 15, 14, 13, 9, 8, 6, 3})
+	return req, open, evaluate, fixtureRanking(t, []int16{23, 22, 21, 16, 15, 14, 13, 9, 8, 6, 3}), []Point{shops, start, end, target}
+}
+
+func TestMappedWalkEditIsolation(t *testing.T) {
+	req, open, evaluate, _, path := MappedHTTPFixture(t, false, false)
+	req.AdditionalTimeLimit = testLimit(t, "1800")
+	var selected PresentedAlternative
+	err := open().PresentRecommendations(t.Context(), req, nil, evaluate, func(int32) (float64, error) { return 1, nil }, RecommendationView{Show: func(_ context.Context, offers []PresentedAlternative, _ string) error {
+		for _, offer := range offers {
+			if len(offer.Stops) != 0 {
+				selected = offer
+			}
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(a PresentedAlternative) {
+		t.Helper()
+		zones, err := a.MapZones()
+		if err != nil || len(zones) != 1 {
+			t.Fatal(zones, err)
+		}
+		out, back := zones[0].Walk()
+		want := slices.Clone(path)
+		slices.Reverse(want)
+		if !slices.Equal(out, path) || !slices.Equal(back, want) {
+			t.Fatal(out, back)
+		}
+		clear(out)
+		clear(back)
+	}
+	check(selected)
+	r := startZoneReview(t, selected)
+	next, removed, err := r.Reject(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if zones, err := removed.MapZones(); err != nil || len(zones) != 0 {
+		t.Fatal(zones, err)
+	}
+	_, restored, err := next.Undo(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(restored)
+	check(selected)
 }
