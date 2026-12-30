@@ -20,12 +20,20 @@ func acceptsReview(h http.Header) bool {
 }
 
 type wireReview struct {
-	Token     string `json:"token"`
-	Revision  int    `json:"revision"`
-	Routes    []bool `json:"routes"`
-	Removed   int32  `json:"removed"`
-	Suggested int32  `json:"suggested"`
-	CanUndo   bool   `json:"canUndo"`
+	Token     string       `json:"token"`
+	Revision  int          `json:"revision"`
+	Routes    []bool       `json:"routes"`
+	Removed   int32        `json:"removed"`
+	Suggested int32        `json:"suggested"`
+	CanUndo   bool         `json:"canUndo"`
+	Reserve   *wireReserve `json:"reserve,omitempty"`
+}
+
+type wireReserve struct {
+	Zone                 recommendationZone `json:"zone"`
+	CoordinateBorderline bool               `json:"coordinateBorderline"`
+	StoppingUnverified   bool               `json:"stoppingUnverified"`
+	UpperBoundSeconds    string             `json:"upperBoundSeconds"`
 }
 
 // Validate every mapped route before retaining any of them. Unsupported
@@ -74,6 +82,7 @@ type reviewRequest struct {
 	token, action   string
 	revision, route int
 	zone            int32
+	reserve         bool
 }
 
 func parseReview(data []byte) (reviewRequest, error) {
@@ -118,6 +127,19 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 	// Even the last removal leaves an editable route for Undo.
 	meta := wireReview{Token: q.token, Revision: q.revision + 1, Routes: []bool{true}}
 	meta.Removed, meta.Suggested, meta.CanUndo = next.Change()
+	if q.reserve && q.action == "reject" && meta.Suggested == 0 {
+		proposal, err := next.ReserveProposal(ctx)
+		if err != nil {
+			return reviewState{}, nil, err
+		}
+		if proposal != nil {
+			zone, err := encodeRecommendationZone(proposal.Zone)
+			if err != nil {
+				return reviewState{}, nil, err
+			}
+			meta.Reserve = &wireReserve{Zone: zone, CoordinateBorderline: true, StoppingUnverified: true, UpperBoundSeconds: proposal.UpperBoundSeconds}
+		}
+	}
 	report["review"] = meta
 	state.routes = []*planner.ZoneReview{next}
 	body, err := json.Marshal(report)
@@ -158,6 +180,8 @@ func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
 			return
 		}
 		q, err := parseReview(data)
+		// Existing map clients validate the exact review key set.
+		q.reserve = explicitlyAccepts(r.Header, "application/vnd.turfgps.reserve+json")
 		var body []byte
 		if err == nil {
 			body, err = store.update(ctx, q.token, q.revision, func(state reviewState) (reviewState, []byte, error) {

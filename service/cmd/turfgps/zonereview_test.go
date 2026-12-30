@@ -49,14 +49,18 @@ func TestReviewIdleTimeout(t *testing.T) {
 
 type zoneReviewMap struct {
 	sameWayParking
-	load     int64
-	searches int
-	checks   int
-	staleID  int32
+	load          int64
+	searches      int
+	checks        int
+	staleID       int32
+	reloadAtCheck int
 }
 
 func (m *zoneReviewMap) ReviewTargetsCurrent(_ context.Context, targets []planner.MapZone) (bool, error) {
 	m.checks++
+	if m.reloadAtCheck == m.checks {
+		m.load++
+	}
 	for _, target := range targets {
 		if target.ID == m.staleID {
 			return false, nil
@@ -92,6 +96,10 @@ func (*zoneReviewMap) Route(_ context.Context, from, to planner.Point, _ []plann
 }
 
 func zoneReviewHandler(t *testing.T, plans *planner.Planner, parking bool) http.Handler {
+	return reviewFixture(t, plans, parking, "", "1s")
+}
+
+func reviewFixture(t *testing.T, plans *planner.Planner, parking bool, coordinates, bound string) http.Handler {
 	t.Helper()
 	if err := planner.WithPromotionCap(3, "fixture")(plans); err != nil {
 		t.Fatal(err)
@@ -118,6 +126,9 @@ func zoneReviewHandler(t *testing.T, plans *planner.Planner, parking bool) http.
 	} else {
 		evidence += "service-direct\troadside\tfield-27\n" + ground
 	}
+	if coordinates != "" {
+		evidence = strings.Replace(evidence, "stops-v2", "stops-v3", 1) + coordinates
+	}
 	path := filepath.Join(t.TempDir(), "stops.tsv")
 	if err := os.WriteFile(path, []byte(evidence), 0600); err != nil {
 		t.Fatal(err)
@@ -132,7 +143,7 @@ func zoneReviewHandler(t *testing.T, plans *planner.Planner, parking bool) http.
 		config.EnvPromotionCap: "3", config.EnvPromotionCapOrigin: "fixture",
 		config.EnvCorridorFloor: "25", config.EnvCorridorCap: "50", config.EnvCorridorGrowth: "1", config.EnvCorridorOrigin: "fixture",
 		config.EnvGradient: "0.1", config.EnvGradientOrigin: "fixture",
-		config.EnvUncertainBound: "1s", config.EnvUncertainBoundOrigin: "reserve-bound-fixture",
+		config.EnvUncertainBound: bound, config.EnvUncertainBoundOrigin: "reserve-bound-fixture",
 		config.EnvStoppingMaximum: "5", config.EnvStoppingOrigin: "fixture",
 		"TURFGPS_EXIT_AND_LOCK": "3s", "TURFGPS_UNLOCK_AND_ENTER": "5s", "TURFGPS_CAR_TIMING_ORIGIN": "fixture",
 		"TURFGPS_WALKING_MPS": "1", "TURFGPS_WALKING_CALIBRATION": "stone:0:1:1", "TURFGPS_WALKING_ORIGIN": "fixture",
@@ -188,15 +199,19 @@ type liveReviewReport struct {
 		Routes             []bool
 		Removed, Suggested int32
 		CanUndo            bool
+		Reserve            json.RawMessage
 	}
 }
 
-func reviewPost(t *testing.T, h http.Handler, initialRoutes int) func(string, string, int) liveReviewReport {
+func reviewPost(t *testing.T, h http.Handler, initialRoutes int, extraAccept ...string) func(string, string, int) liveReviewReport {
 	return func(path, body string, status int) liveReviewReport {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
 		r.Header.Set("Accept", "application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json")
 		r.Header.Set("Content-Type", "application/json")
+		for _, media := range extraAccept {
+			r.Header.Add("Accept", media)
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != status {
@@ -225,6 +240,74 @@ func reviewPost(t *testing.T, h http.Handler, initialRoutes int) func(string, st
 const reviewSearch = `{"origin":{"latitude":59,"longitude":17.99},"destination":{"latitude":59,"longitude":18.01},
  "placed_stops":[{"after":0,"at":{"latitude":59,"longitude":17.995},"access_confirmed_at":{"latitude":59,"longitude":17.995}}],
  "additional_time_seconds":120,"attribute_order":[3,6,8,9,13,14,15,16,21,22,23]}`
+
+const reserveMedia = "application/vnd.turfgps.reserve+json"
+
+// The placed waypoint occurs at both leg boundaries. East is vertex 5.
+const eastScreen = "measured-m\t3\tsurvey-A\nborderline\t5\t4\t3\tsurvey-A\tvisit-B\n"
+
+func TestLiveReserveProposal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := &zoneReviewMap{sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1}
+		h := reviewFixture(t, reportInputsWithMap(t, m).Planner, false, eastScreen, "120s")
+		post := reviewPost(t, h, 1, reserveMedia)
+		first := post("/recommendations", reviewSearch, 200)
+		if first.Review.Reserve != nil || len(first.Routes[0]) != 1 || first.Routes[0][0].Zone != 7 {
+			t.Fatal("unexpected initial selection")
+		}
+		const path = "/recommendations/review"
+		body := fmt.Sprintf(`{"token":%q,"revision":0,"route":0,"action":"reject","zone":7}`, first.Review.Token)
+		next := post(path, body, 200)
+		r := next.Review
+		if r.Removed != 7 || !r.CanUndo || r.Suggested != 0 || len(next.Routes[0]) != 0 || len(next.RouteInfo[0].Map.Zones) != 0 || next.RouteInfo[0].AdditionalTimeSeconds != "0" {
+			t.Fatal("proposal changed selection or time")
+		}
+		var want, got any
+		const proposal = `{"zone":{"id":8,"name":"East","latitude":58.999981,"longitude":18.001023,"stop":{"latitude":59,"longitude":18.001}},"coordinateBorderline":true,"stoppingUnverified":true,"upperBoundSeconds":"120"}`
+		if json.Unmarshal([]byte(proposal), &want) != nil || json.Unmarshal(r.Reserve, &got) != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("unexpected proposal %s", r.Reserve)
+		}
+		post(path, body, 409)
+		undo := fmt.Sprintf(`{"token":%q,"revision":1,"route":0,"action":"undo"}`, r.Token)
+		back := post(path, undo, 200)
+		if back.Review.Reserve != nil || back.Review.CanUndo || !reflect.DeepEqual(back.RouteInfo, first.RouteInfo) || !reflect.DeepEqual(back.Routes, first.Routes) {
+			t.Fatal("Undo did not restore original selection")
+		}
+		retry := post(path, strings.Replace(body, `"revision":0`, `"revision":2`, 1), 200)
+		if !reflect.DeepEqual(retry.Review.Reserve, r.Reserve) {
+			t.Fatal("lost proposal after Undo")
+		}
+		time.Sleep(30 * time.Minute)
+		post(path, strings.Replace(undo, `"revision":1`, `"revision":3`, 1), 410)
+	})
+}
+
+func TestLiveReserveWithheld(t *testing.T) {
+	for _, tc := range []struct {
+		name, media, evidence, bound string
+		reload, status               int
+		suggested                    int32
+	}{
+		{"legacy", "", eastScreen, "120s", 0, 200, 0},
+		{"declined", reserveMedia + ";q=0", eastScreen, "120s", 0, 200, 0},
+		{"over ceiling", reserveMedia, eastScreen, "120.000000001s", 0, 200, 0},
+		{"wrong visit", reserveMedia, strings.Replace(eastScreen, "borderline\t5", "borderline\t4", 1), "120s", 0, 200, 0},
+		{"priced", reserveMedia, "", "120s", 0, 200, 8},
+		{"reload during final target check", reserveMedia, eastScreen, "120s", 2, 410, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &zoneReviewMap{sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1, reloadAtCheck: tc.reload}
+			h := reviewFixture(t, reportInputsWithMap(t, m).Planner, false, tc.evidence, tc.bound)
+			post := reviewPost(t, h, 1, tc.media)
+			first := post("/recommendations", reviewSearch, 200)
+			body := fmt.Sprintf(`{"token":%q,"revision":0,"route":0,"action":"reject","zone":7}`, first.Review.Token)
+			next := post("/recommendations/review", body, tc.status)
+			if next.Review.Reserve != nil || next.Review.Suggested != tc.suggested {
+				t.Fatalf("reserve %s, suggested %d", next.Review.Reserve, next.Review.Suggested)
+			}
+		})
+	}
+}
 
 func TestLiveZoneReviewTargetFreshness(t *testing.T) {
 	for _, tc := range []struct {

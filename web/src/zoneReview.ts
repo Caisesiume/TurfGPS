@@ -3,7 +3,7 @@ import type { Point } from './journey'
 import { parseReviewEdit, type parse, type RouteGeometry } from './StopReview'
 
 export type { Review } from './StopReview'
-export type ReviewAction = { action: 'reject'; zone: number } | { action: 'undo' }
+export type ReviewAction = { action: 'reject'; zone: number; requestReserve?: true } | { action: 'undo' }
 type Report = ReturnType<typeof parse>
 type Snapshot = { report: Report; route: number }
 
@@ -67,6 +67,7 @@ export async function editReview(report: Report, route: number, action: ReviewAc
   let token: string
   let revision: number
   let response: Response
+  const requestReserve = action.action === 'reject' && action.requestReserve === true
   try {
     const review = report.review
     const selected = report.routeInfo?.[route]?.map
@@ -80,8 +81,11 @@ export async function editReview(report: Report, route: number, action: ReviewAc
     token = review.token
     revision = review.revision
     const body = { token, revision, route, action: action.action, zone: action.action === 'reject' ? action.zone : undefined }
+    const headers = requestReserve ? {
+      ...recommendationHeaders, Accept: recommendationHeaders.Accept + ', application/vnd.turfgps.reserve+json',
+    } : recommendationHeaders
     response = await fetch(apiBaseUrl + '/recommendations/review', {
-      method: 'POST', headers: recommendationHeaders, body: JSON.stringify(body),
+      method: 'POST', headers, body: JSON.stringify(body),
       signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
     })
   } catch {
@@ -98,7 +102,7 @@ export async function editReview(report: Report, route: number, action: ReviewAc
   // Never surface a response body, JSON parser excerpt or transport error.
   try {
     if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/json') throw new Error()
-    const next = parseReviewEdit(await response.text(), map)
+    const next = parseReviewEdit(await response.text(), map, requestReserve ? 'reserve' : 'legacy')
     const result = next.review!
     if (signal.aborted || result.token !== token || result.revision !== revision + 1) throw new Error()
     if (action.action === 'reject') {
