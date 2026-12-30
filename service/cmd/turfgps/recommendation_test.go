@@ -194,6 +194,7 @@ func TestRecommendationIncomplete(t *testing.T) {
 		"speed adjustment": func(i *recommendationInputs) { i.Checks.Walking.SegmentMPS = nil },
 		"ranking":          func(i *recommendationInputs) { i.Ranking = planner.AttributeRanking{} },
 		"walks":            func(i *recommendationInputs) { i.Walks = nil },
+		"both strategies":  func(i *recommendationInputs) { i.CheckedPrefixes = true },
 		"between":          func(i *recommendationInputs) { i.Between = nil },
 		"timings":          func(i *recommendationInputs) { i.Timings = nil },
 		"exclusions":       func(i *recommendationInputs) { i.Checks.Excluded = nil },

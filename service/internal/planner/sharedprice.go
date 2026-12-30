@@ -60,6 +60,9 @@ func walkingRecommendations(checks AccessChecks, between ValidateBetween, timing
 			return nil, err
 		}
 		priced, err := priceGroups(ctx, candidates, groups, takeover)
+		if err == nil && between == nil && checks.routeServices && checks.routeWalks {
+			bindPrefixes(priced, checks, takeover)
+		}
 		if err == nil && checks.routeServices {
 			// A shared visit follows its chosen anchor, independent of promotion order.
 			slices.SortStableFunc(priced, func(a, b DetourCandidate) int {

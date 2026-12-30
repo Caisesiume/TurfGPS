@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
-	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 	"github.com/Caisesiume/TurfGPS/service/internal/elevation"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
@@ -58,7 +57,7 @@ func newLiveHandler(lookup config.LookupFunc, cfg *planning, plans *planner.Plan
 				Walking: timing.Walking,
 				Labels:  planner.ConfidenceLabels{Supported: "supported", Uncertain: "uncertain"},
 			}.WithCoordinateScreen(stops.Snapshot(), stops.Measurement, stops.CoordinateReview),
-			Between: independentWalks,
+			CheckedPrefixes: true,
 			Notices: planner.RecommendationView{
 				CandidateLimitNotice:    "The search reached its candidate limit. Some nearby zones were not checked.",
 				UnmappedApproachNotice:  "The walking approach is uncertain because it is not mapped.",
@@ -66,10 +65,4 @@ func newLiveHandler(lookup config.LookupFunc, cfg *planning, plans *planner.Plan
 			},
 		}, nil
 	})
-}
-
-// FR-078. Reviewed walks from the car do not establish a connection
-// between zones. Keep each stop independent without a verified link.
-func independentWalks(ctx context.Context, _, _ corridor.Zone) (planner.WalkingLeg, error) {
-	return planner.WalkingLeg{}, ctx.Err()
 }

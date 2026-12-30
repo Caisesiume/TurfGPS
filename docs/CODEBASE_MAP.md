@@ -138,7 +138,12 @@ car position before uncertain terrain or walking evidence can end evaluation.
 `internal/planner/reviewpresentation.go` retains independent candidates on
 the server for the selected road. `reviewoffer.go` checks the exact visit,
 car position, site and map publication. `reviewterms.go` and `zonereview.go`
-support unwarned roads with independently priced stops. Rejection preserves
+support unwarned roads with independently priced stops and checked shared
+walks. The live evaluator in `sharedprice.go` can group walks at the same
+car visit when each shorter walk is an exact prefix of the longer one and
+sharing saves time. `reviewprefix.go` rechecks each member and reprices the
+surviving walk before the replacement or reserve budget is assessed.
+Rejection preserves
 other visits, accumulates exclusions and rechecks access, the time ceiling
 and notices before returning the route. Undo restores one prior selection
 and its exclusions. Uncertain reserves remain unpriced, unscored and

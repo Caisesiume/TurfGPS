@@ -152,15 +152,18 @@ func zoneReviewHandler(t *testing.T, plans *planner.Planner, parking bool) http.
 	return h
 }
 
+type reviewWalk struct{ Outbound, Return []planner.Point }
+
 type reviewZone struct {
+	Walk                *reviewWalk
 	ID                  int32
 	Name                string
 	Latitude, Longitude float64
 	Stop                planner.Point
 }
 
-var westZone = reviewZone{7, "West", 59.000012, 17.998989, planner.Point{Latitude: 59, Longitude: 17.999}}
-var eastZone = reviewZone{8, "East", 58.999981, 18.001023, planner.Point{Latitude: 59, Longitude: 18.001}}
+var westZone = reviewZone{nil, 7, "West", 59.000012, 17.998989, planner.Point{Latitude: 59, Longitude: 17.999}}
+var eastZone = reviewZone{nil, 8, "East", 58.999981, 18.001023, planner.Point{Latitude: 59, Longitude: 18.001}}
 
 type liveReviewReport struct {
 	Routes [][]struct {
@@ -508,7 +511,7 @@ func TestLiveAlternativeReview(t *testing.T) {
 	check(first, 0, westZone)
 	check(first, 1, eastZone)
 	next := post("/recommendations/review", fmt.Sprintf(`{"token":%q,"revision":0,"route":1,"action":"reject","zone":8}`, first.Review.Token), 200)
-	check(next, 0, reviewZone{10, "Far East", 59.000016, 18.001511, planner.Point{Latitude: 59, Longitude: 18.0015}})
+	check(next, 0, reviewZone{nil, 10, "Far East", 59.000016, 18.001511, planner.Point{Latitude: 59, Longitude: 18.0015}})
 	if next.Review.Removed != 8 || next.Review.Suggested != 10 || !next.Review.CanUndo || !slices.Equal(next.RouteInfo[0].Map.Legs, first.RouteInfo[1].Map.Legs) {
 		t.Fatal("replacement did not retain alternative B")
 	}

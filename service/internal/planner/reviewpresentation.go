@@ -11,6 +11,27 @@ type reviewPool struct {
 	base       DetourBase
 	candidates map[int32]DetourCandidate
 	order      []int32
+	prefixes   map[*walkCaptures]Stop
+}
+
+// Keep the exact evaluated groups alongside the independent fallback pool.
+// Flattened individuals alone cannot establish that a group was offered.
+func evaluatedReviewPool(base DetourBase, evaluated []DetourCandidate) (reviewPool, []DetourCandidate) {
+	singles := independentCandidates(evaluated)
+	if singles == nil {
+		return newReviewPool(base, evaluated), nil
+	}
+	pool := newReviewPool(base, singles)
+	for _, d := range evaluated {
+		s := d.candidate.estimate.stop
+		if d.road == base.road && d.prefix != nil && s.additional != nil && d.prefix.original == s && len(d.individuals) == len(d.prefix.ids) {
+			if pool.prefixes == nil {
+				pool.prefixes = make(map[*walkCaptures]Stop)
+			}
+			pool.prefixes[s.additional] = s
+		}
+	}
+	return pool, singles
 }
 
 func newReviewPool(base DetourBase, singles []DetourCandidate) reviewPool {
