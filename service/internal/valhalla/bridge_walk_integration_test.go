@@ -199,10 +199,6 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 			}
 			checkBridgeTrace(t, c, encoded, trace, ways)
 
-			if len(request) == len(mapped) {
-				probeInsetEndpoint(t, c, points[:2])
-				probeInsetEndpoint(t, c, points[len(points)-2:])
-			}
 		})
 		from, to = to, from
 		slices.Reverse(vertices)
@@ -251,27 +247,6 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 	}
 	t.Logf("TraceWalk directed spans %v; published ways %+v", got, trip.Ways)
 	return got
-}
-
-// Initial pinned-engine diagnostics only. Neither result feeds TraceWalk.
-func probeInsetEndpoint(t *testing.T, c *Client, points []planner.Point) {
-	t.Helper()
-	raw, err := c.post(t.Context(), c.traceURL, walkTraceRequest(points))
-	if err != nil {
-		t.Logf("endpoint probe %v: %v", points, err)
-		return
-	}
-	var trace traceResponse
-	if err := json.Unmarshal(raw, &trace); err != nil || trace.Shape.value == nil {
-		t.Logf("endpoint probe %v: %s (%v)", points, raw, err)
-		return
-	}
-	shape, err := decodeShape(*trace.Shape.value)
-	var ids []int64
-	for _, e := range trace.Edges.value {
-		ids = append(ids, e.WayID.value)
-	}
-	t.Logf("endpoint probe %v: shape %v ways %v (%v)", points, shape, ids, err)
 }
 
 func bridgeVertex(a, b planner.Point) bool {

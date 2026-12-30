@@ -118,9 +118,9 @@ func walkTraceRequest(points []planner.Point) traceRequest {
 	for i, p := range points {
 		vertices[i] = walkVertex{Lat: p.Latitude, Lon: p.Longitude}
 	}
-	// Valhalla 3.9.1 worker.cc and loki/trace_route_action.cc: minimum
-	// positive integer candidate search, never a tolerance for agreement.
-	vertices[0].SearchCutoff = 1
+	// Only the destination is missing. Restrict its candidate search to
+	// the smallest positive whole metre (Valhalla 3.9.1 src/worker.cc).
+	// Changing the start search can lose a valid approach on the return.
 	vertices[len(vertices)-1].SearchCutoff = 1
 	return traceRequest{Shape: vertices, Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
 		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}}

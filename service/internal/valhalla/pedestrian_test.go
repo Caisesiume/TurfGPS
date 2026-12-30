@@ -130,7 +130,7 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 				var want []any
 				for i, p := range points {
 					vertex := map[string]any{"lat": p.Latitude, "lon": p.Longitude}
-					if i == 0 || i == len(points)-1 {
+					if i == len(points)-1 {
 						vertex["search_cutoff"] = float64(1)
 					}
 					want = append(want, vertex)
