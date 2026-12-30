@@ -22,6 +22,16 @@ func Run(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("obstacle-inventory", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	limit := flags.Int("max-refs", 5000000, "maximum distinct typed dependencies")
+	var review, pin, loadID string
+	for name, target := range map[string]*string{"review": &review, "review-sha256": &pin, "load-id": &loadID} {
+		flags.Func(name, "review publication parameter", func(value string) error {
+			if value == "" || *target != "" {
+				return fmt.Errorf("supply -%s once with a nonempty value", name)
+			}
+			*target = value
+			return nil
+		})
+	}
 	var expected string
 	flags.Func("expected-sha256", "lowercase SHA-256 of the complete PBF", func(value string) error {
 		if expected != "" {
@@ -36,7 +46,7 @@ func Run(args []string, out io.Writer) error {
 		expected = value
 		return nil
 	})
-	const usage = "usage: turfgps obstacle-inventory [-max-refs N] [-expected-sha256 HEX] extract.osm.pbf"
+	const usage = "usage: turfgps obstacle-inventory [-max-refs N] [-expected-sha256 HEX] [-review TSV -review-sha256 HEX -load-id N] extract.osm.pbf"
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%w: %s", err, usage)
 	}
@@ -49,10 +59,22 @@ func Run(args []string, out io.Writer) error {
 	}
 	defer func() { _ = f.Close() }()
 	buf := bufio.NewWriter(out)
-	if err := inventory(f, buf, *limit, expected); err != nil {
-		return err
+	s := newScan(buf, *limit)
+	if review != "" || pin != "" || loadID != "" {
+		load, parseErr := strconv.ParseInt(loadID, 10, 64)
+		if parseErr != nil || load <= 0 || decimal(load) != loadID {
+			return fmt.Errorf("review requires a canonical positive -load-id")
+		}
+		s.audit, err = readAudit(review, pin, load, expected, *limit)
+		if err != nil {
+			return err
+		}
 	}
-	return buf.Flush()
+	err = s.run(f, expected)
+	if flushErr := buf.Flush(); flushErr != nil {
+		return flushErr
+	}
+	return err
 }
 
 func candidate(tags map[string]string) bool {
@@ -107,6 +129,7 @@ const (
 var kinds = [...]string{"node", "way", "relation"}
 
 type scan struct {
+	audit     *audit
 	phase     int
 	remaining int
 	refs      [3]map[int64]bool
@@ -124,9 +147,15 @@ func newScan(w io.Writer, limit int) *scan {
 // Re-read instead of retaining the extract or assuming nodes precede ways.
 // Only the final pass writes objects. The digest trailer commits to all three reads.
 func inventory(f io.ReadSeeker, w io.Writer, limit int, expected string) error {
-	s := newScan(w, limit)
+	return newScan(w, limit).run(f, expected)
+}
+
+func (s *scan) run(f io.ReadSeeker, expected string) error {
 	var digest string
 	for s.phase = collectMembers; s.phase <= emit; s.phase++ {
+		if s.audit != nil {
+			s.audit.phase = s.phase
+		}
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
@@ -172,6 +201,11 @@ func (s *scan) finish(digest string) error {
 			}
 		}
 	}
+	if s.audit != nil {
+		if err := s.audit.report(s.out); err != nil {
+			return err
+		}
+	}
 	return s.out.Encode(map[string]string{"pbf_sha256": digest})
 }
 
@@ -207,6 +241,12 @@ func (s *scan) selected(kind osmpbf.MemberType, id int64, tags map[string]string
 func (*scan) Header(osmpbf.Header) error { return nil }
 
 func (s *scan) Node(n osmpbf.Node) error {
+	if s.audit != nil {
+		if s.phase == emit {
+			s.selected(osmpbf.MemberNode, n.ID, nil)
+		}
+		return s.audit.Node(n)
+	}
 	if s.phase != emit || !s.selected(osmpbf.MemberNode, n.ID, n.Tags) {
 		return nil
 	}
@@ -214,6 +254,11 @@ func (s *scan) Node(n osmpbf.Node) error {
 }
 
 func (s *scan) Way(w osmpbf.Way) error {
+	if s.audit != nil {
+		if err := s.audit.Way(w); err != nil {
+			return err
+		}
+	}
 	if s.phase == collectMembers || !s.selected(osmpbf.MemberWay, w.ID, w.Tags) {
 		return nil
 	}
@@ -223,6 +268,9 @@ func (s *scan) Way(w osmpbf.Way) error {
 				return err
 			}
 		}
+		return nil
+	}
+	if s.audit != nil {
 		return nil
 	}
 	row := object{Kind: "way", ID: decimal(w.ID), Tags: w.Tags, Nodes: make([]string, len(w.Nodes))}
@@ -236,6 +284,11 @@ func (s *scan) Way(w osmpbf.Way) error {
 }
 
 func (s *scan) Relation(r osmpbf.Relation) error {
+	if s.audit != nil {
+		if err := s.audit.Relation(r); err != nil {
+			return err
+		}
+	}
 	if s.phase == collectNodes {
 		return nil
 	}
@@ -251,6 +304,9 @@ func (s *scan) Relation(r osmpbf.Relation) error {
 		return nil
 	}
 	if !s.selected(osmpbf.MemberRelation, r.ID, r.Tags) && !r.ConflictingTags {
+		return nil
+	}
+	if s.audit != nil {
 		return nil
 	}
 	row := object{Kind: "relation", ID: decimal(r.ID), Tags: r.Tags, Conflict: r.ConflictingTags, Members: make([]member, len(r.Members))}
