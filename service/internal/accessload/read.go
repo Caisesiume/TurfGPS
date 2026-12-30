@@ -192,6 +192,9 @@ type Extract struct {
 	// Areas include features marked through a site.
 	Areas []Area
 
+	// Independent outlines for #300. These do not establish access or a stop.
+	parkingAreas []parkingArea
+
 	// WayFeatures, BarrierFeatures and AreaFeatures are the counts of
 	// features carrying keys directly or through a site, counted as they were
 	// read; WayFeatures counts only the ways whose geometry was built, and
@@ -376,13 +379,14 @@ func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, 
 	}
 	waySkips.siteIDs, missing.siteIDs = skips.siteIDs, skips.siteIDs
 	rels := &relationsPass{sites: sites.features, members: map[int64]bool{}, oldStyle: map[int64][]oldStyleRelation{}, skips: skips}
-	if err := readAgain(path, sha, "relations", rels); err != nil {
+	parking := newParkingReader()
+	if err := readAgain(path, sha, "relations", &parkingRelations{rels, parking}); err != nil {
 		return nil, err
 	}
 
 	first := &waysPass{sites: sites.features, nodesOf: map[int64]bool{}, members: rels.members, memberNodes: map[int64][]int64{}, oldStyle: rels.oldStyle, oldStyleSeen: map[int64]bool{}, skips: skips}
 
-	if err := readAgain(path, sha, "ways", first); err != nil {
+	if err := readAgain(path, sha, "ways", &parkingWays{first, parking}); err != nil {
 		return nil, err
 	}
 
@@ -400,11 +404,13 @@ func readFile(path string, log *slog.Logger, stageNode func(osmpbf.Node) error, 
 		barrierIDs: map[int64]bool{},
 	}
 
-	if err := readAgain(path, sha, "nodes", second); err != nil {
+	points := parking.points(second)
+	if err := readAgain(path, sha, "nodes", points); err != nil {
 		return nil, err
 	}
 
 	ex := &Extract{
+		parkingAreas:    parking.outlines(points.coords),
 		SHA256:          sha,
 		Timestamp:       second.timestamp,
 		Barriers:        second.barriers,

@@ -141,7 +141,8 @@ func column(key string) string {
 // latitude.
 const (
 	truncateFeatures = `TRUNCATE public.access_site_member, public.access_way_exit, public.access_barrier_way, public.access_area, public.access_barrier, public.access_way, public.stopping_way, public.pedestrian_way,
- public.area_run_part, public.area_run_unknown, public.area_run_publication`
+ public.area_run_part, public.area_run_unknown, public.area_run_publication,
+ public.parking_area, public.parking_publication`
 
 	insertWays = `
 INSERT INTO public.access_way (way_id, ` + keyColumns + `, geom, nodes)
@@ -431,6 +432,10 @@ func load(ctx context.Context, pool *pgxpool.Pool, ex *Extract, path string, mar
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return Record{}, fmt.Errorf("checking stopping evidence: %w", err)
+		}
+
+		if err := publishParking(ctx, tx, rec, ex.parkingAreas); err != nil {
+			return Record{}, fmt.Errorf("publishing parking boundaries: %w", err)
 		}
 	}
 

@@ -448,6 +448,47 @@ For rollback stop updated readers and writers first.
 **`0015_parking_notice.down.sql` irreversibly discards notice evidence.**
 Reapply and repeat the guarded reload to restore it.
 
+**Independent parking outlines (#300).** Apply 0016 after 0015. Keep the
+0015 notice checks above. A restricted-area outline cannot supply the
+independent set of parking features, which includes unrestricted lots.
+
+1. Rehearse on isolated CI PostGIS at 0015. Follow the
+   [migration procedure](guides/migrations.md). Inspect the catalog and
+   trigger definitions, record the precondition audit and apply
+   `migrations/0016_parking_area.sql` twice to check idempotence. Verify
+   the typed key, SRID, geometry type and seal invalidation. Use
+   `EXPLAIN` to confirm GiST use for point containment. Run synthetic
+   probes and verification scripts only on that disposable database.
+   Check that a legacy load has no seal, a full reload publishes one,
+   and changing the geometry invalidates it even at constant row count.
+   Rehearse rollback, reapplication and reload. Record the results in the PR.
+2. Drain planning and stop old writers. After PR approval and explicit
+   Owner authorisation, repeat the audit, apply 0016 deliberately and
+   verify the schema before updating the loader and readers. Repeat the
+   guarded file build below even for an unchanged digest. Step 3 replaces
+   the outlines and seals their count in the access load transaction.
+   Keep the existing skip guard. Never backfill legacy loads or repair a
+   seal by hand.
+3. Before step 4, require exactly one row below matching the new load ID
+   and the act's SHA-256. A sealed zero count is valid. Retain the area
+   run, site, stopping, notice and tile checks.
+
+   ```sql
+   SELECT l.id, l.extract_sha256, p.area_rows AS parking_rows
+   FROM public.osm_extract_load AS l
+   JOIN public.parking_publication AS p ON p.load_id = l.id
+   WHERE l.current AND l.classification_revision = 'RD-088'
+     AND l.site_member_rows = (SELECT count(*) FROM public.access_site_member)
+     AND p.area_rows = (SELECT count(*) FROM public.parking_area WHERE load_id = l.id);
+   ```
+
+A failed transaction leaves the previous publication in place. On a
+post-commit mismatch keep planning drained and repeat the guarded build
+before swapping. For rollback stop the updated readers and writers first.
+**`0016_parking_area.down.sql` irreversibly discards independent outlines
+and their seals.** Leave 0015 in place and use the compatible prior release.
+Reapply 0016 and repeat the full guarded file reload to restore evidence.
+
 **The act, in order.** Each step starts only once the one before it has succeeded.
 
 1. **Fix the file.** The `.osm.pbf` file is copied once, into a directory of the act's own. The SHA-256 is computed from the copy, not from its source, the copy is renamed to that SHA-256 as 64 lower-case hexadecimal digits followed by `.osm.pbf`, and its write permission is removed. That path is the **act's file**, and it is the only file the act reads from here on: the act derives it here and passes it to steps 2 and 3, and no later step is given a path by hand. From the SHA-256 comes the **tile stamp**: the SHA-256's first 16 hexadecimal digits, read as an unsigned 64-bit integer. A file whose stamp is zero cannot be served, because the engine omits a zero stamp from what it reports ([`serializers.cc:120`](https://github.com/valhalla/valhalla/blob/3.9.1/src/tyr/serializers.cc#L120)).

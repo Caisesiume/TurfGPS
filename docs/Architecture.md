@@ -1181,6 +1181,40 @@ cannot establish how many times a gate was crossed.
 Charge every interval and gate to `withinWarnedBound`. The rows
 prove neither public reachability nor legal turns or parking exemptions.
 
+**Parking outlines (#300, AC13–17).** Migration 0016 stores independent
+geometry in `public.parking_area`, keyed by `(load_id, osm_type, osm_id)`
+with a GiST index on `geom geometry(MultiPolygon,4326)`. The full file
+loader retains complete, supported surface `amenity=parking` ways and
+multipolygons, including unrestricted lots. It preserves holes and separate
+components. It withholds ambiguous members, direct site members, marked
+features and unsupported tags such as level or structure qualifiers.
+This leaves access classification, site interpretation and skip counts unchanged. Restricted
+parking notices still use 0015's `access_area` evidence and coverage rules.
+
+Only the full file load seals the row count in `public.parking_publication`
+in the same transaction. Changing the outlines invalidates the seal.
+`accessstore.Store.ParkingFootprints` requires the current load ID and
+digest, RD-088 classification, site evidence and matching seal. Reject stale,
+missing or invalid evidence. An empty sealed set is distinct from a missing
+publication.
+
+For a stop strictly inside several nested or overlapping features, return
+each typed OSM identity independently. A boundary point gives no evidence
+for that feature. Without spans the query returns just the containing
+features. With spans, resolve each source segment in the same load's sealed
+`area_run_part` by way, ordinal and ordered node IDs. Never snap to a
+nearby line. Clip to the supplied `From` and `To` and intersect separately
+with each containing feature. Keep positive-length interior intervals
+separate across holes and gaps. Reject ambiguous travel along a boundary.
+Tangencies and isolated contacts contribute no length.
+
+Results are ordered by OSM type and ID. Each `ParkingPart.Span` indexes
+the input spans from zero. Parts follow span then traversal order, retaining
+full source-segment fractions (decreasing on reverse travel). Only database
+integration tests call this method pending verified legal reachability.
+Containment establishes no parking eligibility, legal turn or route
+permission. The client API and existing proof checks are unchanged.
+
 **Proposed routing through parking areas.** With explicit graph evidence,
 `warnedParkingGraph.provesBound` checks the combined FR-129 bound.
 It applies `allowed` separately to each drive
@@ -1243,10 +1277,9 @@ behind a marking, but keep uncertain parts out of the parking seed input.
 This conservative check can prove unchanged travel without deciding which
 side of a gate is public. Withhold any insertion needing a missing proof.
 
-**Parking sets (RD-081, RD-082, RD-083).** Supply complete parking way and
-multipolygon outlines keyed by OSM type and ID, preserving holes, components
-and overlaps. Membership flags, parking nodes and access polygons alone do
-not supply them. Use whole-part containment after cutting, and actual car
+**Parking sets (RD-081, RD-082, RD-083).** Use the independent outlines
+above. Membership flags, parking nodes and access polygons alone cannot
+establish containment. Require whole-part containment after cutting and actual car
 connections at the correct level. A geometric intersection gives no turn.
 Unresolved containment supplies no exception.
 
