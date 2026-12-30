@@ -1,0 +1,171 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import LiveJourney from './LiveJourney'
+import { apiBaseUrl } from './api'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const point = (longitude: number) => ({ latitude: 57, longitude })
+const origin = point(11)
+const first = point(11.02)
+const second = point(11.04)
+const locations = [origin, first, second, origin]
+const token = 'A'.repeat(43)
+const pier = { id: 82, name: 'Pier', stop: point(11.01) }
+const oak = { id: 14, name: 'Oak', stop: point(11.03) }
+const hill = { id: 35, name: 'Hill', stop: point(11.035) }
+
+function proposal(revision = 0) {
+  const changed = revision === 1
+  const zones = [pier, changed ? hill : oak]
+  const map = {
+    legs: [{ shape: [origin, pier.stop, first] }, { shape: [first, oak.stop, hill.stop, second] }, { shape: [second, origin] }],
+    zones: zones.map(zone => ({ ...zone, ...zone.stop })),
+  }
+  return Response.json({
+    routes: [zones.map(zone => ({ zone: zone.id, notices: [zone.name + ' parking unverified.'] }))],
+    candidateLimitNotice: '',
+    routeInfo: [{ map, stretch: false, zoneDataStale: false, additionalTimeSeconds: changed ? '160' : '120' }],
+    review: { token, revision, routes: [true], removed: changed ? oak.id : 0, suggested: changed ? hill.id : 0, canUndo: changed },
+  })
+}
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
+const click = (name: string | RegExp) => fireEvent.click(button(name))
+const plan = 'Plan journey'
+const drive = 'Review driving route'
+const edit = (name: string, value: number) => fireEvent.change(screen.getByLabelText(name), { target: { value: String(value) } })
+
+function setup() {
+  const post = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
+    url.startsWith('/tiles/') ? Promise.resolve(new Response(null, { status: 404 })) : post(url, init))
+  render(<LiveJourney />)
+  for (const [i, location] of [origin, second, first, origin].entries()) {
+    const label = i === 0 ? 'Origin' : i === 3 ? 'Destination' : 'Intermediate ' + i
+    if (i === 1 || i === 2) click('Add intermediate destination')
+    edit(label + ' latitude', location.latitude)
+    edit(label + ' longitude', location.longitude)
+  }
+  click('Move intermediate 2 up')
+  edit('Extra time in minutes', 3)
+  fireEvent.click(screen.getByLabelText('Use my attribute order'))
+  return post
+}
+
+function request(post: ReturnType<typeof setup>, index: number, path: string) {
+  const [url, init] = post.mock.calls[index]!
+  expect(url).toBe(apiBaseUrl + path)
+  expect(init.method).toBe('POST')
+  return JSON.parse(String(init.body))
+}
+
+async function reviewSecondZone() {
+  click(plan)
+  await screen.findByRole('heading', { name: '2 zones' })
+  click('Review zones')
+  screen.getByRole('heading', { name: 'Pier' })
+  click('Keep zone')
+  screen.getByRole('heading', { name: 'Oak' })
+  screen.getByText('Zone 2 of 2 · Stop 2 of 2')
+}
+
+test('round trip preserves waypoint and zone order through replacement, undo and return to the planner', async () => {
+  const post = setup().mockResolvedValueOnce(proposal())
+    .mockResolvedValueOnce(proposal(1)).mockResolvedValueOnce(proposal(2))
+  await reviewSecondZone()
+  expect(request(post, 0, '/recommendations')).toMatchObject({
+    origin, intermediates: [first, second], destination: origin, additional_time_seconds: 180,
+  })
+  click('Suggest another')
+  await screen.findByRole('heading', { name: 'Hill' })
+  expect(request(post, 1, '/recommendations/review')).toEqual({ token, revision: 0, route: 0, action: 'reject', zone: oak.id })
+  screen.getByText('Hill parking unverified.')
+  screen.getByText(/Suggested replacement.*2 min 40 s/)
+  click('Previous')
+  screen.getByRole('heading', { name: 'Pier' })
+  click('Keep zone')
+  screen.getByRole('heading', { name: 'Hill' })
+  click('Undo')
+  await screen.findByRole('heading', { name: 'Oak' })
+  expect(request(post, 2, '/recommendations/review')).toEqual({ token, revision: 1, route: 0, action: 'undo' })
+  screen.getByText('Oak parking unverified.')
+  expect(screen.queryByText('Hill parking unverified.')).toBeNull()
+  click('Keep zone')
+  screen.getByRole('heading', { name: '2 zones' })
+  expect(screen.queryByText('Route confirmed')).toBeNull()
+  expect(post).toHaveBeenCalledTimes(3)
+  click('Back to edit')
+  expect(document.activeElement).toBe(button(plan))
+  expect(screen.getByLabelText<HTMLInputElement>('Intermediate 1 longitude').value).toBe(String(first.longitude))
+})
+
+function warnedDrive() {
+  const marked = [{ kind: 'way', osm_type: 'w', osm_id: 7, from: 0, to: 1 }]
+  return Response.json({
+    locations, zone_data_stale: false,
+    legs: [
+      { shape: [origin, first], warned: false },
+      { shape: [first, second], warned: false },
+      { shape: [second, origin], warned: true, marked },
+    ],
+  })
+}
+
+test('late recommendation cannot replace a warned drive and explicit consent is confined to that review', async () => {
+  let finish!: (response: Response) => void
+  const post = setup().mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce(warnedDrive())
+    .mockResolvedValueOnce(new Response(null, { status: 422 })).mockResolvedValueOnce(warnedDrive())
+  click(plan)
+  click(drive)
+  expect(post.mock.calls[0]![1].signal?.aborted).toBe(true)
+  expect(request(post, 1, '/journeys')).toEqual({
+    origin, intermediates: [first, second], destination: origin, additional_time_seconds: 180,
+  })
+  const warning = await screen.findByRole('alert')
+  expect(warning.textContent).toMatch(/private property/)
+  const consent = 'I confirm taking this route across private property'
+  expect(screen.queryByText(consent)).toBeNull()
+  click('Use this route')
+  click('Back to review')
+  expect(screen.queryByText('Route confirmed')).toBeNull()
+  click('Use this route')
+  await act(async () => { finish(proposal()) })
+  expect(screen.getByRole('alert')).toBe(warning)
+  expect(screen.queryByText('Route confirmed')).toBeNull()
+  click(consent)
+  screen.getByText('Route confirmed')
+  click('Back to edit')
+  expect(document.activeElement).toBe(button(drive))
+  click(plan)
+  expect((await screen.findByRole('alert')).textContent).toContain('No stops can be shown.')
+  expect(screen.queryByText(consent)).toBeNull()
+  expect(screen.queryByText('Review zones')).toBeNull()
+  expect(request(post, 2, '/recommendations')).toEqual(request(post, 0, '/recommendations'))
+  edit('Extra time in minutes', 4)
+  click(drive)
+  await screen.findByRole('button', { name: 'Use this route' })
+  expect(screen.queryByText('Route confirmed')).toBeNull()
+  expect(screen.queryByText(consent)).toBeNull()
+  expect(request(post, 3, '/journeys').additional_time_seconds).toBe(240)
+})
+
+test('leaving a pending replacement aborts it and a late reply cannot change a fresh review', async () => {
+  let finish!: (response: Response) => void
+  const post = setup().mockResolvedValueOnce(proposal())
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve })).mockResolvedValueOnce(proposal())
+  await reviewSecondZone()
+  click('Suggest another')
+  expect(button('Keep zone').hasAttribute('disabled')).toBe(true)
+  click('Back to edit')
+  expect(post.mock.calls[1]![1].signal?.aborted).toBe(true)
+  await reviewSecondZone()
+  await act(async () => { finish(proposal(1)) })
+  screen.getByRole('heading', { name: 'Oak' })
+  expect(screen.queryByText('Undo')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
