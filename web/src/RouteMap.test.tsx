@@ -297,6 +297,8 @@ test('shared targets stay above the car, clear of the Stop badge and individuall
     expect(distance).toBeLessThan(47)
     fireEvent.click(button)
     expect(review).toHaveBeenLastCalledWith(i)
+    // Reselecting the active pin refocuses the map. Keep measuring the fitted route.
+    fireEvent.click(screen.getByLabelText('Fit route'))
   }
   rerender(<RouteMap {...props} onPick={pick} />)
   for (const button of buttons) fireEvent.click(button)

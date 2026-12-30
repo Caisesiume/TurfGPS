@@ -74,6 +74,31 @@ test('selecting a short walk leaves visible dashes between the car and zone dots
   expect(path()).toEqual(line)
 })
 
+test('only enabled zone selection restores walk detail from overflow after Fit route', () => {
+  const zones = [...Array.from({ length: 60 }, (_, i) => ({ ...zone, id: i + 2 })), checked]
+  const props = { journey, zones, active: 60 }
+  const onZone = vi.fn()
+  const onPick = vi.fn()
+  const { rerender } = render(<RouteMap {...props} />)
+  const points = () => screen.getByLabelText('Walk to zone 61 and back').getAttribute('points')
+  const detail = points()
+  fireEvent.click(screen.getByLabelText('Fit route'))
+  const overview = points()
+  expect(overview).not.toBe(detail)
+  const select = () => fireEvent.click(screen.getByText('Zone 61, East'))
+  select()
+  expect(points()).toBe(overview)
+  rerender(<RouteMap {...props} onPick={onPick} onZone={onZone} />)
+  select()
+  expect(onPick).toHaveBeenCalledWith(stop)
+  expect(onZone).not.toHaveBeenCalled()
+  expect(points()).toBe(overview)
+  rerender(<RouteMap {...props} onZone={onZone} />)
+  select()
+  expect(onZone).toHaveBeenCalledWith(60)
+  expect(points()).toBe(detail)
+})
+
 test('keeps walks separate and drops geometry when the next route has no walk', () => {
   const second = { ...checked, id: 2, name: 'West', ...stop, stop: target,
     walk: { outbound: checked.walk.return, return: outbound } }

@@ -416,7 +416,7 @@ test('selecting either shared zone highlights the same complete walk and preserv
   }
 })
 
-test('adjacent shared walks at one car keep separate focus and notices through Fit and route changes', () => {
+function renderAdjacentWalks() {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
   function pair(id: number, direction: number) {
     const near = { ...quay, latitude: quay.latitude + direction * 0.0004 }
@@ -441,6 +441,27 @@ test('adjacent shared walks at one car keep separate focus and notices through F
   }), 'service')
   render(<RecommendedRoute report={report} onEdit={vi.fn()} />)
   const trace = (range: string) => screen.getByLabelText('Walk to zones ' + range + ' and back')
+  return trace
+}
+
+test.each([2, 1])('after Fit route, tapping member %i restores the shared walk and warning', member => {
+  const trace = renderAdjacentWalks()
+  const points = () => trace('1–2').getAttribute('points')
+  const overview = points()
+  click('Zone 2, Point 2')
+  const detail = points()
+  expect(detail).not.toBe(overview)
+  click('Fit route')
+  expect(points()).toBe(overview)
+  expectSelection('Point 2', shared)
+  click('Zone ' + member + ', Point ' + member)
+  expectSelection('Point ' + member, shared)
+  expect(trace('1–2').getAttribute('stroke-width')).toBe('4')
+  expect(points()).toBe(detail)
+})
+
+test('adjacent shared walks at one car keep separate focus and notices through Fit and route changes', () => {
+  const trace = renderAdjacentWalks()
   const firstOverview = trace('1–2').getAttribute('points')
   function select(index: number, id: number, notice: string) {
     const overview = trace('1–2').getAttribute('points')
