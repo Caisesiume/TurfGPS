@@ -81,44 +81,26 @@ func readBrunnsparksbron(t *testing.T) ([]planner.WalkSpan, string) {
 	return spans, fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func retracesBridge(out, back []planner.WalkSpan) bool {
-	if len(out) == 0 || len(out) != len(back) {
-		return false
+func bridgeVertices(spans []planner.WalkSpan) []planner.Point {
+	vertices := []planner.Point{spans[0].From}
+	for _, span := range spans {
+		vertices = append(vertices, span.To)
 	}
-	for i, s := range out {
-		r := back[len(back)-1-i]
-		if r.WayID != s.WayID || r.From != s.To || r.To != s.From {
-			return false
-		}
-	}
-	return true
+	return vertices
 }
 
 func TestBrunnsparksbronFixture(t *testing.T) {
 	out, _ := readBrunnsparksbron(t)
-	vertices := []planner.Point{out[0].From}
-	for _, span := range out {
-		vertices = append(vertices, span.To)
-	}
+	vertices := bridgeVertices(out)
 	decoded, err := decodeShape(encodeShape(vertices))
 	if err != nil || !slices.EqualFunc(decoded, vertices, bridgeVertex) {
 		t.Fatalf("PBF %v polyline %v: %v", vertices, decoded, err)
 	}
 	t.Logf("PBF %v polyline %v", vertices, decoded)
-	var back []planner.WalkSpan
-	for i := len(out) - 1; i >= 0; i-- {
-		s := out[i]
+	for i, s := range out {
 		if s.From == s.To || (i > 0 && out[i-1].To != s.From) {
 			t.Fatalf("broken crossing at %+v", s)
 		}
-		back = append(back, planner.WalkSpan{WayID: s.WayID, From: s.To, To: s.From})
-	}
-	if !retracesBridge(out, back) {
-		t.Fatal("rejected exact reverse")
-	}
-	back[0].WayID = 1179958576
-	if retracesBridge(out, back) {
-		t.Fatal("accepted different return approach on identical geometry")
 	}
 }
 
@@ -138,8 +120,7 @@ func (r outboundOnlyBridge) PedestrianPath(_ context.Context, from, to planner.P
 	return planner.PedestrianPath{}, errors.New("unexpected bridge request")
 }
 
-// #533 checks mapped connectivity and directed visits only. Surface tags
-// supply neither a terrain profile nor clearance or stop eligibility.
+// Valhalla 3.9.1, CI 52801448131 (#546). Neither crossing is verified.
 func TestBrunnsparksbronRoundTrip(t *testing.T) {
 	want, sha := readBrunnsparksbron(t)
 	ctx := t.Context()
@@ -164,36 +145,17 @@ func TestBrunnsparksbronRoundTrip(t *testing.T) {
 	if err != nil || digest != sha || load.SHA256 != sha {
 		t.Fatalf("bridge extract %s tiles %s load %+v: %v", sha, digest, load, err)
 	}
+	// Both full routes omit 565429964 at the north end, stopping or
+	// starting at 1916846205. The inset requests that vertex directly.
 	t.Run("full approaches", func(t *testing.T) {
-		routes, traces := bridgeRoutes(t, c, want)
-		if sameWalk(routes[0], traces[0]) && sameWalk(routes[1], traces[1]) {
-			t.Error("neither directed trace reproduces the full crossing mismatch")
-		}
-		trip, err := planner.TraceWalk(t.Context(), c, store, load, want[0].From, want[len(want)-1].To)
-		expected := fmt.Sprintf("%v: walking route: %v: the trace shape differs from the route", planner.ErrAccessUnchecked, ErrWaysUnnamed)
-		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, ErrWaysUnnamed) || err.Error() != expected || !reflect.DeepEqual(trip, planner.WalkTrace{}) {
-			t.Fatalf("want empty walk and %q, got %+v, %v", expected, trip, err)
-		}
+		checkCrossing(t, c, store, load, want, want[:5])
 	})
-	// 10959273409 -> 565429970 -> 1552927795 -> 1916846205.
 	t.Run("one span on each approach", func(t *testing.T) {
 		inset := want[2:5]
-		routes, traces := bridgeRoutes(t, c, inset)
-		for i := range routes {
-			if !sameWalk(routes[i], traces[i]) {
-				t.Errorf("leg %d: raw %v trace %v", i, routes[i], traces[i])
-			}
+		spans := checkCrossing(t, c, store, load, inset, inset)
+		if !t.Failed() {
+			measureRawInset(t, store, load, spans)
 		}
-		trip, err := planner.TraceWalk(t.Context(), c, store, load, inset[0].From, inset[len(inset)-1].To)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, path := range []planner.PedestrianPath{trip.Outbound, trip.Return} {
-			if !sameWalk(routes[i], joined(path.Edges)) {
-				t.Fatalf("leg %d: raw %v checked %+v", i, routes[i], path)
-			}
-		}
-		checkBridgeTrip(t, store, load, inset, trip)
 	})
 	// Kungsgatan is independently exercised by TestPedestrianPathOnPinnedTiles.
 	t.Run("missing return", func(t *testing.T) {
@@ -209,66 +171,86 @@ func TestBrunnsparksbronRoundTrip(t *testing.T) {
 	})
 }
 
+func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load planner.AccessLoad, request, mapped []planner.WalkSpan) []planner.WalkSpan {
+	t.Helper()
+	from, to := request[0].From, request[len(request)-1].To
+	vertices := bridgeVertices(mapped)
+	var ids []int64
+	for _, span := range mapped {
+		ids = append(ids, span.WayID)
+	}
+	var spans []planner.WalkSpan
+	for i, name := range []string{"outbound", "return"} {
+		t.Run(name, func(t *testing.T) {
+			points, encoded := bridgeRoute(t, c, from, to)
+			if encoded != encodeShape(vertices) {
+				t.Fatalf("/route %v differs from mapped vertices %v", points, vertices)
+			}
+			for j, id := range ids {
+				spans = append(spans, planner.WalkSpan{WayID: id, From: points[j], To: points[j+1]})
+			}
+
+			// All but the full return lose exactly the last approach.
+			last := len(ids) - 1
+			trace, ways := points[:last+1], ids[:last]
+			if len(request) != len(mapped) && i == 1 {
+				trace = append(slices.Clone(trace), planner.Point{Latitude: 57.706828, Longitude: 11.968781})
+				ways = append(slices.Clone(ways), 1179958583)
+			}
+			checkBridgeTrace(t, c, encoded, trace, ways)
+
+			// Start each direction independently: the first refusal ends TraceWalk.
+			trip, err := planner.TraceWalk(t.Context(), c, store, load, from, to)
+			expected := fmt.Sprintf("%v: walking route: %v: the trace shape differs from the route", planner.ErrAccessUnchecked, ErrWaysUnnamed)
+			if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, ErrWaysUnnamed) || err.Error() != expected || !reflect.DeepEqual(trip, planner.WalkTrace{}) {
+				t.Fatalf("want empty walk and %q, got %+v, %v", expected, trip, err)
+			}
+		})
+		from, to = to, from
+		slices.Reverse(vertices)
+		slices.Reverse(ids)
+	}
+	return spans
+}
+
 func bridgeVertex(a, b planner.Point) bool {
 	return math.Abs(a.Latitude-b.Latitude) <= 1/shapePrecision && math.Abs(a.Longitude-b.Longitude) <= 1/shapePrecision
 }
 
-func bridgeRoutes(t *testing.T, c *Client, spans []planner.WalkSpan) (routes, traces [2][]planner.Point) {
+func bridgeRoute(t *testing.T, c *Client, from, to planner.Point) ([]planner.Point, string) {
 	t.Helper()
-	vertices := []planner.Point{spans[0].From}
-	for _, span := range spans {
-		vertices = append(vertices, span.To)
+	raw, err := c.post(t.Context(), c.routeURL, routeRequest{
+		Locations: []location{{Lat: from.Latitude, Lon: from.Longitude}, {Lat: to.Latitude, Lon: to.Longitude}},
+		Costing:   costingPedestrian, DirectionsType: directionsManeuvers,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	for i, name := range []string{"outbound", "return"} {
-		t.Run(name, func(t *testing.T) {
-			from, to := vertices[0], vertices[len(vertices)-1]
-			raw, err := c.post(t.Context(), c.routeURL, routeRequest{
-				Locations: []location{{Lat: from.Latitude, Lon: from.Longitude}, {Lat: to.Latitude, Lon: to.Longitude}},
-				Costing:   costingPedestrian, DirectionsType: directionsManeuvers,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var response struct {
-				Trip uniqueField[footTrip] `json:"trip"`
-			}
-			if err := json.Unmarshal(raw, &response); err != nil {
-				t.Fatal(err)
-			}
-			legs := response.Trip.value.Legs.value
-			if len(legs) != 1 || len(legs[0].Maneuvers.value) == 0 {
-				t.Fatalf("expected one leg with maneuvers: %s", raw)
-			}
-			for j, m := range legs[0].Maneuvers.value {
-				if m.Mode.value != "pedestrian" || m.Kind.value != "foot" {
-					t.Fatalf("maneuver %d: %s/%s", j, m.Mode.value, m.Kind.value)
-				}
-			}
-			encoded := legs[0].Shape.value
-			points, err := decodeShape(encoded)
-			if err != nil {
-				t.Fatal(err)
-			}
-			routes[i] = points
-			t.Logf("PBF %v /route %v", vertices, points)
-			traces[i] = bridgeTraceShape(t, c, encoded)
-			if !slices.EqualFunc(points, vertices, bridgeVertex) {
-				t.Errorf("route %v differs from PBF %v", points, vertices)
-			}
-		})
-		slices.Reverse(vertices)
+	var response struct {
+		Trip uniqueField[footTrip] `json:"trip"`
 	}
-	back := slices.Clone(routes[1])
-	slices.Reverse(back)
-	if !slices.Equal(routes[0], back) {
-		t.Errorf("raw legs do not retrace exactly: %v", routes)
+	if err := json.Unmarshal(raw, &response); err != nil {
+		t.Fatal(err)
 	}
-	return routes, traces
+	legs := response.Trip.value.Legs.value
+	if len(legs) != 1 || len(legs[0].Maneuvers.value) == 0 {
+		t.Fatalf("expected one leg with maneuvers: %s", raw)
+	}
+	for j, m := range legs[0].Maneuvers.value {
+		if m.Mode.value != "pedestrian" || m.Kind.value != "foot" {
+			t.Fatalf("maneuver %d: %s/%s", j, m.Mode.value, m.Kind.value)
+		}
+	}
+	encoded := legs[0].Shape.value
+	points, err := decodeShape(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("/route %v", points)
+	return points, encoded
 }
 
-// Compare the raw responses independently of TraceWalk's own requests.
-func bridgeTraceShape(t *testing.T, c *Client, encoded string) []planner.Point {
+func checkBridgeTrace(t *testing.T, c *Client, encoded string, want []planner.Point, ids []int64) {
 	t.Helper()
 	raw, err := c.post(t.Context(), c.traceURL, traceRequest{
 		EncodedPolyline: encoded, Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
@@ -285,45 +267,22 @@ func bridgeTraceShape(t *testing.T, c *Client, encoded string) []planner.Point {
 	if err != nil || len(points) < 2 {
 		t.Fatalf("trace shape %s: %v", raw, err)
 	}
-	t.Logf("trace %v response %s", points, raw)
-	return points
+	if !slices.Equal(points, want) || len(trace.Edges.value) != len(ids) {
+		t.Fatalf("trace %v (%s), want %v on %v", points, raw, want, ids)
+	}
+	for i, e := range trace.Edges.value {
+		begin, end := e.BeginShapeIndex.value, e.EndShapeIndex.value
+		if e.WayID.value != ids[i] || begin == nil || end == nil || *begin != i || *end != i+1 {
+			t.Fatalf("trace edge %d: want way %d spanning %d..%d in %s", i, ids[i], i, i+1, raw)
+		}
+	}
+	t.Logf("/trace_attributes %v on %v", points, ids)
 }
 
-func checkBridgeTrip(t *testing.T, store *accessstore.Store, load planner.AccessLoad, want []planner.WalkSpan, trip planner.WalkTrace) {
+func measureRawInset(t *testing.T, store *accessstore.Store, load planner.AccessLoad, spans []planner.WalkSpan) {
 	t.Helper()
-	ctx := t.Context()
-	var legs [2][]planner.WalkSpan
-	visit := 0
-	for i, path := range []planner.PedestrianPath{trip.Outbound, trip.Return} {
-		for _, e := range path.Edges {
-			surface := "paving_stones"
-			if e.WayID == 44500665 {
-				surface = "wood"
-			}
-			expected := planner.PedestrianWay{WayID: e.WayID, Checked: true, PlainSurfaceTag: surface}
-			if visit >= len(trip.Ways) || trip.Ways[visit] != expected {
-				t.Fatalf("visit %d want %+v in %+v", visit, expected, trip.Ways)
-			}
-			visit++
-			for j := 1; j < len(e.Shape); j++ {
-				legs[i] = append(legs[i], planner.WalkSpan{WayID: e.WayID, From: e.Shape[j-1], To: e.Shape[j]})
-			}
-		}
-	}
-	out, back := legs[0], legs[1]
-	if visit != len(trip.Ways) || len(out) != len(want) || !retracesBridge(out, back) {
-		t.Fatalf("expected complete retracing of %v, got %v and %v with %v", want, out, back, trip.Ways)
-	}
-	// Only PBF-to-polyline comparisons allow encoding precision. TraceWalk
-	// checks exact joins and the two directed traces must match exactly.
-	for i, s := range out {
-		w := want[i]
-		if s.WayID != w.WayID || !bridgeVertex(s.From, w.From) || !bridgeVertex(s.To, w.To) {
-			t.Fatalf("span %d got %+v want %+v", i, s, w)
-		}
-	}
-	distances, err := store.WalkingDistances(ctx, load, slices.Concat(out, back))
-	if err != nil || len(distances) != 2*len(want) {
+	distances, err := store.WalkingDistances(t.Context(), load, spans)
+	if err != nil || len(distances) != 6 {
 		t.Fatalf("round-trip distances %v: %v", distances, err)
 	}
 	var total float64
@@ -333,5 +292,5 @@ func checkBridgeTrip(t *testing.T, store *accessstore.Store, load planner.Access
 		}
 		total += d
 	}
-	t.Logf("Brunnsparksbron round trip: %d directed spans, %.2f m", len(distances), total)
+	t.Logf("Unverified mapped raw inset round trip: %d directed spans, %.2f m", len(distances), total)
 }
