@@ -119,23 +119,20 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 		{"changed prefix copies", []string{traceAnswer(encodeShape([]planner.Point{traceA, traceB, traceC}), traceEdge{WayID: 91, EndShapeIndex: 2})}, nil},
 		{"uncovered prefix", []string{traceAnswer(short, move)}, nil},
 		{"malformed initial", []string{traceAnswer(short, traceEdge{EndShapeIndex: 3})}, nil},
+		{"invalid earlier ID", []string{strings.Replace(first, "91", "0", 1)}, nil},
+		{"invalid last prefix ID", []string{strings.Replace(first, "92", "0", 1)}, nil},
 		{"initial error", []string{""}, nil},
-		{"recover", []string{first, first, last}, []int64{91, 92, 93}},
-		{"plain terminal", []string{first, first, traceAnswer(encodeShape(points[3:]), move)}, []int64{91, 92, 93}},
-		{"prefix error", []string{first, ""}, nil},
-		{"prefix conflict", []string{first, strings.Replace(first, "91", "99", 1)}, nil},
-		{"later conflict", []string{first, strings.Replace(first, "92", "99", 1)}, nil},
-		{"prefix shortened again", []string{first, traceAnswer(encodeShape(points[:2]), move)}, nil},
-		{"prefix partial", []string{first, traceAnswer(short, move)}, nil},
-		{"terminal error", []string{first, first, ""}, nil},
-		{"uncovered duplicate", []string{first, first, traceAnswer(tail, move)}, nil},
-		{"unrelated join", []string{first, first, traceAnswer(encodeShape([]planner.Point{traceB, traceD}), move)}, nil},
-		{"reverse", []string{first, first, traceAnswer(encodeShape([]planner.Point{traceD, traceC}), move)}, nil},
-		{"detour", []string{first, first, traceAnswer(encodeShape([]planner.Point{traceC, traceB, traceD}), move, stop)}, nil},
-		{"different stationary way", []string{first, first, traceAnswer(tail, move, traceEdge{WayID: 94, BeginShapeIndex: 1, EndShapeIndex: 2})}, nil},
-		{"different zero index way", []string{first, first, traceAnswer(tail, traceEdge{WayID: 94}, move, stop)}, nil},
-		{"unnamed stationary way", []string{first, first, traceAnswer(tail, move, traceEdge{BeginShapeIndex: 1, EndShapeIndex: 2})}, nil},
-		{"missing index", []string{first, first, strings.Replace(last, `"end_shape_index":2`, `"unused":2`, 1)}, nil},
+		{"recover", []string{first, last}, []int64{91, 92, 93}},
+		{"plain terminal", []string{first, traceAnswer(encodeShape(points[3:]), move)}, []int64{91, 92, 93}},
+		{"terminal error", []string{first, ""}, nil},
+		{"uncovered duplicate", []string{first, traceAnswer(tail, move)}, nil},
+		{"unrelated join", []string{first, traceAnswer(encodeShape([]planner.Point{traceB, traceD}), move)}, nil},
+		{"reverse", []string{first, traceAnswer(encodeShape([]planner.Point{traceD, traceC}), move)}, nil},
+		{"detour", []string{first, traceAnswer(encodeShape([]planner.Point{traceC, traceB, traceD}), move, stop)}, nil},
+		{"different stationary way", []string{first, traceAnswer(tail, move, traceEdge{WayID: 94, BeginShapeIndex: 1, EndShapeIndex: 2})}, nil},
+		{"different zero index way", []string{first, traceAnswer(tail, traceEdge{WayID: 94}, move, stop)}, nil},
+		{"unnamed stationary way", []string{first, traceAnswer(tail, move, traceEdge{BeginShapeIndex: 1, EndShapeIndex: 2})}, nil},
+		{"missing index", []string{first, strings.Replace(last, `"end_shape_index":2`, `"unused":2`, 1)}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -155,17 +152,10 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 						t.Errorf("initial %v", req)
 					}
 				} else {
-					part := points[:4]
-					if i == 2 {
-						part = points[3:]
-					}
+
 					var want []any
-					for _, p := range part {
-						vertex := map[string]any{"lat": p.Latitude, "lon": p.Longitude}
-						if i == 2 {
-							vertex["search_cutoff"] = float64(1)
-						}
-						want = append(want, vertex)
+					for _, p := range points[3:] {
+						want = append(want, map[string]any{"lat": p.Latitude, "lon": p.Longitude, "search_cutoff": float64(1)})
 					}
 					if !reflect.DeepEqual(req["shape"], want) {
 						t.Errorf("probe %v, want %v", req, want)

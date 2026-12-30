@@ -120,7 +120,7 @@ func (r outboundOnlyBridge) PedestrianPath(_ context.Context, from, to planner.P
 	return planner.PedestrianPath{}, errors.New("unexpected bridge request")
 }
 
-// Valhalla 3.9.1, CI 52801448131 (#546). Neither crossing is verified.
+// Valhalla 3.9.1, CI 52801448131 (#546). Raw traces miss the approaches.
 func TestBrunnsparksbronRoundTrip(t *testing.T) {
 	want, sha := readBrunnsparksbron(t)
 	ctx := t.Context()
@@ -154,7 +154,7 @@ func TestBrunnsparksbronRoundTrip(t *testing.T) {
 		inset := want[2:5]
 		spans := checkCrossing(t, c, store, load, inset, inset)
 		if !t.Failed() {
-			measureRawInset(t, store, load, spans)
+			measureTracedInset(t, store, load, spans)
 		}
 	})
 	// Kungsgatan is independently exercised by TestPedestrianPathOnPinnedTiles.
@@ -220,7 +220,6 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 			if !slices.Equal(got, ids) {
 				t.Fatalf("directed ways %v, want %v", got, ids)
 			}
-
 		})
 		from, to = to, from
 		slices.Reverse(vertices)
@@ -336,7 +335,7 @@ func checkBridgeTrace(t *testing.T, c *Client, encoded string, want []planner.Po
 	t.Logf("/trace_attributes %v on %v", points, ids)
 }
 
-func measureRawInset(t *testing.T, store *accessstore.Store, load planner.AccessLoad, spans []planner.WalkSpan) {
+func measureTracedInset(t *testing.T, store *accessstore.Store, load planner.AccessLoad, spans []planner.WalkSpan) {
 	t.Helper()
 	distances, err := store.WalkingDistances(t.Context(), load, spans)
 	if err != nil || len(distances) != 6 {
@@ -349,5 +348,5 @@ func measureRawInset(t *testing.T, store *accessstore.Store, load planner.Access
 		}
 		total += d
 	}
-	t.Logf("Unverified mapped raw inset round trip: %d directed spans, %.2f m", len(distances), total)
+	t.Logf("Way-checked inset round trip (terrain unverified): %d directed spans, %.2f m", len(distances), total)
 }

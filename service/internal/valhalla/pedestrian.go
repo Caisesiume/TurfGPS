@@ -108,40 +108,26 @@ func (*traceMismatch) Error() string { return "the trace shape differs from the 
 type walkVertex struct {
 	Lat          float64 `json:"lat"`
 	Lon          float64 `json:"lon"`
-	SearchCutoff int     `json:"search_cutoff,omitempty"`
+	SearchCutoff int     `json:"search_cutoff"`
 }
 
-// Probe only once per part. Calling traceShape here could recursively
-// repair a short probe instead of refusing it.
-func (c *Client) walkPart(ctx context.Context, points []planner.Point, cutoff int) ([]planner.Edge, error) {
-	vertices := make([]walkVertex, len(points))
-	for i, p := range points {
-		vertices[i] = walkVertex{Lat: p.Latitude, Lon: p.Longitude, SearchCutoff: cutoff}
+// The first trace already identified every edge through the penultimate
+// vertex. A second request ending there can snap to a different incident
+// footway. Ask only for the remaining directed segment, without recursion.
+func (c *Client) matchWalkEndpoints(ctx context.Context, points []planner.Point, prior []planner.Edge) ([]planner.Edge, error) {
+	// Restrict both ends of the isolated approach to the smallest
+	// positive whole metre (Valhalla 3.9.1 src/worker.cc).
+	pair := points[len(points)-2:]
+	vertices := make([]walkVertex, len(pair))
+	for i, p := range pair {
+		vertices[i] = walkVertex{Lat: p.Latitude, Lon: p.Longitude, SearchCutoff: 1}
 	}
 	raw, err := c.post(ctx, c.traceURL, traceRequest{Shape: vertices, Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
 		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("requesting final walking segment: %w", err)
 	}
-	return tracedEdges(raw, points)
-}
-
-func (c *Client) matchWalkEndpoints(ctx context.Context, points []planner.Point, prior []planner.Edge) ([]planner.Edge, error) {
-	prefix := points[:len(points)-1]
-	confirmed, err := c.walkPart(ctx, prefix, 0)
-	if err != nil {
-		return nil, fmt.Errorf("checking walking prefix: %w", err)
-	}
-	if !slices.EqualFunc(prior, confirmed, func(a, b planner.Edge) bool {
-		return a.WayID == b.WayID && slices.Equal(a.Shape, b.Shape)
-	}) {
-		return nil, errors.New("walking traces disagree on prefix edges")
-	}
-
-	// Restrict both ends of the isolated approach to the smallest
-	// positive whole metre (Valhalla 3.9.1 src/worker.cc).
-	pair := points[len(points)-2:]
-	terminal, err := c.walkPart(ctx, pair, 1)
+	terminal, err := tracedEdges(raw, pair)
 	if err != nil {
 		return nil, fmt.Errorf("checking final walking segment: %w", err)
 	}
