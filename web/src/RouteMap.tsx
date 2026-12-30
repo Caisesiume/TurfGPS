@@ -286,7 +286,9 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   const gates = crossings.map(({ gate, path }) => gate ? screen(path[0]!) : null)
   const gatePoints = gates.filter(g => g !== null)
   const occupied: XY[] = [...gatePoints]
-  const walks = pins.flatMap(pin => pin.walk ? [pin.walk] : [])
+  const walkOrder = pins.flatMap(({ walk }, i) => walk && i !== active ? [{ walk, i }] : [])
+  if (active !== undefined && focus?.walk) walkOrder.push({ walk: focus.walk, i: active })
+  const walks = walkOrder.map(({ walk }) => walk)
   const protectedPaths = [...crossings.filter(c => !c.gate).map(c => c.path), ...walks]
   const anchors = pins.map(pin => screen(pin.point))
   const carStops = pins.map(pin => screen(pin.stop))
@@ -504,8 +506,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
             <path key={i} transform={'translate(' + x + ',' + y + ') rotate(' + angle + ')'}
               d="M-5 -4L1 0L-5 4" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
           ))}
-          {pins.map(({ walk }, i) => {
-            if (!walk) return null
+          {walkOrder.map(({ walk, i }) => {
             // Keep offscreen bends in the polyline. SVG clips each segment
             // without joining the visible fragments across the viewport.
             const trace = points(walk)

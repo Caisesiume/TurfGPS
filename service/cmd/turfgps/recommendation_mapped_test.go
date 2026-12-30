@@ -116,7 +116,10 @@ func TestMappedRankedRecommendation(t *testing.T) {
   {"latitude":59,"longitude":17.99},{"latitude":59.0002,"longitude":17.995},
   {"latitude":59,"longitude":18},{"latitude":59,"longitude":18.01}]}],
  "zones":[{"id":8,"name":"Sjöpark","latitude":59.0001,"longitude":18,
- "stop":{"latitude":59,"longitude":18}}]}`
+ "stop":{"latitude":59,"longitude":18},
+ "walk":{
+  "outbound":[{"latitude":59,"longitude":18},{"latitude":59.0001,"longitude":18}],
+  "return":[{"latitude":59.0001,"longitude":18},{"latitude":59,"longitude":18}]}}]}`
 	var want map[string]any
 	must(json.Unmarshal([]byte(expected), &want))
 	if !reflect.DeepEqual(report.RouteInfo[0].Map, want) {

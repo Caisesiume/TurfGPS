@@ -18,8 +18,9 @@ const second = 'Check signs at the park.'
 const alternative = 'Check parking at the hill.'
 const limit = 'Only some candidates were checked.'
 
-function review(sharedNotices = [shared], summit = 'Summit') {
+function review(sharedNotices = [shared], summit = 'Summit', withWalk = false) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+  const summitPoint = { ...hill, latitude: 57.014 }
   const report = parse(JSON.stringify({
     candidateLimitNotice: limit,
     routes: [
@@ -46,7 +47,8 @@ function review(sharedNotices = [shared], summit = 'Summit') {
             { shape: [start, { ...hill, longitude: 11.014 }] },
             { shape: [{ ...hill, longitude: 11.016 }, end] },
           ],
-          zones: [{ id: 439, name: summit, ...hill, latitude: 57.014, stop: hill }],
+          zones: [{ id: 439, name: summit, ...summitPoint, stop: hill,
+            walk: withWalk ? { outbound: [hill, summitPoint], return: [summitPoint, hill] } : undefined }],
         },
       },
     ],
@@ -366,4 +368,18 @@ test('the stretch explanation does not present a database ID as a zone number', 
   const details = screen.getByRole('region', { name: 'Route details' })
   expect(details.textContent).toMatch(/over time limit|exceeds your additional-time limit/i)
   expect(details.textContent).not.toContain('439')
+})
+
+test('shows a matching walk key only on the alternative with a visible walk', () => {
+  review(undefined, undefined, true)
+  const key = () => within(screen.getByRole('group', { name: 'Map key' }))
+  expect(key().queryByText('Walk')).toBeNull()
+  choose(2)
+  const sample = key().getByText('Walk').querySelector('line')!
+  const walk = screen.getByLabelText('Walk to zone 1 and back')
+  for (const attr of ['stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap']) {
+    expect(sample.getAttribute(attr)).toEqual(walk.getAttribute(attr) ?? walk.parentElement!.getAttribute(attr))
+  }
+  choose(1)
+  expect(key().queryByText('Walk')).toBeNull()
 })

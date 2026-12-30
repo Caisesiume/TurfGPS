@@ -65,3 +65,22 @@ test('keeps walks separate and drops geometry when the next route has no walk', 
   expect(screen.queryAllByLabelText(/Walk to zone/)).toHaveLength(0)
   expect(document.querySelectorAll('polyline')).toHaveLength(2)
 })
+
+test('paints the selected overlapping walk above other walks and below private marks', () => {
+  const marked = [
+    { kind: 'way', osm_type: 'w', osm_id: '1', from: 0, to: 1 },
+    { kind: 'barrier', osm_type: 'n', osm_id: '2', from: 0, to: 1, at: stop },
+  ] as const
+  const route = { ...journey, legs: [{ shape: locations, warned: true, marked: [...marked] }] }
+  const zones = [checked, { ...checked, id: 2 }]
+  const { rerender } = render(<RouteMap journey={route} zones={zones} active={0} />)
+  for (const active of [0, 1]) {
+    rerender(<RouteMap journey={route} zones={zones} active={active} />)
+    const layers = screen.getAllByLabelText(/^(Walk to zone|Private stretch|Private gate)/)
+    expect(layers.map(el => el.getAttribute('aria-label'))).toEqual([
+      'Walk to zone ' + (2 - active) + ' and back', 'Walk to zone ' + (active + 1) + ' and back',
+      'Private stretch 1', 'Private gate 2',
+    ])
+    expect(layers[1]!.getAttribute('stroke-width')).toBe('4')
+  }
+})
