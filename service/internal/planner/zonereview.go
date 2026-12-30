@@ -93,7 +93,8 @@ func reviewFailure(ctx context.Context, err error) error {
 
 // Report rebuilds just this selection, without comparisons to other roads.
 func (z *ZoneReview) Report(ctx context.Context) (PresentedAlternative, error) {
-	return z.report(ctx, nil)
+	_, report, err := z.verified(ctx, make(reviewChecks))
+	return report, err
 }
 
 func (z *ZoneReview) report(ctx context.Context, checked reviewChecks) (PresentedAlternative, error) {
@@ -211,5 +212,40 @@ func (z *ZoneReview) verified(ctx context.Context, checked reviewChecks) (*ZoneR
 	if err != nil {
 		return nil, PresentedAlternative{}, err
 	}
+	if err := z.checkTargets(ctx, checked, z.reserve); err != nil {
+		return nil, PresentedAlternative{}, err
+	}
 	return z, report, nil
+}
+
+// ReviewTargetSource compares the original zone identities, names and
+// coordinates with one committed view. Car stops have separate checks.
+type ReviewTargetSource interface {
+	ReviewTargetsCurrent(context.Context, []MapZone) (bool, error)
+}
+
+// The routing publication can stay the same when Turf moves a zone.
+// Check the union of the old and new visits after assembling the edit.
+// A feed insertion outside this set need not expire a review.
+func (z *ZoneReview) checkTargets(ctx context.Context, checked reviewChecks, reserve int32) error {
+	r := z.index
+	source, ok := r.base.planner.zones.(ReviewTargetSource)
+	if !ok {
+		return ErrReviewStale
+	}
+	targets := make([]MapZone, 0, len(checked)+1)
+	for id := range checked {
+		targets = append(targets, r.terms.zones[id])
+	}
+	if reserve != 0 {
+		targets = append(targets, r.terms.zones[reserve])
+	}
+	if len(targets) == 0 {
+		return ctx.Err()
+	}
+	current, err := source.ReviewTargetsCurrent(ctx, targets)
+	if err != nil || !current || ctx.Err() != nil {
+		return reviewFailure(ctx, err)
+	}
+	return nil
 }
