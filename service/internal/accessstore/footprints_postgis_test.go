@@ -30,14 +30,18 @@ CREATE TEMP TABLE run_node(id bigint PRIMARY KEY, lon double precision, lat doub
 CREATE TEMP TABLE run_road(id bigint PRIMARY KEY, nodes bigint[]) ON COMMIT DROP;
 INSERT INTO run_node VALUES (1,4,-4),(2,0,0),(3,16,0),(4,16,-2),(5,0,-2);
 INSERT INTO run_road VALUES (7,'{1,2,3,4,5}');
+INSERT INTO run_node VALUES (11,179.999,1.5),(12,-179.999,1.5),(13,-90,1.5),(14,90,1.5);
+INSERT INTO run_road VALUES (11,'{11,12}'),(13,'{13,14}');
 INSERT INTO public.access_way(way_id,nodes,access,geom)
-VALUES (7,'{1,2,3,4,5}','private','SRID=4326;LINESTRING(4 -4,0 0,16 0,16 -2,0 -2)');
+VALUES (7,'{1,2,3,4,5}','private','SRID=4326;LINESTRING(4 -4,0 0,16 0,16 -2,0 -2)'),
+ (11,'{11,12}','private','SRID=4326;LINESTRING(179.999 1.5,-179.999 1.5)'),
+ (13,'{13,14}','private','SRID=4326;LINESTRING(-90 1.5,90 1.5)');
 INSERT INTO public.access_area(osm_type,osm_id,access,geom)
 VALUES ('w',99,'private',ST_Multi(ST_MakeEnvelope(8,-.5,9,.5,4326)));
 INSERT INTO public.osm_extract_load
  (extract_sha256,way_features,way_rows,barrier_features,barrier_rows,barrier_way_rows,
   way_exit_rows,area_features,area_rows,current,classification_revision,site_member_rows)
-VALUES (repeat('a',64),1,1,0,0,0,0,1,1,true,'RD-088',0);
+VALUES (repeat('a',64),3,3,0,0,0,0,1,1,true,'RD-088',0);
 SELECT public.publish_area_runs(id) FROM public.osm_extract_load WHERE current;
 INSERT INTO public.parking_area(load_id,osm_type,osm_id,geom)
 SELECT l.id,p.kind,p.id,ST_Multi(ST_GeomFromText(p.shape,4326))
@@ -102,6 +106,19 @@ SELECT load_id,count(*) FROM public.parking_area GROUP BY load_id;`)
 		}
 	}
 	rim := planner.SourceSpan{WayID: 7, Segment: 3, A: 4, B: 5, To: 1}
+	// Both roads must be published before the planar lookup can reject
+	// their false intersection with the lot near longitude 4.
+	var wrapped int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM public.area_run_part
+WHERE way_id IN (11,13) AND part=1 AND highway`).Scan(&wrapped); err != nil || wrapped != 2 {
+		t.Fatalf("expected both ambiguous source roads, got %d: %v", wrapped, err)
+	}
+	for _, way := range []int64{11, 13} {
+		ambiguous := planner.SourceSpan{WayID: way, A: way, B: way + 1, To: 1}
+		refuse("ambiguous longitude", load, stop, forward, ambiguous)
+		ambiguous.From, ambiguous.To = 1, 0
+		refuse("reverse ambiguous longitude", load, stop, ambiguous)
+	}
 	refuse("boundary run", load, single, forward, rim)
 	rim.To = fraction(2)
 	check("boundary beyond cut", single, []planner.SourceSpan{rim}, covering[0])

@@ -136,6 +136,8 @@ func (s *Store) ParkingFootprints(ctx context.Context, load planner.AccessLoad, 
 // every occurrence even if the stop lies outside all published polygons.
 // Dump individual line components, ignoring isolated point contacts.
 // Probe rings separately so mixed interior/boundary runs fail closed.
+// As for parking outlines, exclude wrapped or antipodal longitude
+// intervals. A planar chord could cross an unrelated lot across the globe.
 const footprintQuery = `
  WITH source AS MATERIALIZED (
    SELECT i.ord-1 AS idx, i.rev,
@@ -144,6 +146,7 @@ const footprintQuery = `
         WITH ORDINALITY AS i(way_id,seg,a,b,rev,ord)
    JOIN public.area_run_part p USING (way_id,seg,a,b)
    WHERE p.load_id=$1 AND p.part=1 AND p.highway AND (p.ax,p.ay)<>(p.bx,p.by)
+     AND abs(p.ax-p.bx)<180 AND abs(p.ay)<90 AND abs(p.by)<90
      AND NOT EXISTS (SELECT FROM public.area_run_unknown u
                      WHERE u.load_id=p.load_id AND u.node_id IN (p.a,p.b))
  ), verified AS (
