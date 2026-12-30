@@ -123,7 +123,8 @@ func (b *bridgeWalk) report(a *audit, out *json.Encoder) error {
 		edges = append(edges, sourceEdge{decimal(way), decimal(refs[from]), decimal(refs[to]), tag})
 	}
 	last := len(a.ways[deck]) - 1
-	if deck == 0 || count != last || !(entry == 0 && exit == last || entry == last && exit == 0) {
+	endToEnd := entry == 0 && exit == last || entry == last && exit == 0
+	if deck == 0 || count != last || !endToEnd {
 		return fmt.Errorf("missing complete bridge=yes deck")
 	}
 	return out.Encode(map[string]any{"status": "topology_match", "load_id": decimal(b.load.ID), "pbf_sha256": b.load.SHA256, "plan_sha256": b.digest, "deck_way": decimal(deck), "spans": edges})
