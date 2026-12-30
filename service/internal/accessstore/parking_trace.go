@@ -13,6 +13,30 @@ import (
 // their provenance. Only resolved seams are queried, never requested points.
 // This proves neither turn legality nor eligibility for a parking exception.
 func (s *Store) ParkingTrace(ctx context.Context, load planner.AccessLoad, comparison planner.Leg, proposed []planner.Leg) (ParkingPartition, error) {
+	return s.parkingTrace(ctx, load, comparison, proposed, nil)
+}
+
+// ParkingBranches binds independent directed occurrences to their source load.
+// Order identifies occurrences only. No adjacency or reachability is implied.
+type ParkingBranches struct {
+	Load  planner.AccessLoad
+	Spans []planner.SourceSpan
+}
+
+func (b ParkingBranches) validFor(load planner.AccessLoad) bool {
+	return load.ID > 0 && load.SHA256 != "" && b.Load == load && len(b.Spans) > 0
+}
+
+// ParkingTraceWithBranches includes branch geometry in the shared cuts.
+// The caller remains responsible for the completeness of the branch inventory.
+func (s *Store) ParkingTraceWithBranches(ctx context.Context, load planner.AccessLoad, comparison planner.Leg, proposed []planner.Leg, branches ParkingBranches) (ParkingPartition, error) {
+	if !branches.validFor(load) {
+		return ParkingPartition{}, ErrUnchecked
+	}
+	return s.parkingTrace(ctx, load, comparison, proposed, branches.Spans)
+}
+
+func (s *Store) parkingTrace(ctx context.Context, load planner.AccessLoad, comparison planner.Leg, proposed []planner.Leg, branches []planner.SourceSpan) (ParkingPartition, error) {
 	var zero ParkingPartition
 	if err := ctx.Err(); err != nil {
 		return zero, err
@@ -38,7 +62,11 @@ func (s *Store) ParkingTrace(ctx context.Context, load planner.AccessLoad, compa
 	if comparison.Shape[0] != proposed[0].Shape[0] || comparison.Shape[len(comparison.Shape)-1] != end[len(end)-1] {
 		return zero, ErrUnchecked
 	}
-	traces, err := s.WarnedTrace(ctx, load, drives)
+	source, err := s.warnedSource(ctx, load, drives, branches)
+	if err != nil {
+		return zero, err
+	}
+	traces, err := warnedTraces(source.graph, source.gates, drives)
 	if err != nil {
 		return zero, err
 	}
@@ -50,7 +78,7 @@ func (s *Store) ParkingTrace(ctx context.Context, load planner.AccessLoad, compa
 			return zero, ErrUnchecked
 		}
 	}
-	p, err := partitionParking(ctx, traces, func(i int, spans []planner.SourceSpan) ([]ParkingFootprint, error) {
+	p, err := partitionParkingBranches(ctx, traces, branches, *source, func(i int, spans []planner.SourceSpan) ([]ParkingFootprint, error) {
 		at := proposed[i+1].Shape[0]
 		arrival := traces[i+1][len(traces[i+1])-1]
 		departure := traces[i+2][0]
@@ -67,6 +95,30 @@ func (s *Store) ParkingTrace(ctx context.Context, load planner.AccessLoad, compa
 	}
 	p.load = load
 	return p, nil
+}
+
+// warnedTraces checks contiguous source ordinals and shared node coordinates
+// across the entire read. Also require complete parts on branch-only ways.
+func parkingBranchRoads(g areaGraph, gates map[int64]bool, spans []planner.SourceSpan) (map[int64]traceSegments, error) {
+	roads := make(map[int64]traceSegments)
+	for _, s := range spans {
+		road, ok := roads[s.WayID]
+		if !ok {
+			road = traceRoad(s.WayID, g.ways[s.WayID])
+			roads[s.WayID] = road
+		}
+		if !validParkingSpan(s) || s.Segment >= len(road) {
+			return nil, ErrUnchecked
+		}
+		p := road[s.Segment][0]
+		ga, hasA := gates[s.A]
+		gb, hasB := gates[s.B]
+		if p.seg != s.Segment+1 || !p.highway || p.a != s.A || p.b != s.B || g.unknown[s.A] || g.unknown[s.B] ||
+			!hasA || !hasB || ga != s.GateA || gb != s.GateB {
+			return nil, ErrUnchecked
+		}
+	}
+	return roads, nil
 }
 
 func parkingShape(leg planner.Leg) bool {
