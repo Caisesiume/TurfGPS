@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
@@ -49,13 +51,58 @@ func TestRun(t *testing.T) {
 	}
 }
 
+func TestInvalidExpectedSHA256(t *testing.T) {
+	valid := strings.Repeat("a", 64)
+	for _, value := range []string{"", "abc", valid + "0", valid[:63] + "g", strings.ToUpper(valid), " " + valid} {
+		var out bytes.Buffer
+		if err := Run([]string{"-expected-sha256=" + value, extractPath}, &out); err == nil || out.Len() != 0 {
+			t.Errorf("digest %q wrote %d bytes, error %v", value, out.Len(), err)
+		}
+	}
+}
+
+func TestExpectedSHA256(t *testing.T) {
+	data, err := os.ReadFile(extractPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The last BlobHeader starts with a four-byte length and the type field.
+	end := bytes.LastIndex(data, []byte("\x0a\x07OSMData")) - 4
+	if end <= 0 {
+		t.Fatal("missing data block")
+	}
+	path := filepath.Join(t.TempDir(), "prefix.osm.pbf")
+	if err := os.WriteFile(path, data[:end], 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Run([]string{path}, &out); err != nil || !bytes.HasSuffix(out.Bytes(), fmt.Appendf(nil, "{\"pbf_sha256\":\"%x\"}\n", sha256.Sum256(data[:end]))) {
+		t.Fatalf("expected a readable prefix with its own trailer, error %v", err)
+	}
+	full := fmt.Sprintf("%x", sha256.Sum256(data))
+	out.Reset()
+	if err := Run([]string{"-expected-sha256", full, path}, &out); err == nil || !strings.Contains(err.Error(), "mismatch") || out.Len() != 0 {
+		t.Fatalf("prefix wrote %d bytes, error %v", out.Len(), err)
+	}
+	out.Reset()
+	if err := Run([]string{"-expected-sha256", full, "-expected-sha256", full, extractPath}, &out); err == nil || out.Len() != 0 {
+		t.Fatal("accepted duplicate digest")
+	}
+	if err := Run([]string{"-max-refs=100000", "-expected-sha256=" + full, extractPath}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasSuffix(out.Bytes(), fmt.Appendf(nil, "{\"pbf_sha256\":\"%s\"}\n", full)) {
+		t.Fatal("missing verified trailer")
+	}
+}
+
 func TestExtract(t *testing.T) {
 	data, err := os.ReadFile(extractPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := inventory(bytes.NewReader(data), &out, 100000); err != nil {
+	if err := inventory(bytes.NewReader(data), &out, 100000, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, part := range []string{`"way","id":"44500665"`, `"bridge":`, fmt.Sprintf(`"pbf_sha256":"%x"`, sha256.Sum256(data))} {
@@ -64,10 +111,10 @@ func TestExtract(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if err := inventory(bytes.NewReader(data), &out, 1); err == nil || out.Len() != 0 {
+	if err := inventory(bytes.NewReader(data), &out, 1, ""); err == nil || out.Len() != 0 {
 		t.Fatal("expected dependency limit before output")
 	}
-	if err := inventory(bytes.NewReader(data[:len(data)-1]), &out, 100000); err == nil {
+	if err := inventory(bytes.NewReader(data[:len(data)-1]), &out, 100000, ""); err == nil {
 		t.Fatal("accepted truncated input")
 	}
 }
