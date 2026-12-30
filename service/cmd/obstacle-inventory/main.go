@@ -23,8 +23,8 @@ func Run(args []string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 	regional := flags.Bool("regional-gaps", false, "trace regional inventory gaps to candidate parents")
 	limit := flags.Int("max-refs", 5000000, "maximum distinct typed dependencies")
-	var review, pin, loadID string
-	for name, target := range map[string]*string{"review": &review, "review-sha256": &pin, "load-id": &loadID} {
+	var review, pin, loadID, plan string
+	for name, target := range map[string]*string{"bridge-plan": &plan, "review": &review, "review-sha256": &pin, "load-id": &loadID} {
 		flags.Func(name, "review publication parameter", func(value string) error {
 			if value == "" || *target != "" {
 				return fmt.Errorf("supply -%s once with a nonempty value", name)
@@ -47,7 +47,7 @@ func Run(args []string, out io.Writer) error {
 		expected = value
 		return nil
 	})
-	const usage = "usage: turfgps obstacle-inventory [-regional-gaps] [-max-refs N] [-expected-sha256 HEX] [-review TSV -review-sha256 HEX -load-id N] extract.osm.pbf"
+	const usage = "usage: turfgps obstacle-inventory [-regional-gaps] [-max-refs N] [-expected-sha256 HEX] [(-review TSV -review-sha256 HEX | -bridge-plan TSV) -load-id N] extract.osm.pbf"
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%w: %s", err, usage)
 	}
@@ -64,12 +64,20 @@ func Run(args []string, out io.Writer) error {
 	if *regional {
 		s.region = newRegion(*limit)
 	}
-	if review != "" || pin != "" || loadID != "" {
+	if plan != "" && (*regional || review != "" || pin != "") {
+		return fmt.Errorf("-bridge-plan requires a separate scan")
+	}
+	if plan != "" || review != "" || pin != "" || loadID != "" {
 		load, parseErr := strconv.ParseInt(loadID, 10, 64)
 		if parseErr != nil || load <= 0 || decimal(load) != loadID {
-			return fmt.Errorf("review requires a canonical positive -load-id")
+			return fmt.Errorf("audit requires a canonical positive -load-id")
 		}
-		s.audit, err = readAudit(review, pin, load, expected, *limit)
+		if plan != "" {
+			s.audit = newAudit(*limit)
+			s.bridge, err = readBridgePlan(plan, load, expected, s.audit)
+		} else {
+			s.audit, err = readAudit(review, pin, load, expected, *limit)
+		}
 		if err != nil {
 			return err
 		}
@@ -148,6 +156,7 @@ const (
 var kinds = [...]string{"node", "way", "relation"}
 
 type scan struct {
+	bridge    *bridgeWalk
 	region    *region
 	audit     *audit
 	phase     int
@@ -231,7 +240,11 @@ func (s *scan) finish(digest string) error {
 		}
 	}
 	if s.audit != nil {
-		if err := s.audit.report(s.out); err != nil {
+		if s.bridge != nil {
+			if err := s.bridge.report(s.audit, s.out); err != nil {
+				return err
+			}
+		} else if err := s.audit.report(s.out); err != nil {
 			return err
 		}
 	}
@@ -290,6 +303,12 @@ func (s *scan) Way(w osmpbf.Way) error {
 		return s.traceWay(w)
 	}
 	if s.audit != nil {
+		if s.bridge != nil {
+			if _, wanted := s.audit.ways[w.ID]; wanted && s.phase == collectNodes {
+				s.bridge.tags[w.ID] = w.Tags
+			}
+			return s.audit.Way(w)
+		}
 		if err := s.audit.Way(w); err != nil {
 			return err
 		}
@@ -323,6 +342,9 @@ func (s *scan) Relation(r osmpbf.Relation) error {
 		return s.traceRelation(r)
 	}
 	if s.audit != nil {
+		if s.bridge != nil {
+			return nil
+		}
 		if err := s.audit.Relation(r); err != nil {
 			return err
 		}
