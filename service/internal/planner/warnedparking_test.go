@@ -1,6 +1,9 @@
 package planner
 
-import "testing"
+import (
+	"maps"
+	"testing"
+)
 
 func TestWarnedParking(t *testing.T) {
 	load := AccessLoad{ID: 1, SHA256: "extract"}
@@ -31,6 +34,7 @@ func TestWarnedParking(t *testing.T) {
 			state(public): {state(before)}, state(before): {state(y)}, state(stretch): {state(x), state(entry), state(z)}, state(x): {state(link)}, state(link): {state(y)},
 		},
 	}
+	g.legalTurns = maps.Clone(g.clearTurns)
 	g.lastCut = map[warnedArc]int{}
 	for _, p := range []warnedInterval{public, stretch, x, link, y, entry, z, before} {
 		g.lastCut[p.arc] = 1
@@ -58,8 +62,10 @@ func TestWarnedParking(t *testing.T) {
 	check("AC15 and AC17 no entry beyond gate", []StopFeature{Y}, entry)
 	check("AC16 overlap cannot join searches", []StopFeature{X, Y}, x, link, entry)
 	g.clearTurns[parkingTurnState{entry, 2}] = []parkingTurnState{state(y)}
+	g.legalTurns[parkingTurnState{entry, 2}] = []parkingTurnState{state(y)}
 	check("different turn history", []StopFeature{Y}, entry)
 	g.clearTurns[state(entry)] = []parkingTurnState{state(y)}
+	g.legalTurns[state(entry)] = []parkingTurnState{state(y)}
 	check("open Y", []StopFeature{Y}, entry, y)
 	g.parts[entry] = warnedParkingPart{false, []StopFeature{Y}}
 	check("AC15 marked entrance", []StopFeature{Y})

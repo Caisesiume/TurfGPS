@@ -17,7 +17,12 @@ func TestWarnedProof(t *testing.T) {
 		return p
 	}
 	state := func(p warnedInterval) parkingTurnState { return parkingTurnState{part: p, history: 1} }
-	connect := func(a, b warnedInterval) { g.clearTurns[state(a)] = append(g.clearTurns[state(a)], state(b)) }
+	g.legalTurns = map[parkingTurnState][]parkingTurnState{}
+	legal := func(a, b parkingTurnState) { g.legalTurns[a] = append(g.legalTurns[a], b) }
+	connect := func(a, b warnedInterval) {
+		legal(state(a), state(b))
+		g.clearTurns[state(a)] = append(g.clearTurns[state(a)], state(b))
+	}
 	public, site := road(1, 1, 2), road(2, 2, 3)
 	x, backX := road(3, 3, 4, X), road(4, 4, 3, X)
 	y, backY := road(5, 4, 5, Y), road(6, 5, 4, Y)
@@ -30,11 +35,16 @@ func TestWarnedProof(t *testing.T) {
 	connect(backY, backX)
 	connect(site, direct)
 	connect(direct, z)
-	connect(x, z)
 	connect(z, backZ)
+	connect(backX, direct)
+	connect(backZ, x)
 
 	leg := func(parts ...warnedInterval) warnedTraversal {
-		return warnedTraversal{load: load, complete: true, roads: parts}
+		v := warnedTraversal{load: load, complete: true, roads: parts}
+		for _, part := range parts {
+			v.turns = append(v.turns, state(part))
+		}
+		return v
 	}
 	gated := func(parts ...warnedInterval) warnedTraversal {
 		v := leg(parts...)
@@ -58,11 +68,36 @@ func TestWarnedProof(t *testing.T) {
 	check("AC13 Y alone", false, []warnedProofStop{sy}, gated(site, x, y), leg(backY, backX))
 	check("AC13 Y through X", false, []warnedProofStop{sx, sy}, arrive, leg(y), leg(backY, backX))
 	check("AC14 direct", true, []warnedProofStop{sz}, gated(site, direct, z), leg(backZ))
-	check("AC14 shortcut without X stop", false, []warnedProofStop{sz}, gated(site, x, z), leg(backZ))
 	both := []warnedProofStop{sx, sz}
+	check("AC14 missing X to Z turn at stop", false, both, arrive, leg(z), leg(backZ))
+	check("AC14 missing return turn inside drive", false, []warnedProofStop{sz}, gated(site, direct, z), leg(backZ, z, backZ))
+	otherX := parkingTurnState{x, 2}
+	legal(otherX, state(z))
+	check("AC14 wrong incoming history at stop", false, both, arrive, leg(z), leg(backZ))
+	connect(x, z)
+	check("AC14 shortcut without X stop", false, []warnedProofStop{sz}, gated(site, x, z), leg(backZ))
 	check("AC14 shortcut with X stop", true, both, arrive, leg(z), leg(backZ))
 	check("AC14 both endpoints contribute", true, both, arrive, leg(backX, direct, z), leg(backZ))
 	check("AC14 X not incident on final leg", false, both, arrive, leg(backX, direct, z), leg(backZ, x, backX))
+
+	reset := leg(z)
+	reset.turns[0].history = 2
+	legal(reset.turns[0], state(backZ))
+	check("history reset on departure", false, both, arrive, reset, leg(backZ))
+	mismatch := gated(site, x)
+	mismatch.turns[1] = state(direct)
+	check("legal states for different roads", false, both, mismatch, leg(z), leg(backZ))
+	missing := leg(backX)
+	missing.turns = nil
+	check("missing exempt state", false, one, arrive, missing)
+	check("empty middle drive", false, both, arrive, leg(), leg(backX))
+	legal(state(x), state(backZ))
+	check("disjoint seam despite graph entry", false, both, arrive, leg(backZ), leg(x, backX))
+	legal(state(z), state(direct))
+	check("disjoint order inside drive", false, both, arrive, leg(z, direct, z), leg(backZ))
+	base.turns[0].history = 2
+	check("stretch history absent from comparison", false, one, arrive, leave)
+	base.turns[0] = state(site)
 
 	check("repeat gate across legs", false, one, arrive, gated(backX))
 	extra := leg(backX)
@@ -101,6 +136,11 @@ func TestWarnedProof(t *testing.T) {
 	sandwich("AC17 interior gate blocks entry to y", false)
 	connect(entry, y)
 	sandwich("AC17 clear entrance permits shortcut via X", true)
+	delete(g.legalTurns, state(entry))
+	sandwich("AC17 clear alternate entrance lacks legal turn", false)
+	legal(parkingTurnState{entry, 2}, state(y))
+	sandwich("AC17 alternate entrance wrong history", false)
+	legal(state(entry), state(y))
 	g.parts[entry] = warnedParkingPart{within: []StopFeature{Y}}
 	sandwich("AC15 marked entrance", false)
 
@@ -111,4 +151,25 @@ func TestWarnedProof(t *testing.T) {
 		g.parts[p] = warnedParkingPart{unmarked: true, within: []StopFeature{X, Y}}
 	}
 	check("AC16 enclosing X reaches nested stop", true, []warnedProofStop{nested}, gated(site, x, y), leg(backY, backX))
+
+	// The gate at node 2 is counted on both drives. Its legal transition
+	// is deliberately absent from the clear parking graph.
+	legal(state(public), state(site))
+	base = gated(public, site)
+	check("legal marked crossing", true, one, gated(public, site, x), leave)
+	delete(g.legalTurns, state(public))
+	check("missing comparison turn", false, one, arrive, leave)
+
+	first, middle, last := site, site, site
+	middle.lo, middle.hi = 1, 2
+	last.lo, last.hi = 2, 3
+	g.lastCut[site.arc] = 3
+	legal(state(first), state(middle))
+	legal(state(middle), state(last))
+	legal(state(first), state(last))
+	base = gated(first, middle, last)
+	service := StopFeature{Kind: MappedServiceRoad, OSMType: "w", OSMID: site.arc.way, Restriction: NoRestrictionRecorded}
+	onSite := []warnedProofStop{stop(site, service)}
+	check("continuous cuts at stop", true, onSite, gated(first), leg(middle, last))
+	check("gap at stop despite graph entry", false, onSite, gated(first), leg(last))
 }
