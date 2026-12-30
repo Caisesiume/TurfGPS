@@ -193,6 +193,45 @@ review ID must be unique across the file and match
   obstacle. Independent [walk clearance](clearance.md) and all existing
   route, terrain and return checks still apply.
 
+### Audit linked geometry offline
+
+Optionally use `osm:node:5`, `osm:way:5` or `osm:relation:5` as a WKT
+record's source ID. Use lowercase and canonical positive signed 64-bit
+decimal IDs. These are three distinct objects. Audit mode reserves the
+`osm:` prefix, rejects malformed links and requires at least one link.
+Other IDs appear as `unlinked`. Keep crossing review IDs unlinked and
+update any crossing references when renaming a barrier. The runtime
+treats these IDs as ordinary tokens.
+
+From `service/`, supply the independent publication pins and load ID.
+The command validates the TSV with `OpenObstacles` and checks all three
+PBF reads before reporting.
+
+```sh
+GOPROXY=off go run ./cmd/turfgps obstacle-inventory -expected-sha256 "$PBF_SHA256" -load-id "$LOAD_ID" -review ./obstacles.tsv -review-sha256 "$REVIEW_SHA256" ./map.osm.pbf > audit.jsonl
+```
+
+Links bypass candidate tag selection. Compare node points and way lines
+or single-ring polygons in exact decoded XY order, including closure by
+node ID for rings. No reversal, rotation, rounding or simplification is
+allowed. A multipolygon requires one closed outer way and one closed
+way per hole in inner member order. Split rings, nested relations,
+conflicting tags on relations, repeated members, missing dependencies
+and unsupported roles cannot match. Duplicate linked objects or dependencies
+abort the audit. In addition to the inventory dependency limit, the same
+`-max-refs` value independently caps retained relation member and way node
+references combined, counting repeated references.
+
+Audit JSONL replaces candidate objects with `source`, `status` and `detail`
+rows in TSV order. Inspect the first discrepancy per link. A `mismatch`
+or `unresolved` link fails the command without a digest trailer. Use failed
+output for diagnosis only. A successful run ends with `pbf_sha256`.
+Inventory `missing` rows remain visible even for unrelated dependencies
+and alone do not fail a linked comparison. Keep the separate full inventory
+for gap and tag review. A `match` checks only linked geometry. It grants
+no coverage, clearance or crossing permission and cannot detect omitted
+features or verify the source's completeness.
+
 ### Validate before use
 
 Check counts, IDs, references, geometry and both coordinate orders locally.
