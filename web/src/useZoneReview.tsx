@@ -18,6 +18,7 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   const [pending, setPending] = useState<ReviewAction['action']>()
   const [error, setError] = useState<Error>()
   const request = useRef<AbortController | null>(null)
+  const rejected = useRef(new Set<number>())
   useLayoutEffect(() => () => request.current?.abort(), [])
 
   const report = updated ?? initial
@@ -51,6 +52,17 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
         ? await editReview(report, route, action, controller.signal, previous)
         : await editReview(report, route, action, controller.signal)
       if (controller.signal.aborted) return
+      // Revisions order replies, but an otherwise valid suggestion can still
+      // reintroduce a zone removed several edits ago.
+      if (action.action === 'reject') {
+        const { suggested, reserve } = next.review!
+        if (rejected.current.has(suggested) || (reserve && rejected.current.has(reserve.zone.id))) {
+          throw new ReviewUnavailableError('This review has changed. Replan your journey.')
+        }
+        rejected.current.add(action.zone)
+      } else if (action.action === 'undo' && review.removed) {
+        rejected.current.delete(review.removed)
+      }
       const focus = action.action === 'accept' ? action.zone :
         action.action === 'undo' ? review.removed : next.review!.suggested
       const index = next.routeInfo![0]!.map!.zones.findIndex(zone => zone.id === focus)

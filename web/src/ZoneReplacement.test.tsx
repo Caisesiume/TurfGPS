@@ -414,6 +414,33 @@ test('only explicit consent adds the reserve, widens time and allows undo to the
   expect(screen.queryByRole('button', { name: /Accept reserve|Undo/ })).toBeNull()
 })
 
+test.each(['replacement', 'reserve'])('undoing reserve acceptance keeps earlier exclusions against a stale %s', async kind => {
+  const stale = kind === 'replacement' ? report([pier], 4, lake.id, pier.id) : report([], 4, lake.id)
+  const reply = kind === 'replacement' ? stale : {
+    ...stale, review: { ...stale.review, reserve: { ...bound, zone: { ...pier, ...pier.stop } } },
+  }
+  network().mockResolvedValueOnce(Response.json(offer()))
+    .mockResolvedValueOnce(Response.json(accepted()))
+    .mockResolvedValueOnce(Response.json(report([lake], 3)))
+    .mockResolvedValueOnce(Response.json(reply))
+  render(view(report([pier, lake])))
+  click('Review zones')
+  click('Suggest another')
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept reserve Oak' }))
+  await screen.findByRole('heading', { name: 'Oak' })
+  click('Overview')
+  click('Undo')
+  await screen.findByText('+1 min')
+  click('Review zones')
+  await act(async () => click('Suggest another'))
+  pins('Lake')
+  expect(screen.getByRole('alert').textContent).toMatch(/Replan/)
+  expect(screen.queryByRole('button', { name: /Accept reserve|Suggest another|Undo/ })).toBeNull()
+  click('Overview')
+  expect(screen.getByText('+1 min')).toBeTruthy()
+  expect(screen.queryByText('Route confirmed')).toBeNull()
+})
+
 test.each([409, 410])('HTTP %i clears the pending reserve and blocks stale consent', async status => {
   network().mockResolvedValueOnce(Response.json(offer())).mockResolvedValueOnce(new Response(null, { status }))
   render(view(report([pier, lake])))
