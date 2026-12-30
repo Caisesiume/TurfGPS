@@ -119,7 +119,7 @@ Use a local, unchanged copy of the unfiltered extract and a fresh output
 path. Run the command in `service/` (see Architecture.md § D8).
 
 ```sh
-GOPROXY=off go run ./cmd/obstacle-inventory ./map.osm.pbf > candidates.jsonl
+GOPROXY=off go run ./cmd/turfgps obstacle-inventory ./map.osm.pbf > candidates.jsonl
 ```
 
 Discard partial output on any error. Require a zero exit and compare the

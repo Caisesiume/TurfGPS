@@ -1,5 +1,5 @@
-// Command obstacle-inventory lists source observations for offline human review.
-package main
+// Package obstacleinventory lists source observations for offline human review.
+package obstacleinventory
 
 import (
 	"bufio"
@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"slices"
 	"strconv"
@@ -17,24 +16,28 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 )
 
-func main() {
-	limit := flag.Int("max-refs", 5000000, "maximum distinct typed dependencies")
-	flag.Parse()
-	if flag.NArg() != 1 || *limit < 1 {
-		log.Fatal("usage: obstacle-inventory [-max-refs N] extract.osm.pbf")
+// Run writes JSON lines ending with the source digest. Discard output on error.
+func Run(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("obstacle-inventory", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	limit := flags.Int("max-refs", 5000000, "maximum distinct typed dependencies")
+	const usage = "usage: turfgps obstacle-inventory [-max-refs N] extract.osm.pbf"
+	if err := flags.Parse(args); err != nil {
+		return fmt.Errorf("%w: %s", err, usage)
 	}
-	f, err := os.Open(flag.Arg(0))
+	if flags.NArg() != 1 || *limit < 1 {
+		return fmt.Errorf("%s", usage)
+	}
+	f, err := os.Open(flags.Arg(0))
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer func() { _ = f.Close() }()
-	out := bufio.NewWriter(os.Stdout)
-	if err := inventory(f, out, *limit); err != nil {
-		log.Fatal(err)
+	buf := bufio.NewWriter(out)
+	if err := inventory(f, buf, *limit); err != nil {
+		return err
 	}
-	if err := out.Flush(); err != nil {
-		log.Fatal(err)
-	}
+	return buf.Flush()
 }
 
 func candidate(tags map[string]string) bool {

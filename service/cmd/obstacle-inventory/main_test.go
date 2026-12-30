@@ -1,17 +1,56 @@
-package main
+package obstacleinventory
 
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"testing"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
 )
 
+const extractPath = "../../internal/valhalla/testdata/goteborg-inom-vallgraven.osm.pbf"
+
+type rejectDigest struct{}
+
+func (rejectDigest) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("pbf_sha256")) {
+		return 0, io.ErrClosedPipe
+	}
+	return len(p), nil
+}
+
+func TestRun(t *testing.T) {
+	var out bytes.Buffer
+	for _, args := range [][]string{
+		nil, {extractPath, extractPath}, {"-unknown", extractPath},
+		{"-max-refs"}, {"-max-refs=bad", extractPath}, {"-max-refs=0", extractPath},
+		{"-max-refs=1", extractPath},
+	} {
+		if err := Run(args, &out); err == nil || out.Len() != 0 {
+			t.Fatalf("Run(%q) wrote %d bytes, error %v", args, out.Len(), err)
+		}
+	}
+	if err := Run([]string{"-max-refs", "100000", extractPath}, &out); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(extractPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasSuffix(out.Bytes(), fmt.Appendf(nil, "{\"pbf_sha256\":\"%x\"}\n", sha256.Sum256(data))) {
+		t.Fatal("missing final digest")
+	}
+	if err := Run([]string{extractPath}, rejectDigest{}); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("final write error = %v", err)
+	}
+}
+
 func TestExtract(t *testing.T) {
-	data, err := os.ReadFile("../../internal/valhalla/testdata/goteborg-inom-vallgraven.osm.pbf")
+	data, err := os.ReadFile(extractPath)
 	if err != nil {
 		t.Fatal(err)
 	}
