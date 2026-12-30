@@ -111,7 +111,7 @@ func newServiceHandler(lookup config.LookupFunc, plans *planner.Planner, stops *
 	if err != nil {
 		return nil, err
 	}
-	bound, err := config.LoadReserveBound(lookup)
+	bound, err := config.LoadReviewBound(lookup)
 	if err != nil {
 		return nil, err
 	}

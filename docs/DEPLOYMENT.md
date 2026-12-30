@@ -255,6 +255,16 @@ and each successful edit, including Undo, start a fresh idle period. When
 the store is full, the mapped report remains read-only without a review
 token. See the [client contract](CODEBASE_MAP.md#zone-review-276).
 
+Reserve proposals default to enabled. Set `TURFGPS_RESERVE_ENABLED=false`
+to disable them. Live review accepts only `true` or `false` when set.
+Startup still requires the uncertain-stop bound and its origin.
+
+Each committed reserve proposal or acceptance logs cumulative `reserve totals`
+for the process. Divide `accepts` by `proposals` in the latest entry per run
+when proposals are nonzero. A proposal counts a server offer even if the
+response never reaches the user. Failed edits and duplicate revisions add
+nothing. Undo leaves both totals unchanged. A new offer after Undo counts again.
+
 **Live recommendations (#461).** Leave stop reviews, obstacles, timing settings
 and ranking weights unset to keep `POST /recommendations` disabled (503).
 To enable reports, configure the job store, Valhalla and tile identity,

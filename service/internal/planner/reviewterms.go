@@ -168,7 +168,7 @@ type reviewVisit struct {
 
 type reviewChecks map[int32]reviewVisit
 
-func (r *reviewIndex) reviewReport(ctx context.Context, ids []int32, checked reviewChecks) (PresentedAlternative, error) {
+func (r *reviewIndex) reviewReport(ctx context.Context, selection reviewSelection, bound ReserveBound, checked reviewChecks) (PresentedAlternative, error) {
 	var empty PresentedAlternative
 	if ctx == nil || r == nil || r.terms == nil || r.base.road == nil || r.base.planner == nil {
 		return empty, ErrReviewStale
@@ -181,6 +181,7 @@ func (r *reviewIndex) reviewReport(ctx context.Context, ids []int32, checked rev
 	if slices.ContainsFunc(road.Legs, func(l Leg) bool { return l.Warned || len(l.Marked) != 0 }) {
 		return empty, ErrReviewStale
 	}
+	ids := selection.pricedIDs()
 	stops, err := r.reviewStops(ctx, ids)
 	if err != nil {
 		return empty, err
@@ -216,10 +217,26 @@ func (r *reviewIndex) reviewReport(ctx context.Context, ids []int32, checked rev
 		}
 	}
 	a.JourneyTotal, a.Stretch = cost.Total, !cost.WithinLimit
+	var upper *time.Duration
+	if len(selection.accepted) > 0 {
+		total, err := r.joinReserves(ctx, &a, selection, bound, checked)
+		if err != nil {
+			return empty, err
+		}
+		upper = &total
+	}
 	a.Base, a.Journey = selectionCopy(road), selectionCopy(road)
 	view := RecommendationView{UnmappedApproachNotice: t.unmapped, IncompleteProfileNotice: t.incomplete}
 	report, err := view.present(a, t.zones)
 	if err == nil {
+		report.JourneyUpper = upper
+		for i := range report.Stops {
+			s := &report.Stops[i]
+			if selection.accepted[s.Zone] {
+				s.ReserveUpperBound = bound.duration
+				s.mapZones[0].path = s.path
+			}
+		}
 		_, err = report.MapZones()
 	}
 	if err != nil {
@@ -245,10 +262,20 @@ func (r *reviewIndex) reviewOrder(ctx context.Context, rejected int32, current, 
 	}
 	options := r.terms.options
 	from, ok := options[rejected]
+	c := r.candidates[rejected].candidate
+	at := c.position.At
 	if !ok {
-		return nil, ErrReviewStale
+		// A rejected reserve has a checked occurrence but no ranking or price.
+		if !c.reserveTraversalOK() {
+			return nil, ErrReviewStale
+		}
+		at = c.reviewPosition.At
+		_, legs, err := budgetLegs(r.base.road.Route, []Stop{{At: at, routeVertex: &c.routeIndex}})
+		if err != nil {
+			return nil, ErrReviewStale
+		}
+		from.leg = legs[0]
 	}
-	at := r.candidates[rejected].candidate.position.At
 	type choice struct {
 		id       int32
 		sameLeg  bool

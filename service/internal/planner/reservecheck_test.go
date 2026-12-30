@@ -255,12 +255,29 @@ func TestReserveCoordinateRevalidation(t *testing.T) {
 			if got, err := next.RecheckReserve(t.Context()); got != 6 || err != nil {
 				t.Fatalf("control: %d %v", got, err)
 			}
+			accepted, _, err := next.AcceptReserve(t.Context(), 6)
+			if err != nil {
+				t.Fatal(err)
+			}
+			removed, _, err := accepted.Reject(t.Context(), 6)
+			if err != nil {
+				t.Fatal(err)
+			}
 			stale = true
 			if change == "visit" {
 				d := z.index.candidates[6]
 				d.candidate.routeIndex++
 				d.candidate.traversal.visit++
 				z.index.candidates[6] = d
+			}
+			if _, _, err := next.AcceptReserve(t.Context(), 6); !errors.Is(err, ErrReviewStale) {
+				t.Errorf("accepted stale proposal: %v", err)
+			}
+			if _, _, err := accepted.Reject(t.Context(), 1); !errors.Is(err, ErrReviewStale) {
+				t.Errorf("retained stale reserve: %v", err)
+			}
+			if _, _, err := removed.Undo(t.Context()); !errors.Is(err, ErrReviewStale) {
+				t.Errorf("restored stale reserve: %v", err)
 			}
 			if got, err := next.RecheckReserve(t.Context()); got != 0 || err != nil {
 				t.Errorf("recheck: %d %v", got, err)

@@ -185,12 +185,14 @@ type liveReviewReport struct {
 		Zone            int32
 		Notices         []string
 		AdditionalZones []int32
+		Reserve         json.RawMessage
 	}
 	RouteInfo []struct {
-		AdditionalTimeSeconds string
-		Gain                  []int32
-		Stretch               bool
-		Map                   struct {
+		AdditionalTimeSeconds      string
+		AdditionalTimeRangeSeconds *struct{ Lower, Upper string }
+		Gain                       []int32
+		Stretch                    bool
+		Map                        struct {
 			Locations json.RawMessage
 			Placed    []int `json:"placed_stop_indices"`
 			Legs      json.RawMessage
@@ -606,5 +608,53 @@ func TestLiveAlternativeReview(t *testing.T) {
 	check(back, 0, eastZone)
 	if !reflect.DeepEqual(back.RouteInfo, first.RouteInfo[1:]) || !reflect.DeepEqual(back.Routes, first.Routes[1:]) {
 		t.Fatal("Undo did not restore alternative B")
+	}
+}
+
+func TestLiveAcceptReserve(t *testing.T) {
+	m := &zoneReviewMap{sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1}
+	h := reviewFixture(t, reportInputsWithMap(t, m).Planner, false, eastScreen, "120s")
+	post, legacy := reviewPost(t, h, 1, reserveMedia), reviewPost(t, h, 1)
+	const path = "/recommendations/review"
+	token := post("/recommendations", reviewSearch, 200).Review.Token
+	edit := func(rev int, action string, id int) string {
+		return fmt.Sprintf(`{"token":%q,"revision":%d,"route":0,"action":%q,"zone":%d}`, token, rev, action, id)
+	}
+	post(path, edit(0, "accept", 8), 400)
+	legacy(path, edit(0, "reject", 7), 200)
+	post(path, edit(1, "accept", 8), 400)
+	token = post("/recommendations", reviewSearch, 200).Review.Token
+	dropped := post(path, edit(0, "reject", 7), 200)
+	legacy(path, edit(1, "accept", 8), 400)
+	post(path, edit(1, "accept", 7), 400)
+
+	for _, id := range []int32{7, 8} {
+		m.staleID = id
+		post(path, edit(1, "accept", 8), 410)
+	}
+	m.staleID = 0
+	accepted := post(path, edit(1, "accept", 8), 200)
+	info, r, stops := accepted.RouteInfo[0], accepted.Review, accepted.Routes[0]
+	if r.Revision != 2 || r.Reserve != nil || !r.CanUndo || r.Removed != 0 || r.Suggested != 0 {
+		t.Fatal("wrong acceptance revision")
+	}
+	if len(stops) != 1 || stops[0].Zone != 8 || string(stops[0].Reserve) != `{"coordinateBorderline":true,"stoppingUnverified":true,"upperBoundSeconds":"120"}` ||
+		len(stops[0].Notices) != 1 || !slices.Equal(info.Map.Zones, []reviewZone{eastZone}) || !slices.Equal(info.Map.Placed, []int{1}) {
+		t.Fatal("wrong reserve or placed locations")
+	}
+	if info.AdditionalTimeSeconds != "" || info.AdditionalTimeRangeSeconds == nil || info.AdditionalTimeRangeSeconds.Lower != "0" || info.AdditionalTimeRangeSeconds.Upper != "120" {
+		t.Fatalf("wrong selection %v %+v", stops, info)
+	}
+	post(path, edit(1, "accept", 8), 409)
+	post(path, edit(2, "accept", 8), 400)
+	undo := fmt.Sprintf(`{"token":%q,"revision":2,"route":0,"action":"undo"}`, token)
+	legacy(path, undo, 400)
+	m.staleID = 8
+	post(path, undo, 410)
+	post(path, edit(2, "reject", 8), 410)
+	m.staleID = 0
+	back := post(path, undo, 200)
+	if back.Review.CanUndo || back.Review.Reserve != nil || !reflect.DeepEqual(back.RouteInfo, dropped.RouteInfo) || !reflect.DeepEqual(back.Routes, dropped.Routes) {
+		t.Fatal("undo did not restore post-rejection selection")
 	}
 }

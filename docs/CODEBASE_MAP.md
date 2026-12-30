@@ -146,8 +146,7 @@ surviving walk before the replacement or reserve budget is assessed.
 Rejection preserves
 other visits, accumulates exclusions and rechecks access, the time ceiling
 and notices before returning the route. Undo restores one prior selection
-and its exclusions. Uncertain reserves remain unpriced, unscored and
-unavailable for selection. Driver placement stays separate.
+and its exclusions. Uncertain reserves remain unpriced and unscored. Driver placement stays separate.
 
 `ZoneReview.CheckReserve` tests a possible swap against the selected
 revision. It requires the exact stop and visit, matching traversal evidence
@@ -159,7 +158,13 @@ add `application/vnd.turfgps.reserve+json` to the review request's existing
 returning a reviewed borderline coordinate and its checked stop. The optional
 `review.reserve` carries the map zone, uncertainty flags and incremental
 `upperBoundSeconds`. It leaves the selection and time unchanged. Undo clears
-the proposal. Acceptance would require explicit consent and a widened estimate.
+the proposal. Only an opted-in review can send `action: "accept"` with the exact zone ID
+disclosed for that token and revision. `acceptreserve.go` rechecks the proposal
+and every retained reserve, including on later edits and Undo. After pricing
+the remaining visits it merges the unpriced stops in road order. Each carries
+a `reserve` disclosure. While any remain, `additionalTimeRangeSeconds` replaces
+the scalar with the priced subtotal and the cumulative conservative upper
+bound. Undo of approval restores the post-rejection route without a proposal.
 
 **Candidate promotion (#74, #75).** `Planner.Promote` in
 `internal/planner/promotion.go` takes each route's deduplicated corridor set

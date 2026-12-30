@@ -16,6 +16,7 @@ var (
 
 type reviewSelection struct {
 	ids      []int32
+	accepted map[int32]bool
 	excluded map[int32]bool
 }
 
@@ -116,7 +117,10 @@ func (z *ZoneReview) report(ctx context.Context, checked reviewChecks) (Presente
 	if err := z.check(ctx); err != nil {
 		return PresentedAlternative{}, err
 	}
-	a, err := z.index.reviewReport(ctx, z.selected.ids, checked)
+	a, err := z.index.reviewReport(ctx, z.selected, z.bound, checked)
+	if errors.Is(err, ErrReviewBudget) && len(z.selected.accepted) > 0 {
+		return PresentedAlternative{}, err
+	}
 	if err != nil || ctx.Err() != nil {
 		return PresentedAlternative{}, reviewFailure(ctx, err)
 	}
@@ -150,26 +154,26 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 	if err != nil {
 		return nil, PresentedAlternative{}, reviewFailure(ctx, err)
 	}
-	kept := slices.Delete(slices.Clone(z.selected.ids), pos, pos+1)
-	retained, err := z.retainedTotal(ctx, kept)
+	kept := z.selected.without(pos)
+	kept.excluded = excluded
+	retained, err := z.retainedTotal(ctx, kept.pricedIDs())
 	if err != nil {
 		return nil, PresentedAlternative{}, err
 	}
-	suggested, err := z.replacement(ctx, order, retained)
+	suggested, err := z.replacement(ctx, order, retained, len(kept.accepted))
 	if err != nil {
 		return nil, PresentedAlternative{}, err
 	}
 	if suggested != 0 {
-		// reviewReport orders by exact visit, preserving ties.
-		kept = append(kept, suggested)
+		kept.ids = z.index.insertVisit(kept.ids, suggested)
 	}
 	previous := z.selected
 	next := &ZoneReview{
-		index: z.index, bound: z.bound, selected: reviewSelection{ids: kept, excluded: excluded},
+		index: z.index, bound: z.bound, selected: kept,
 		previous: &previous, removed: zoneID, suggested: suggested,
 	}
 	if suggested == 0 {
-		next.reserve, err = z.firstReserve(ctx, current, retained)
+		next.reserve, err = next.firstReserve(ctx, current, retained)
 		if err != nil {
 			return nil, PresentedAlternative{}, err
 		}
@@ -195,10 +199,13 @@ func (z *ZoneReview) retainedTotal(ctx context.Context, ids []int32) (time.Durat
 
 // The drive and other visits are fixed. Subtract their checked total
 // once, so only the chosen candidate needs fresh access checks.
-func (z *ZoneReview) replacement(ctx context.Context, order []int32, retained time.Duration) (int32, error) {
+func (z *ZoneReview) replacement(ctx context.Context, order []int32, retained time.Duration, count int) (int32, error) {
 	budget := z.index.terms.budget
 	target := budget.visitAllowance(retained)
 	ceiling := new(big.Rat).Sub(budget.ceiling, big.NewRat(int64(retained), 1))
+	if count > 0 {
+		ceiling.Sub(ceiling, new(big.Rat).Mul(big.NewRat(int64(z.bound.duration), 1), big.NewRat(int64(count), 1)))
+	}
 	var stretch int32
 	for _, id := range order {
 		if err := ctx.Err(); err != nil {
@@ -209,10 +216,13 @@ func (z *ZoneReview) replacement(ctx context.Context, order []int32, retained ti
 			return 0, ErrReviewStale
 		}
 		price := big.NewRat(int64(s.Time), 1)
+		if price.Cmp(ceiling) > 0 {
+			continue
+		}
 		if price.Cmp(target) <= 0 {
 			return id, nil
 		}
-		if stretch == 0 && price.Cmp(ceiling) <= 0 {
+		if stretch == 0 {
 			stretch = id
 		}
 	}
@@ -242,6 +252,12 @@ func (z *ZoneReview) verified(ctx context.Context, checked reviewChecks) (*ZoneR
 	}
 	if err := z.checkTargets(ctx, checked, z.reserve); err != nil {
 		return nil, PresentedAlternative{}, err
+	}
+	if len(checked) > 0 {
+		b := z.index.base
+		if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
+			return nil, PresentedAlternative{}, reviewFailure(ctx, err)
+		}
 	}
 	return z, report, nil
 }

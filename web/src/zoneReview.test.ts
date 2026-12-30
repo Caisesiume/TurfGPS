@@ -248,6 +248,98 @@ test('never surfaces tokens from transport errors, invalid JSON or duplicate key
   await expect(editReview(initial(), 1, reject, signal)).rejects.toThrow(/plan/i)
 })
 
+const accept = { action: 'accept', zone: zone.id } as const
+const bend = { latitude: 57.1, longitude: 11.2 }
+const walking = { ...zone, walk: { outbound: [origin, bend, via], return: [via, bend, origin] } }
+const proof = { coordinateBorderline: true, stoppingUnverified: true, upperBoundSeconds: '120' }
+
+function ranged(ids: number[], revision: number, removed = 0, canUndo = true) {
+  const data = body(ids, revision, removed)
+  const info = data.routeInfo[0]!
+  const zones = info.map.zones.map(z => z.id === 8 ? walking : z)
+  const count = ids.filter(id => id >= 8).length
+  const lower = ids.length - count
+  return {
+    ...data, review: { ...data.review, canUndo },
+    routes: [ids.map(zone => ({ zone, notices: [notice], reserve: zone >= 8 ? proof : undefined }))],
+    routeInfo: [{ ...info, additionalTimeSeconds: undefined, map: { ...info.map, zones },
+      additionalTimeRangeSeconds: { lower: String(lower), upper: String(lower + 120 * count) } }],
+  }
+}
+
+async function pendingWalk() {
+  reply(offered({ ...proposal, zone: walking }))
+  return editReview(initial(), 1, opted, signal)
+}
+
+test('accept binds the exact pending ID, walk, warning, bound, subtotal and placements', async () => {
+  const pending = await pendingWalk()
+  const data = ranged([1, 8, 3], 2)
+  const request = reply(data)
+  await expect(editReview(initial(), 1, accept, signal)).rejects.toThrow()
+  await expect(editReview(pending, 0, { ...accept, zone: 9 }, signal)).rejects.toThrow()
+  expect(request).not.toHaveBeenCalled()
+  const info = data.routeInfo[0]!
+  const { map } = info
+  for (const invalid of [
+    ranged([1, 9, 3], 2), ranged([1, 3, 8, 9], 2), ranged([3, 8, 1], 2),
+    { ...data, routes: [data.routes[0]!.map(stop => stop.reserve ? { ...stop, notices: [] } : stop)] },
+    ...[{ stretch: true }, { additionalTimeRangeSeconds: { lower: '3', upper: '123' } },
+      ...[{ locations: [origin, origin, destination] }, { placed_stop_indices: [0] },
+        { legs: [...map.legs].reverse() }, { zones: [map.zones[0], zone, map.zones[2]] },
+      ].map(change => ({ map: { ...map, ...change } })),
+    ].map(change => ({ ...data, routeInfo: [{ ...info, ...change }] })),
+  ]) {
+    reply(invalid)
+    await expect(editReview(pending, 0, accept, signal)).rejects.toThrow(/plan/i)
+  }
+  reply(data)
+  pending.review!.reserve!.upperBoundSeconds = '119'
+  await expect(editReview(pending, 0, accept, signal)).rejects.toThrow(/plan/i)
+})
+
+test('multiple accepted reserves retain their checked walks across edits and undo', async () => {
+  const pending = await pendingWalk()
+  reply(ranged([1, 8, 3], 2))
+  const first = await editReview(pending, 0, accept, signal)
+  const dropped = ranged([8, 3], 3, 1)
+  const secondZone = body([9]).routeInfo[0]!.map.zones[0]!
+  reply({ ...dropped, review: { ...dropped.review, reserve: { ...proof, zone: secondZone } } })
+  const next = await editReview(first, 0, { ...opted, zone: 1 }, signal)
+  reply(ranged([8, 3, 9], 4))
+  const both = await editReview(next, 0, { ...accept, zone: 9 }, signal)
+  const snapshot = { report: next, route: 0 }
+  const changed = ranged([8, 3], 5, 0, false)
+  changed.routeInfo[0]!.map.zones[0] = zone
+  reply(changed)
+  await expect(editReview(both, 0, undo, signal, snapshot)).rejects.toThrow()
+  reply(ranged([8, 3], 5, 0, false))
+  const restored = await editReview(both, 0, undo, signal, snapshot)
+  expect(restored.routeInfo).toEqual(next.routeInfo)
+  expect(restored.review?.reserve).toBeUndefined()
+  reply(body([3], 6, 8))
+  const priced = await editReview(restored, 0, { ...opted, zone: 8 }, signal)
+  reply(ranged([8, 3], 7, 0, false))
+  expect((await editReview(priced, 0, undo, signal, { report: restored, route: 0 })).routeInfo).toEqual(next.routeInfo)
+})
+
+test('accept preserves checked distances on retained zones', async () => {
+  function measured<T extends { routeInfo: { map: { zones: object[] } }[] }>(data: T, metres: number) {
+    Object.assign(data.routeInfo[0]!.map.zones[0]!, { stop: origin, walk: {
+      outbound: [origin, via], return: [via, origin], outbound_metres: metres, return_metres: metres,
+    } })
+    return data
+  }
+  const start = parse(JSON.stringify(measured(body(), 50)), 'service', input)
+  reply(offered({ ...proposal, zone: walking }, measured(body([1, 3], 1, 2), 50)))
+  const pending = await editReview(start, 0, opted, signal)
+  reply(measured(ranged([1, 8, 3], 2), 60))
+  await expect(editReview(pending, 0, accept, signal)).rejects.toThrow()
+  reply(measured(ranged([1, 8, 3], 2), 50))
+  const accepted = await editReview(pending, 0, accept, signal)
+  expect(accepted.routeInfo![0]!.map!.zones[0]!.walk?.outbound_metres).toBe(50)
+})
+
 test('reject and Undo preserve checked distances for every unchanged zone', async () => {
   function checked(ids: number[], revision: number, removed: number, metres: number) {
     const data = body(ids, revision, removed)

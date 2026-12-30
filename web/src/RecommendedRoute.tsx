@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { stoppingNotice, type StopEditor } from './useStopEditor'
 import useZoneReview from './useZoneReview'
+import { addedTime, ReserveChoice, ReserveRange, ReserveWarning } from './ReserveChoice'
 import RouteMap from './RouteMap'
 import type { parse, RouteGeometry } from './StopReview'
 
@@ -13,18 +14,6 @@ function walkDistance(metres: number) {
   if (metres < 1) return '<1 m'
   const rounded = Math.round(metres)
   return rounded < 1000 ? rounded + ' m' : rounded / 1000 + ' km'
-}
-
-function addedTime(seconds?: string) {
-  if (!seconds) return 'Time unavailable'
-  const [whole, fraction] = seconds.replace(/^-/, '').split('.')
-  const minutes = Math.floor(Number(whole) / 60)
-  const rest = Number(whole) % 60
-  const sign = seconds.startsWith('-') ? '−' : seconds === '0' ? '' : '+'
-  const parts = []
-  if (minutes) parts.push(minutes + ' min')
-  if (rest || fraction) parts.push(String(rest) + (fraction ? '.' + fraction : '') + ' s')
-  return sign + (parts.join(' ') || '0 min')
 }
 
 function numberedStops(stops: Report['routes'][number]) {
@@ -118,17 +107,21 @@ function RouteChooser({ report, route, disabled, onChoose }: {
 
 type Session = ReturnType<typeof useZoneReview>
 
-function reviewMessage({ report, route, pending, active }: Session) {
-  if (pending === 'undo') return 'Restoring zone…'
+function reviewMessage({ report, route, pending, active, skipped, undidReserve }: Session) {
+  if (pending === 'undo') return 'Undoing change…'
+  if (pending === 'accept') return 'Checking reserve…'
   if (pending) return 'Checking alternatives…'
   const review = report.review
   if (!review?.revision) return
-  if (!review.removed) return 'Zone restored.'
+  if (skipped) return 'Reserve skipped. Zone removed.'
+  if (undidReserve) return 'Reserve removed.'
+  if (!review.removed) return review.canUndo ? 'Reserve accepted.' : 'Zone restored.'
+  if (review.reserve && !report.routeInfo![route]!.zoneDataStale) return
   if (!review.suggested) return 'Zone removed. No replacement fits. Zones with uncertain timing are unavailable.'
   const info = report.routeInfo![route]!
   const zones = info.map!.zones
   if (active !== undefined && zones[active]!.id === review.suggested) {
-    return 'Suggested replacement · Route extra time ' + addedTime(info.additionalTimeSeconds)
+    return info.additionalTimeRangeSeconds ? 'Suggested replacement' : 'Suggested replacement · Route extra time ' + addedTime(info.additionalTimeSeconds)
   }
   return 'Suggested zone · ' + zones.find(zone => zone.id === review.suggested)!.name
 }
@@ -136,17 +129,32 @@ function reviewMessage({ report, route, pending, active }: Session) {
 function ReviewUpdate({ session }: { session: Session }) {
   const { pending, error, canUndo, edit } = session
   const message = error ? undefined : reviewMessage(session)
-  if (!message && !error) return null
+  const offer = !pending && session.active === undefined && session.proposal
+  if (!message && !error && !offer) return null
+  const undo = canUndo && <button type="button" disabled={!!pending} onClick={() => edit({ action: 'undo' })}
+    className="ml-auto min-h-11 shrink-0 rounded-full px-3 font-semibold text-[#2256dd] active:bg-blue-100 disabled:opacity-50">Undo</button>
   return (
-    <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 pl-3 text-sm wrap-anywhere">
-      <div className="py-2">
+    <div className={'rounded-xl bg-slate-50 pl-3 text-sm wrap-anywhere ' +
+      (offer ? 'pr-3' : 'flex items-center justify-between gap-2')}>
+      <div className="min-w-0 py-2">
         {error && <p role="alert" className="font-medium text-red-800">{error}</p>}
         {message && <p role="status">{message}</p>}
+        {offer && <ReserveChoice proposal={offer} onAccept={() => edit({ action: 'accept', zone: offer.zone.id })}
+          onDismiss={session.dismissReserve}>{undo}</ReserveChoice>}
       </div>
-      {canUndo && <button type="button" disabled={!!pending} onClick={() => edit({ action: 'undo' })}
-        className="min-h-11 shrink-0 rounded-full px-3 font-semibold text-[#2256dd] active:bg-blue-100 disabled:opacity-50">Undo</button>}
+      {!offer && undo}
     </div>
   )
+}
+
+function revealNotice(panel: HTMLElement, row: HTMLElement, footer: HTMLElement) {
+  // The footer is sticky unless the optional offer is open.
+  const bounds = panel.getBoundingClientRect()
+  const top = bounds.top + 4
+  const bottom = Math.min(bounds.bottom, footer.getBoundingClientRect().top) - 4
+  const rect = row.getBoundingClientRect()
+  if (rect.top < top || rect.height > bottom - top) panel.scrollTop += rect.top - top
+  else if (rect.bottom > bottom) panel.scrollTop += rect.bottom - bottom
 }
 
 function SelectedRoute({ session, geometry, info, editor }: {
@@ -179,7 +187,19 @@ function SelectedRoute({ session, geometry, info, editor }: {
   }
 
   useLayoutEffect(() => {
+    function onResize() {
+      const panel = details.current
+      const footer = review.current?.parentElement
+      const row = panel?.querySelector<HTMLElement>('[data-notice]:focus')
+      if (panel && row && footer) revealNotice(panel, row, footer)
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  useLayoutEffect(() => {
     const panel = details.current
+    if (session.skipped && !pending && !error) moveFocus.current = true
     if (revision !== lastRevision.current) {
       lastRevision.current = revision
       notice.current = undefined
@@ -197,17 +217,13 @@ function SelectedRoute({ session, geometry, info, editor }: {
     if (!panel) return
     const row = saved && panel.querySelector<HTMLButtonElement>(`[data-notice="${saved.first}"]`)
     panel.scrollTop = row ? saved.scrollTop : 0
-    if (row && review.current?.parentElement) {
-      // Rotation can reflow notices. Keep the focus outline clear of the sticky footer.
-      const top = panel.getBoundingClientRect().top + 4
-      const bottom = review.current.parentElement.getBoundingClientRect().top - 4
-      const rect = row.getBoundingClientRect()
-      if (rect.top < top || rect.height > bottom - top) panel.scrollTop += rect.top - top
-      else if (rect.bottom > bottom) panel.scrollTop += rect.bottom - bottom
-    }
-    const launcher = row ?? review.current ?? heading.current
+    if (row && review.current?.parentElement) revealNotice(panel, row, review.current.parentElement)
+    const offer = panel.querySelector<HTMLElement>('[data-reserve-offer]')
+    if (!row && offer) panel.scrollTop += offer.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8
+    const launcher = row ?? offer ?? review.current ?? heading.current
     launcher?.focus({ preventScroll: true })
-  }, [active, revision, pending, error])
+  }, [active, revision, pending, error, session.skipped])
+  const range = info.additionalTimeRangeSeconds
   const stops = report.routes[route]!
   const numbered = numberedStops(stops)
   const { zones } = geometry
@@ -259,16 +275,18 @@ function SelectedRoute({ session, geometry, info, editor }: {
             ) : (
               <div>
                 <h3 ref={heading} tabIndex={revision ? -1 : undefined} className="text-2xl font-semibold tracking-tight">{zones.length ? zones.length + (zones.length === 1 ? ' zone' : ' zones') : editor?.result || revision ? 'No suggested zones' : 'No stops'}</h3>
-                <p className="text-sm text-slate-600">{placed ? placed + (placed === 1 ? ' placed stop' : ' placed stops') + ' · ' : stops.length ? stops.length + (stops.length === 1 ? ' stop' : ' stops') + ' · ' : ''}{info.stretch ? 'Over time limit' : 'Within time limit'}</p>
+                <p className="text-sm text-slate-600">{placed ? placed + (placed === 1 ? ' placed stop' : ' placed stops') + ' · ' : stops.length ? stops.length + (stops.length === 1 ? ' stop' : ' stops') + ' · ' : ''}{info.stretch ? 'Over time limit' : range ? 'Timing uncertain' : 'Within time limit'}</p>
               </div>
             )}
-            {selected ? <button disabled={!!pending} className={secondary + ' px-4 text-sm'} onClick={returnToRoute}>Overview</button> : (
+            {selected ? <button disabled={!!pending} className={secondary + ' px-4 text-sm'} onClick={returnToRoute}>Overview</button> : range ? null : (
               <div className="shrink-0 text-right">
                 <p className="text-lg font-semibold tabular-nums">{addedTime(info.additionalTimeSeconds)}</p>
                 <p className="text-sm text-slate-600">Extra time</p>
               </div>
             )}
           </div>
+          {range && <ReserveRange range={range} />}
+          {visit?.reserve && <ReserveWarning />}
           {report.review && <ReviewUpdate session={session} />}
           <div className="space-y-1.5 text-sm text-slate-700 empty:hidden">
             {selected?.walk && group && (
@@ -293,12 +311,13 @@ function SelectedRoute({ session, geometry, info, editor }: {
             <>
               <div className="divide-y divide-slate-100 text-sm empty:hidden">
                 {numbered.map(({ stop, first, label }) => {
-                  if (!stop.notices.length) return null
+                  if (!stop.notices.length && !stop.reserve) return null
                   return (
                     <button key={first} data-notice={first} disabled={!!pending} type="button" onClick={() => openDetails(first)}
                       className="flex min-h-11 w-full items-center justify-between gap-2 py-0.5 text-left active:bg-slate-50">
                       <span className="min-w-0">
-                        <span className="font-semibold">{label}</span>
+                        <span className="font-semibold">{label}{stop.reserve && ' · Reserve · ' + zones[first]!.name}</span>
+                        {stop.reserve && <ReserveWarning />}
                         {stop.notices.map((text, i) => <span key={i} className="block wrap-anywhere whitespace-pre-line text-slate-700">{text}</span>)}
                       </span>
                       <span aria-hidden="true" className="text-xl text-slate-500">›</span>
@@ -306,7 +325,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
                   )
                 })}
               </div>
-              <div className="sticky bottom-0 bg-white py-1">
+              <div className={session.proposal ? 'py-1' : 'sticky bottom-0 bg-white py-1'}>
                 <button ref={review} disabled={!!pending} type="button" className={action + ' w-full'} onClick={() => openDetails()}>Review zones</button>
               </div>
             </>
@@ -320,7 +339,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
                 </svg>
               </button>
               <button type="button" className={secondary + ' flex-[1.3] px-2 text-[#2256dd] active:bg-blue-100 disabled:opacity-50'}
-                disabled={!!pending} onClick={() => edit({ action: 'reject', zone: selected.id })}>Suggest another</button>
+                disabled={!!pending} onClick={() => edit({ action: 'reject', zone: selected.id, requestReserve: true })}>Suggest another</button>
               <button type="button" className="min-h-12 flex-1 rounded-full bg-[#2256dd] px-2 font-semibold text-white active:bg-blue-800 disabled:opacity-50"
                 disabled={!!pending} onClick={() => active + 1 < zones.length ? stepTo(active + 1) : returnToRoute()}>Keep zone</button>
             </div>
