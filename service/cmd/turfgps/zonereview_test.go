@@ -100,7 +100,7 @@ func zoneReviewHandler(t *testing.T, plans *planner.Planner, parking bool) http.
 	if err := os.WriteFile(path, []byte(evidence), 0600); err != nil {
 		t.Fatal(err)
 	}
-	lookup := lookupOnly(map[string]string{
+	env := map[string]string{
 		config.EnvValhallaURL: "http://127.0.0.1:8002", config.EnvTileIdentityFile: "unused-in-startup",
 		config.EnvZoneFeedMaxAge: "7m", config.EnvZoneFullSyncMaxAge: "31h",
 		config.EnvAccessBarrierTolerance: "1", config.EnvAccessBarrierToleranceOrigin: "fixture",
@@ -116,7 +116,9 @@ func zoneReviewHandler(t *testing.T, plans *planner.Planner, parking bool) http.
 		"TURFGPS_WALKING_MPS": "1", "TURFGPS_WALKING_CALIBRATION": "stone:0:1:1", "TURFGPS_WALKING_ORIGIN": "fixture",
 		"TURFGPS_RANKING_WEIGHTS": "12,11,10,9,8,7,6,5,4,3,2", "TURFGPS_RANKING_ORDINARY": "1", "TURFGPS_RANKING_ORIGIN": "fixture",
 		"TURFGPS_STOP_EVIDENCE_FILE": path, "TURFGPS_STOP_EVIDENCE_SHA256": fmt.Sprintf("%x", sha256.Sum256([]byte(evidence))),
-	})
+	}
+	pinObstacles(t, env)
+	lookup := lookupOnly(env)
 	cfg, err := loadPlanning(lookup)
 	if err != nil {
 		t.Fatal(err)

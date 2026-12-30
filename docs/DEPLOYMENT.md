@@ -255,14 +255,17 @@ and each successful edit, including Undo, start a fresh idle period. When
 the store is full, the mapped report remains read-only without a review
 token. See the [client contract](CODEBASE_MAP.md#zone-review-276).
 
-**Live recommendations (#461).** Leave the stop reviews, timing settings
+**Live recommendations (#461).** Leave stop reviews, obstacles, timing settings
 and ranking weights unset to keep `POST /recommendations` disabled (503).
 To enable reports, configure the job store, Valhalla and tile identity,
 barrier and end tolerances, ceiling, corridor, stopping policy, direct
 tolerance and promotion cap described above. Use the same read-only
 calculation specification for the road policy and proposed manoeuvre times.
-Supply all three input groups together. Incomplete settings stop startup.
+Supply all four input groups together. Incomplete settings stop startup.
 
+- **Upgrade requirement (#533).** Existing live configurations must add the
+  [exact obstacle layer](guides/stops.md#exact-obstacle-layer) and digest
+  below, including for direct stops. Driving-only operation is unchanged.
 - Provide the reviewed stop file and digest below. Coverage is limited to
   reviewed generic service roads and exact shared parking nodes on the
   checked route. Parking requires `stops-v2` or `stops-v3`. Use
@@ -286,11 +289,13 @@ must be the separately trusted lowercase SHA-256 of the entire reviewed file.
 | Local file | Digest | Review and format |
 |---|---|---|
 | `TURFGPS_STOP_EVIDENCE_FILE` | `TURFGPS_STOP_EVIDENCE_SHA256` | [Stop reviews](guides/stops.md), required for live reports |
+| `TURFGPS_OBSTACLES_FILE` | `TURFGPS_OBSTACLES_SHA256` | [Obstacle coverage and crossings](guides/stops.md#exact-obstacle-layer), required for live reports |
 | `TURFGPS_GROUND_SURVEY_FILE` | `TURFGPS_GROUND_SURVEY_SHA256` | [Surveyed ground grades](guides/elevation.md) |
 | `TURFGPS_WALK_CLEARANCE_FILE` | `TURFGPS_WALK_CLEARANCE_SHA256` | [Directional clearance](guides/clearance.md) |
 
-Walking stops require both terrain sources. A reviewed direct stop can be
-assessed independently. Without verified evidence for walks between zones,
+Walking stops also require both terrain sources. Direct stops require
+stop and obstacle evidence even when terrain sources are omitted.
+Without verified evidence for walks between zones,
 the planner evaluates each independently (FR-078). No evidence files or
 database rows are read for terrain at startup. The first valid report
 for each map publication verifies every configured file against

@@ -93,3 +93,77 @@ before repinning.
 Use UTF-8 TSV with LF, an optional final LF and no blank lines or comments. The file limits are 4 MiB, 1,024 bytes per line, 1–1,024 reviews and at most 4,096 node rows per outline including closure. Use positive canonical decimal IDs (signed 32-bit zone, signed 64-bit others). Use WGS84 latitude then longitude in shortest round-trip fixed decimal form without negative zero. References match `[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}`. Use one target per zone and one review per zone and position. Shared positions require consistent timing. Repeated way and node data must agree.
 
 Compute the lowercase SHA-256 of the final reviewed bytes locally, for example with `(Get-FileHash -Algorithm SHA256 -LiteralPath ./stops.tsv).Hash.ToLowerInvariant()`. Pin the digest separately. Call `elevation.OpenStops(path, digest, load)` with the active map publication. Abort on error. Use the same snapshot for `Excluded`, `Manoeuvre` and `WithRouteServiceStops(stops.CheckGround)`. Recheck and repin after any change, including republication with an identical extract and a new load ID.
+
+## Exact obstacle layer
+
+Every live recommendation requires a separate reviewed vector file, including
+for direct stops. A ground review can say `clear` even when a canal separates
+the car from the zone. A barrier on that link rules out direct access.
+A walk must pass its own checks.
+
+### Review the source
+
+Use the same **unfiltered PBF** as the active map load. Independently check
+the inventory against the source before claiming coverage. Trace relevant
+nodes, ways and relation members, including streams, water areas and islands,
+railways, walls, fences, crossings and levels. Preserve holes and exact
+geometry. Check for clipping, missing members and map gaps. Record unresolved
+features as `unknown` and leave areas without complete evidence outside
+coverage. An empty map patch, a rendered tile or a successful route cannot
+establish clearance. Never promote generated output without this review.
+Retain the source references and completeness review for audit.
+
+### Write obstacles-v1
+
+This synthetic TSV uses literal tabs. Way 73 crosses the stream on the
+reviewed walking span. Replace all identifiers, geometry and observations.
+
+```tsv
+obstacles-v1	8	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	4
+coverage	sheet-1	POLYGON ((10.99 56.99, 11.01 56.99, 11.01 57.01, 10.99 57.01, 10.99 56.99))
+barrier	stream-2	LINESTRING (11 56.999, 11 57.001)
+unknown	gate-3	POINT (11.005 57.005)
+crossing	visit-4	stream-2	73	57	10.9999	57	11.0001
+```
+
+Use LF and one tab between fields. Limit the file to 4 MiB and 4,096
+records including at least one coverage polygon. After `obstacles-v1` write the active load ID, lowercase PBF SHA-256
+and exact record count excluding the header. Each source ID and crossing
+review ID must be unique across the file and match
+`[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}`.
+
+- `coverage` takes a source ID and one WKT `POLYGON`. One polygon must
+  strictly contain each individual span in full. Check the direct link,
+  every outward and return walking span, walks between zones and even
+  short gaps between mapped endpoints and actual positions. Endpoints
+  inside are insufficient. Touching a boundary, passing through a hole or
+  relying on partial coverage from adjacent polygons fails that span.
+- `barrier` and `unknown` take a source ID and one WKT `POINT`,
+  `LINESTRING` or `POLYGON`. An unknown intersection vetoes the span
+  even with a crossing review. Use strictly two-dimensional WGS84 XY
+  (longitude then latitude) for all WKT. Exclude poles and longitude wrap. Keep longitude strictly between
+  -180° and 180° and each geometry narrower than 180° of longitude.
+- `crossing` takes a review ID, the referenced barrier source ID, mapped
+  way ID, then **latitude, longitude** for the first endpoint and again
+  for the second. The span must intersect that barrier. Verify passage
+  in both directions and record it once. The review applies
+  only to that exact walking span in either order on that way and only
+  to that barrier. It cannot authorize direct access or clear another
+  obstacle. Independent [walk clearance](clearance.md) and all existing
+  route, terrain and return checks still apply.
+
+### Validate before use
+
+Check counts, IDs, references, geometry and both coordinate orders locally.
+Compute `(Get-FileHash -Algorithm SHA256 -LiteralPath ./obstacles.tsv).Hash.ToLowerInvariant()`
+over the final reviewed bytes and pin it separately from the map digest.
+Validate with `elevation.OpenObstacles(path, digest, load)` against the
+active publication. Abort on error. The digest verifies bytes alone.
+Recheck and repin on every new load, even for identical PBF bytes.
+
+Use the same snapshot to wrap the existing ground and mapped walk providers
+with `CheckGround` and `CheckWalks`. Locally compare a covered clear link
+with one across the example stream. The latter must never go direct, even
+with the crossing row. Check that changing the way or shortening the span
+loses the crossing and that an unknown or uncovered endpoint gap blocks
+the walk. Missing or mismatched evidence must never yield a direct stop.

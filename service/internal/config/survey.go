@@ -14,7 +14,13 @@ const (
 	EnvWalkClearanceSHA256 = "TURFGPS_WALK_CLEARANCE_SHA256"
 	EnvStopEvidenceFile    = "TURFGPS_STOP_EVIDENCE_FILE"
 	EnvStopEvidenceSHA256  = "TURFGPS_STOP_EVIDENCE_SHA256"
+	EnvObstaclesFile       = "TURFGPS_OBSTACLES_FILE"
+	EnvObstaclesSHA256     = "TURFGPS_OBSTACLES_SHA256"
 )
+
+func LoadObstacles(lookup LookupFunc) (*EvidenceFile, error) {
+	return evidenceFile(lookup, EnvObstaclesFile, EnvObstaclesSHA256)
+}
 
 func LoadStopEvidence(lookup LookupFunc) (*EvidenceFile, error) {
 	return evidenceFile(lookup, EnvStopEvidenceFile, EnvStopEvidenceSHA256)
