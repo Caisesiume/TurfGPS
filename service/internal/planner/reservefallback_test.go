@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
 
 func exhaustPriced(t *testing.T, z *ZoneReview) (*ZoneReview, int32) {
@@ -71,21 +73,20 @@ func TestReviewReserveFallback(t *testing.T) {
 }
 
 func TestReviewReserveFallbackOrder(t *testing.T) {
-	a, source := reserveCheckOffer(t)
-	// Two independently identified visits at the same stop, higher ID first.
-	d := a.review.candidates[6]
-	proof := *d.candidate.traversal
-	proof.site.ZoneID = 7
-	d.candidate.traversal = &proof
-	d.candidate.zone.ID = 7
-	a.review.candidates[7] = d
-	// The separate visit must exist in both the held copy and the
-	// captured recommendation data even when it shares a car stop.
-	store := a.review.base.planner.zones.(*promotionCopy)
-	store.sets[1] = append(store.sets[1], d.candidate.zone)
-	target := a.review.terms.zones[6]
-	target.ID = 7
-	a.review.terms.zones[7] = target
+	// Classify both visits independently so each has its own reviewed screen and walk.
+	a, source := reserveWithChecks(t, func(r *reviewIndex, checks *AccessChecks) {
+		zone := r.candidates[6].candidate.zone
+		zone.ID = 7
+		r.base.road.Zones = append(r.base.road.Zones, zone)
+		store := r.base.planner.zones.(*promotionCopy)
+		store.sets[1] = append(store.sets[1], zone)
+		target := r.terms.zones[6]
+		target.ID = 7
+		r.terms.zones[7] = target
+		checks.Excluded = func(_ context.Context, z corridor.Zone, _ StoppingPosition) (bool, error) {
+			return z.ID != 6 && z.ID != 7, nil
+		}
+	})
 	a.review.order = append([]int32{7}, a.review.order...)
 	z, id := exhaustPriced(t, NewZoneReviewWithBound(a, reserveCheckBound(t, 42*time.Second)))
 	next, _ := rejectZone(t, z, id)

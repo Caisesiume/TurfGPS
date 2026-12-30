@@ -45,7 +45,7 @@ func (checks AccessChecks) WithCoordinateScreen(snapshot string, measure func(Gr
 
 // screenCoordinate runs only on independently supported route visits.
 // A borderline result always stops pricing. Only verified traversals can be reviewed.
-func (c *ClassifiedCandidate) screenCoordinate(checks AccessChecks, site GroundSite, walking, verified bool) bool {
+func (c *ClassifiedCandidate) screenCoordinate(checks AccessChecks, site GroundSite, walking, verified bool, v AccessValidation) bool {
 	e := checks.coordinateScreen
 	if e.measure == nil || strings.TrimSpace(e.snapshot) == "" || site.Load.ID <= 0 || strings.TrimSpace(site.Load.SHA256) == "" {
 		return false
@@ -70,7 +70,7 @@ func (c *ClassifiedCandidate) screenCoordinate(checks AccessChecks, site GroundS
 		screen := CoordinateScreen{Site: site, Vertex: checks.vertex, Measurement: m, DirectMetres: limit}
 		r := e.review(screen)
 		if r.Screen == screen && strings.TrimSpace(r.Source) != "" {
-			c.traversal = &reserveTraversal{site: site, walk: c.walk}
+			c.traversal = &reserveTraversal{site: site, walk: c.walk, coordinate: newCoordinateProof(r, checks, v)}
 		}
 	}
 	return true

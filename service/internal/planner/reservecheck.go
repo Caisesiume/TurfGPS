@@ -59,12 +59,20 @@ func (r *reviewIndex) reserveCandidate(candidateZone int32) (DetourCandidate, er
 	if c.traversal.site.Load != r.base.load {
 		return DetourCandidate{}, ErrReviewStale
 	}
+	if c.uncertainty.CoordinateBorderline {
+		// checkTargets compares the held zone to the feed. Bind that same
+		// zone to the traversal before checking the proposal.
+		target := r.terms.zones[candidateZone]
+		if target.ID != candidateZone || target.Point != c.traversal.site.Target || target.Name != c.zone.Name {
+			return DetourCandidate{}, ErrReviewStale
+		}
+	}
 
 	return d, nil
 }
 
 func (r *reviewIndex) reserveAccess(ctx context.Context, d DetourCandidate) (StopOffer, error) {
-	offer, err := r.base.CheckReviewAccess(ctx, d, ReviewReserve)
+	offer, err := r.base.checkReviewAccess(ctx, d, ReviewReserve, true)
 	if err != nil || ctx.Err() != nil {
 		return OfferWithheld, reviewFailure(ctx, err)
 	}
