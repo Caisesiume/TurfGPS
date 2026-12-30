@@ -2,6 +2,7 @@ package accessstore
 
 import (
 	"errors"
+	"math"
 	"slices"
 	"testing"
 
@@ -70,6 +71,88 @@ func TestParkingPartitionDisagreement(t *testing.T) {
 		if _, err := partitionParking(t.Context(), [][]planner.SourceSpan{{s}, {in}, {bad}}, nil); !errors.Is(err, ErrUnchecked) {
 			t.Errorf("accepted %+v", bad)
 		}
+	}
+}
+
+func TestParkingPartitionOuterNodes(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		start, end int64
+		want       error
+	}{
+		{"shared nodes on different arms", 1, 3, nil},
+		{"disconnected start", 5, 3, ErrUnchecked},
+		{"disconnected end", 1, 6, ErrUnchecked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Both routes have identical coordinates, even at disconnected nodes.
+			g := traceFixture()
+			g.ways[8] = slices.Clone(g.ways[7])
+			for i := range g.ways[8] {
+				p := &g.ways[8][i]
+				p.way, p.a, p.b = 8, tc.start, 4
+				if p.seg == 2 {
+					p.a, p.b = 4, tc.end
+				}
+			}
+			in, out := traceEdge(0, 1), traceEdge(1, 2)
+			in.WayID, out.WayID = 8, 8
+			traces, err := warnedTraces(g, nil, [][]planner.Edge{{traceEdge(0, 1, 2)}, {in}, {out}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkParkingEndpoints(t, traces, tc.want)
+		})
+	}
+}
+
+func TestParkingPartitionOuterCuts(t *testing.T) {
+	base := planner.SourceSpan{WayID: 7, A: 1, B: 2, From: .25, To: .75}
+	// Depart and arrive in the opposite direction, turning at each node.
+	in, middle, out := base, base, base
+	in.To, middle.From, middle.To, out.From = 0, 0, 1, 1
+	for _, tc := range []struct {
+		name       string
+		start, end float64
+		want       error
+	}{
+		{"same cuts", .25, .75, nil},
+		{"different start", math.Nextafter(.25, 1), .75, ErrUnchecked},
+		{"different end", .25, math.Nextafter(.75, 1), ErrUnchecked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, last := in, out
+			first.From, last.To = tc.start, tc.end
+			checkParkingEndpoints(t, [][]planner.SourceSpan{{base}, {first, middle}, {last}}, tc.want)
+		})
+	}
+	t.Run("same cut on another way", func(t *testing.T) {
+		first := in
+		first.WayID++
+		checkParkingEndpoints(t, [][]planner.SourceSpan{{base}, {first, middle}, {out}}, ErrUnchecked)
+	})
+	t.Run("same cut on another segment", func(t *testing.T) {
+		last := out
+		last.Segment += 2
+		checkParkingEndpoints(t, [][]planner.SourceSpan{{base}, {in, middle}, {last}}, ErrUnchecked)
+	})
+	t.Run("reversal at interior seam", func(t *testing.T) {
+		first, reverse := base, base
+		first.To, reverse.From, reverse.To = .5, .5, 0
+		checkParkingEndpoints(t, [][]planner.SourceSpan{{base}, {first}, {reverse, middle, out}}, ErrUnchecked)
+	})
+}
+
+func checkParkingEndpoints(t *testing.T, traces [][]planner.SourceSpan, want error) {
+	t.Helper()
+	_, err := partitionParking(t.Context(), traces, func(int, []planner.SourceSpan) ([]ParkingFootprint, error) {
+		if want != nil {
+			t.Error("queried footprints for mismatched endpoints")
+		}
+		return nil, nil
+	})
+	if !errors.Is(err, want) {
+		t.Fatalf("got %v, want %v", err, want)
 	}
 }
 

@@ -125,14 +125,21 @@ type parkingIndex struct {
 // Interior cuts permit only exact continuation. A node join records incidence
 // alone. Nothing here proves that a turn at that node is drivable.
 func parkingJoin(a, b planner.SourceSpan) bool {
-	if a.To == 0 || a.To == 1 {
+	return sameParkingPosition(a, a.To, b, b.From) &&
+		(a.To == 0 || a.To == 1 || (a.From < a.To) == (b.From < b.To))
+}
+
+// Different arms can share a node. Inside a segment, position is exact
+// in source order regardless of the direction of travel.
+func sameParkingPosition(a planner.SourceSpan, x float64, b planner.SourceSpan, y float64) bool {
+	if x == 0 || x == 1 {
 		node := a.A
-		if a.To == 1 {
+		if x == 1 {
 			node = a.B
 		}
-		return b.From == 0 && b.A == node || b.From == 1 && b.B == node
+		return y == 0 && b.A == node || y == 1 && b.B == node
 	}
-	return a.WayID == b.WayID && a.Segment == b.Segment && a.To == b.From && (a.From < a.To) == (b.From < b.To)
+	return a.WayID == b.WayID && a.Segment == b.Segment && a.A == b.A && a.B == b.B && x == y
 }
 
 func partitionParking(ctx context.Context, traces [][]planner.SourceSpan, lookup func(int, []planner.SourceSpan) ([]ParkingFootprint, error)) (ParkingPartition, error) {
@@ -178,6 +185,13 @@ func partitionParking(ctx context.Context, traces [][]planner.SourceSpan, lookup
 			}
 			segments[k].cuts = append(segments[k].cuts, s.From, s.To)
 		}
+	}
+
+	start, end := traces[0][0], traces[0][len(traces[0])-1]
+	first := traces[1][0]
+	if !sameParkingPosition(start, start.From, first, first.From) ||
+		!sameParkingPosition(end, end.To, prev, prev.To) {
+		return zero, ErrUnchecked
 	}
 
 	spans := parkingRanges(slices.Concat(traces...))

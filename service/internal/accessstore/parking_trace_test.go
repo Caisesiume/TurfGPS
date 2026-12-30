@@ -40,6 +40,8 @@ func TestParkingPartitionRepeatedCuts(t *testing.T) {
 		p.From, p.To = float64(i)/n, float64(i+1)/n
 		traces[i+1] = []planner.SourceSpan{p}
 	}
+	// Finish at the proposal's destination after all n round trips.
+	traces[0] = append(traces[0], f)
 	lookup := func(i int, spans []planner.SourceSpan) ([]ParkingFootprint, error) {
 		if len(spans) != 1 || spans[0] != f {
 			t.Fatal("repeated query ranges")
@@ -47,7 +49,7 @@ func TestParkingPartitionRepeatedCuts(t *testing.T) {
 		return nil, nil
 	}
 	p, err := partitionParking(t.Context(), traces, lookup)
-	if err != nil || len(p.drives[0]) != 2*n || len(p.segments) != 1 {
+	if err != nil || len(p.drives[0]) != 2*n+1 || len(p.segments) != 1 {
 		t.Fatalf("compressed partition: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
