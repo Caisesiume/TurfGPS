@@ -51,6 +51,18 @@ type zoneReviewMap struct {
 	sameWayParking
 	load     int64
 	searches int
+	checks   int
+	staleID  int32
+}
+
+func (m *zoneReviewMap) ReviewTargetsCurrent(_ context.Context, targets []planner.MapZone) (bool, error) {
+	m.checks++
+	for _, target := range targets {
+		if target.ID == m.staleID {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (m *zoneReviewMap) CurrentLoad(context.Context) (planner.AccessLoad, error) {
@@ -210,6 +222,42 @@ func reviewPost(t *testing.T, h http.Handler, initialRoutes int) func(string, st
 const reviewSearch = `{"origin":{"latitude":59,"longitude":17.99},"destination":{"latitude":59,"longitude":18.01},
  "placed_stops":[{"after":0,"at":{"latitude":59,"longitude":17.995},"access_confirmed_at":{"latitude":59,"longitude":17.995}}],
  "additional_time_seconds":120,"attribute_order":[3,6,8,9,13,14,15,16,21,22,23]}`
+
+func TestLiveZoneReviewTargetFreshness(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		undo    bool
+		staleID int32
+		want    int
+	}{
+		{"reject selected stale", false, 7, http.StatusGone},
+		{"reject replacement stale", false, 8, http.StatusGone},
+		{"reject current", false, 0, http.StatusOK},
+		{"undo selected stale", true, 8, http.StatusGone},
+		{"undo restored stale", true, 7, http.StatusGone},
+		{"undo current", true, 0, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &zoneReviewMap{sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1}
+			post := reviewPost(t, zoneReviewHandler(t, reportInputsWithMap(t, m).Planner, false), 1)
+			first := post("/recommendations", reviewSearch, http.StatusOK)
+			if m.checks != 0 {
+				t.Fatal("initial recommendation rechecked review targets")
+			}
+			const path = "/recommendations/review"
+			body := fmt.Sprintf(`{"token":%q,"revision":0,"route":0,"action":"reject","zone":7}`, first.Review.Token)
+			if tc.undo {
+				next := post(path, body, http.StatusOK)
+				if next.Review.Suggested != 8 || !next.Review.CanUndo {
+					t.Fatal("expected undoable replacement with zone 8")
+				}
+				body = fmt.Sprintf(`{"token":%q,"revision":1,"route":0,"action":"undo"}`, next.Review.Token)
+			}
+			m.staleID = tc.staleID
+			post(path, body, tc.want)
+		})
+	}
+}
 
 func TestLiveZoneReview(t *testing.T) {
 	synctest.Test(t, testLiveZoneReview)

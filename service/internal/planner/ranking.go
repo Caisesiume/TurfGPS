@@ -64,6 +64,14 @@ type rankedCopy struct {
 	conflicts map[int32]bool
 }
 
+func (c *rankedCopy) ReviewTargetsCurrent(ctx context.Context, targets []MapZone) (bool, error) {
+	source, ok := c.ZoneCopy.(ReviewTargetSource)
+	if !ok {
+		return false, ErrReviewStale
+	}
+	return source.ReviewTargetsCurrent(ctx, targets)
+}
+
 func (c *rankedCopy) ZonesInCorridor(ctx context.Context, line []corridor.Point, width float64) ([]corridor.Zone, error) {
 	zones, err := c.repo.ZonesInCorridor(ctx, line, width)
 	if err != nil {

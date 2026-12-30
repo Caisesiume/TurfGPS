@@ -79,6 +79,13 @@ func TestReviewReserveFallbackOrder(t *testing.T) {
 	d.candidate.traversal = &proof
 	d.candidate.zone.ID = 7
 	a.review.candidates[7] = d
+	// The separate visit must exist in both the held copy and the
+	// captured recommendation data even when it shares a car stop.
+	store := a.review.base.planner.zones.(*promotionCopy)
+	store.sets[1] = append(store.sets[1], d.candidate.zone)
+	target := a.review.terms.zones[6]
+	target.ID = 7
+	a.review.terms.zones[7] = target
 	a.review.order = append([]int32{7}, a.review.order...)
 	z, id := exhaustPriced(t, NewZoneReviewWithBound(a, reserveCheckBound(t, 42*time.Second)))
 	next, _ := rejectZone(t, z, id)

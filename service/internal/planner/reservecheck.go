@@ -25,7 +25,8 @@ func (z *ZoneReview) CheckReserve(ctx context.Context, rejectedZone, candidateZo
 	r := z.index
 	// Recheck even the outgoing visit. The total includes road deviation
 	// and every retained visit, including replacements from earlier edits.
-	shown, err := z.Report(ctx)
+	checked := make(reviewChecks, len(z.selected.ids))
+	shown, err := z.report(ctx, checked)
 	if err != nil {
 		return OfferWithheld, err
 	}
@@ -37,7 +38,14 @@ func (z *ZoneReview) CheckReserve(ctx context.Context, rejectedZone, candidateZo
 	if !bound.fits(r.terms.budget, shown.JourneyTotal-removed.Time, 1) {
 		return OfferWithheld, nil
 	}
-	return r.reserveAccess(ctx, d)
+	offer, err := r.reserveAccess(ctx, d)
+	if err != nil || offer != OfferEligible {
+		return offer, err
+	}
+	if err := z.checkTargets(ctx, checked, candidateZone); err != nil {
+		return OfferWithheld, err
+	}
+	return offer, nil
 }
 
 func (r *reviewIndex) reserveCandidate(candidateZone int32) (DetourCandidate, error) {
