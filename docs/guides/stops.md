@@ -113,6 +113,38 @@ coverage. An empty map patch, a rendered tile or a successful route cannot
 establish clearance. Never promote generated output without this review.
 Retain the source references and completeness review for audit.
 
+### Prepare an offline source inventory
+
+From the repository root, use a local, unchanged copy of the unfiltered
+extract and a fresh output path. With the Go toolchain installed, run
+
+```sh
+cd service
+GOPROXY=off go run ./cmd/obstacle-inventory ./map.osm.pbf > candidates.jsonl
+```
+
+Discard partial output on any error. Require a zero exit and compare the
+last line's `pbf_sha256` with the active map digest. Record the load ID
+separately. The command streams three passes over a seekable file, comparing
+digests. It retains typed dependency IDs up to `-max-refs` (default 5000000),
+plus reader blocks, individual output records and a sorted list of missing
+IDs. Raising the limit before the filename increases possible memory use.
+
+Read the JSON lines by `kind` and decimal string `id`. Inspect the tags,
+node `lat_lon` pairs, ordered way `nodes` and relation `members` with roles.
+Candidates include water, waterways, reservoirs, barriers, railways,
+level tags, crossings and fords. Direct members and their way nodes can
+appear without candidate tags. Join trailing `missing` (object kind) and
+`id` pairs back to every referring object. Investigate `gap` and
+`conflicting_tags` even if all IDs appear. Nested relations are unresolved
+and their own dependencies are only traced if independently selected.
+
+Tag selection can miss unusual tagging, water indicated only on members
+of an otherwise untagged multipolygon, and crossings without explicit tags.
+Check the original extract for these, clipping, ring closure, holes and
+actual connectivity. The inventory never establishes coverage, clearance
+or a crossing decision. Keep it separate from reviewed publication files.
+
 ### Write obstacles-v1
 
 This synthetic TSV uses literal tabs. Way 73 crosses the stream on the

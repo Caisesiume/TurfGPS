@@ -1,0 +1,246 @@
+// Command obstacle-inventory lists source observations for offline human review.
+package main
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/osmpbf"
+)
+
+func main() {
+	limit := flag.Int("max-refs", 5000000, "maximum distinct typed dependencies")
+	flag.Parse()
+	if flag.NArg() != 1 || *limit < 1 {
+		log.Fatal("usage: obstacle-inventory [-max-refs N] extract.osm.pbf")
+	}
+	f, err := os.Open(flag.Arg(0))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer f.Close()
+	out := bufio.NewWriter(os.Stdout)
+	if err := inventory(f, out, *limit); err != nil {
+		log.Fatal(err)
+	}
+	if err := out.Flush(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func candidate(tags map[string]string) bool {
+	for key, value := range tags {
+		if osmpbf.LevelTag(key) {
+			return true
+		}
+		family, _, _ := strings.Cut(key, ":")
+		switch family {
+		case "water", "waterway", "wetland", "barrier", "railway", "crossing", "ford":
+			return true
+		case "man_made":
+			if oneOf(value, "dyke", "breakwater", "groyne", "embankment", "bridge", "pier") {
+				return true
+			}
+		case "natural":
+			if oneOf(value, "water", "coastline", "wetland", "bay", "strait", "cliff") {
+				return true
+			}
+		case "landuse":
+			if oneOf(value, "reservoir", "basin", "salt_pond") {
+				return true
+			}
+		case "highway":
+			if oneOf(value, "crossing", "ford") {
+				return true
+			}
+		case "type":
+			if value == "waterway" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func oneOf(value string, choices ...string) bool {
+	for _, part := range strings.Split(value, ";") {
+		if slices.Contains(choices, strings.TrimSpace(part)) {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	collectMembers = iota
+	collectNodes
+	emit
+)
+
+var kinds = [...]string{"node", "way", "relation"}
+
+type scan struct {
+	phase     int
+	remaining int
+	refs      [3]map[int64]bool
+	out       *json.Encoder
+}
+
+func newScan(w io.Writer, limit int) *scan {
+	s := &scan{remaining: limit, out: json.NewEncoder(w)}
+	for i := range s.refs {
+		s.refs[i] = make(map[int64]bool)
+	}
+	return s
+}
+
+// Re-read instead of retaining the extract or assuming nodes precede ways.
+// Only the final pass writes objects. The digest trailer commits to all three reads.
+func inventory(f io.ReadSeeker, w io.Writer, limit int) error {
+	s := newScan(w, limit)
+	var digest string
+	for s.phase = collectMembers; s.phase <= emit; s.phase++ {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		hash := sha256.New()
+		if err := osmpbf.Read(io.TeeReader(f, hash), s); err != nil {
+			return fmt.Errorf("pass %d: %w", s.phase+1, err)
+		}
+		current := fmt.Sprintf("%x", hash.Sum(nil))
+		if digest != "" && current != digest {
+			return fmt.Errorf("PBF changed during scan")
+		}
+		digest = current
+	}
+	return s.finish(digest)
+}
+
+func (s *scan) require(kind osmpbf.MemberType, id int64) error {
+	if _, exists := s.refs[kind][id]; !exists {
+		if s.remaining == 0 {
+			return fmt.Errorf("dependency limit exceeded at %s %d", kinds[kind], id)
+		}
+		s.remaining--
+		s.refs[kind][id] = false
+	}
+	return nil
+}
+
+func (s *scan) finish(digest string) error {
+	for i, refs := range s.refs {
+		var missing []int64
+		for id, seen := range refs {
+			if !seen {
+				missing = append(missing, id)
+			}
+		}
+		slices.Sort(missing)
+		for _, id := range missing {
+			if err := s.out.Encode(map[string]string{"missing": kinds[i], "id": decimal(id)}); err != nil {
+				return err
+			}
+		}
+	}
+	return s.out.Encode(map[string]string{"pbf_sha256": digest})
+}
+
+type member struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Role string `json:"role"`
+}
+
+type object struct {
+	Kind     string            `json:"kind"`
+	ID       string            `json:"id"`
+	Tags     map[string]string `json:"tags"`
+	LatLon   *[2]float64       `json:"lat_lon,omitempty"`
+	Nodes    []string          `json:"nodes,omitempty"`
+	Members  []member          `json:"members,omitempty"`
+	Conflict bool              `json:"conflicting_tags,omitempty"`
+	Gap      string            `json:"gap,omitempty"`
+}
+
+func decimal(id int64) string { return strconv.FormatInt(id, 10) }
+
+func (s *scan) selected(kind osmpbf.MemberType, id int64, tags map[string]string) bool {
+	if _, needed := s.refs[kind][id]; needed {
+		if s.phase == emit {
+			s.refs[kind][id] = true
+		}
+		return true
+	}
+	return candidate(tags)
+}
+
+func (*scan) Header(osmpbf.Header) error { return nil }
+
+func (s *scan) Node(n osmpbf.Node) error {
+	if s.phase != emit || !s.selected(osmpbf.MemberNode, n.ID, n.Tags) {
+		return nil
+	}
+	return s.out.Encode(object{Kind: "node", ID: decimal(n.ID), Tags: n.Tags, LatLon: &[2]float64{n.Latitude, n.Longitude}})
+}
+
+func (s *scan) Way(w osmpbf.Way) error {
+	if s.phase == collectMembers || !s.selected(osmpbf.MemberWay, w.ID, w.Tags) {
+		return nil
+	}
+	if s.phase == collectNodes {
+		for _, id := range w.Nodes {
+			if err := s.require(osmpbf.MemberNode, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	row := object{Kind: "way", ID: decimal(w.ID), Tags: w.Tags, Nodes: make([]string, len(w.Nodes))}
+	if len(w.Nodes) < 2 {
+		row.Gap = "too_few_nodes"
+	}
+	for i, id := range w.Nodes {
+		row.Nodes[i] = decimal(id)
+	}
+	return s.out.Encode(row)
+}
+
+func (s *scan) Relation(r osmpbf.Relation) error {
+	if s.phase == collectNodes {
+		return nil
+	}
+	if s.phase == collectMembers {
+		if !r.ConflictingTags && !candidate(r.Tags) {
+			return nil
+		}
+		for _, m := range r.Members {
+			if err := s.require(m.Type, m.Ref); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !s.selected(osmpbf.MemberRelation, r.ID, r.Tags) && !r.ConflictingTags {
+		return nil
+	}
+	row := object{Kind: "relation", ID: decimal(r.ID), Tags: r.Tags, Conflict: r.ConflictingTags, Members: make([]member, len(r.Members))}
+	if len(r.Members) == 0 {
+		row.Gap = "no_members"
+	}
+	for i, m := range r.Members {
+		row.Members[i] = member{kinds[m.Type], decimal(m.Ref), m.Role}
+		if m.Type == osmpbf.MemberRelation {
+			row.Gap = "nested_relation_unresolved"
+		}
+	}
+	return s.out.Encode(row)
+}
