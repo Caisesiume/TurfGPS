@@ -137,17 +137,27 @@ func (c *ClassifiedCandidate) validateEvidence(ctx context.Context, checks Acces
 	} else if !v.directOn(road.WayID) {
 		return nil
 	}
-	if checks.routeServices && v.Class == AccessUncertain && level == checks.Labels.Supported {
-		site := GroundSite{Load: checks.load, Stop: pos, ZoneID: c.zone.ID, Target: target}
-		if !walking || (v.checkedWalk != nil && *v.checkedWalk == site && checks.maximumWalk.permits(c.walk)) {
-			c.traversal = &reserveTraversal{site: site, walk: c.walk}
-		}
-	}
-	if v.Class != required || level == checks.Labels.Uncertain {
+	if level == checks.Labels.Uncertain {
 		return nil
 	}
 	if walking && !checks.maximumWalk.permits(c.walk) {
-		c.class = AccessExcluded
+		if v.Class == required {
+			c.class = AccessExcluded
+		}
+		return nil
+	}
+	if checks.routeServices && level == checks.Labels.Supported {
+		site := GroundSite{Load: checks.load, Stop: pos, ZoneID: c.zone.ID, Target: target}
+		verified := !walking || (v.checkedWalk != nil && *v.checkedWalk == site)
+		if verified && v.Class == AccessUncertain {
+			c.traversal = &reserveTraversal{site: site, walk: c.walk}
+			return nil
+		}
+		if v.Class == required && c.screenCoordinate(checks, site, walking, verified) {
+			return nil
+		}
+	}
+	if v.Class != required {
 		return nil
 	}
 	if !checks.routeServices {

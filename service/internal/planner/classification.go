@@ -83,6 +83,9 @@ func (c ClassifiedCandidate) Uncertainty() AccessUncertainty { return c.uncertai
 // stop time except walking, including car exit and entry for park-and-walk.
 // The planner adds walking exactly once.
 type AccessChecks struct {
+	coordinateScreen coordinateScreen
+	vertex           int
+
 	routeWalks    bool
 	walkTerrain   CheckWalkTerrain
 	approaches    MappedWalkProvider
@@ -157,6 +160,7 @@ func (c *ClassifiedCandidate) classify(ctx context.Context, checks AccessChecks,
 			checks.routeOffers = checks.routeOffers.atVisit(pos.At, index)
 			checks.selectOffer = checks.routeOffers.selectOffer
 		}
+		checks.vertex = index
 		if err := c.checkPosition(ctx, checks, *pos, nil); err != nil {
 			return err
 		}

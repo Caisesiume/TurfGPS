@@ -42,6 +42,11 @@ func zoneReviewWithPrices(t *testing.T, first, second time.Duration) (PresentedA
 
 func presentForReview(t *testing.T, p *Planner, req Request, prices []time.Duration) (PresentedAlternative, *changedPublication) {
 	t.Helper()
+	return presentWithChecks(t, p, req, prices, fixtureChecks(t, nil))
+}
+
+func presentWithChecks(t *testing.T, p *Planner, req Request, prices []time.Duration, checks AccessChecks) (PresentedAlternative, *changedPublication) {
+	t.Helper()
 	for _, set := range p.zones.(*promotionCopy).sets {
 		for i := range set {
 			set[i].Name = "Review zone"
@@ -51,7 +56,7 @@ func presentForReview(t *testing.T, p *Planner, req Request, prices []time.Durat
 	b, _ := discoveryFixture(t, 1)
 	source := &changedPublication{b.planner.markings.(roadSample), b.load}
 	p.markings, p.stopping, p.direct = source, b.road.stopping, b.road.direct
-	checks := fixtureChecks(t, nil).WithRouteServiceStops(sampleGround)
+	checks = checks.WithRouteServiceStops(sampleGround)
 	checks.Walk = singleWalk(func(_ context.Context, z corridor.Zone, pos StoppingPosition) (AccessValidation, error) {
 		v := supportedAccess(z, pos, AccessParkAndWalk)
 		v.Terrain.CompleteProfile = false

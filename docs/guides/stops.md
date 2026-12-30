@@ -53,6 +53,41 @@ way	73	area:highway=service	surface=asphalt
 3. Copy the closed OSM way ID and **all** tags as individual tab-separated `key=value` fields, then each node ID, latitude and longitude in reference order. Both versions accept only a single mapped `area:highway=service` way supported by `planner.GroundWay`. The whole link must be strictly inside it. Supply no simplified outlines, omitted tags, multipolygons or parking perimeters. Withhold direct evidence if the review is incomplete or this format cannot represent it. See [RD-101 and RD-102](../Requirements/DECISIONS.md#rd-101--can-direct-access-be-established-without-level-tags).
 4. Keep live road, car correlation, ground geometry, tolerance, route, walking and [terrain checks](clearance.md) enabled. A review supplies no walk or permission to bypass them. Omit unreviewed sites. Missing positions and mismatches are excluded.
 
+## Screening measured coordinate uncertainty
+
+Opt in with `stops-v3`. It accepts v2 stop blocks unchanged. Only v3
+accepts the following optional rows immediately after a positive stop
+block (after the closing node for direct access). This synthetic example
+uses literal tabs. Its numbers are examples only.
+
+```tsv
+stops-v3	8	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+3	57.0001	11	42	57	11	service-walk	roadside	field-27
+measured-m	2.5	survey-A
+borderline	4	10	2.5	survey-A	visit-B
+```
+
+Record `measured-m` once per measured zone, before its first borderline
+review. Give the independently measured positive radius in metres (shortest
+round-trip fixed decimal) and its source reference. The preceding stop
+supplies the exact zone ID and target. The measurement covers every allowed
+stop for that pair, including earlier rows. Historical zone moves cannot
+establish error. There is no default radius, automatic calibration or
+user-supplied evidence. Without a measurement, classification is unchanged.
+
+Add `borderline` only after a separate positive review confirms that
+uncertainty can change classification at this exact visit. Record the
+zero-based route vertex, direct limit in metres as configured, repeated
+radius and measurement reference, then the review reference. The preceding
+stop fixes the driving way, feature and position on the pinned map.
+Duplicate or conflicting records invalidate the file.
+
+The planner screens automatically. A borderline visit stays out of ranking.
+Only a matching review permits reserve consideration after rejection, subject
+to all other checks. The snapshot is the verified SHA-256 of the entire
+review publication. It carries no Turf feed timestamp. Recheck all records
+before repinning.
+
 ## Publishing
 
 Use UTF-8 TSV with LF, an optional final LF and no blank lines or comments. The file limits are 4 MiB, 1,024 bytes per line, 1–1,024 reviews and at most 4,096 node rows per outline including closure. Use positive canonical decimal IDs (signed 32-bit zone, signed 64-bit others). Use WGS84 latitude then longitude in shortest round-trip fixed decimal form without negative zero. References match `[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}`. Use one target per zone and one review per zone and position. Shared positions require consistent timing. Repeated way and node data must agree.

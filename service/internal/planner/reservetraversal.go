@@ -1,7 +1,7 @@
 package planner
 
 // A proof belongs to one validated link and one visit on the candidate's road.
-// Current providers classify fully supported links as direct or park-and-walk.
+// Coordinate uncertainty needs an exact review before it can carry proof.
 // Missing terrain is never evidence for an unpriced alternative.
 type reserveTraversal struct {
 	site  GroundSite

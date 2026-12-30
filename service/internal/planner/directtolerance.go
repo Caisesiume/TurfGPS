@@ -49,6 +49,10 @@ func (d DirectTolerance) valid() bool {
 	return d.origin != ""
 }
 
+// Metres returns the effective threshold used by the direct access check.
+// Recorded coordinate reviews must match this same rounded value.
+func (d DirectTolerance) Metres() float64 { return d.metres }
+
 // within measures from the established stop. endDistance (ends.go) bounds
 // the WGS 84 geodesic from above, so its slack favours walking validation.
 // Equality at the measured boundary qualifies, with no added margin.

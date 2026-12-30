@@ -15,10 +15,13 @@ import (
 // Stops freezes independent reviews for one map publication. Only Excluded
 // runs before correlation. Neither pricing nor ground accepts an unset way.
 type Stops struct {
-	load    planner.AccessLoad
-	allowed map[planner.GroundSite]bool
-	timing  map[planner.StoppingPosition]planner.Manoeuvre
-	ground  map[planner.GroundSite]planner.GroundEvidence
+	snapshot     string
+	measurements map[int32]planner.CoordinateMeasurement
+	reviews      map[planner.GroundSite]planner.CoordinateReview
+	load         planner.AccessLoad
+	allowed      map[planner.GroundSite]bool
+	timing       map[planner.StoppingPosition]planner.Manoeuvre
+	ground       map[planner.GroundSite]planner.GroundEvidence
 }
 
 // OpenStops verifies the entire operator publication before exposing any
@@ -38,21 +41,24 @@ func OpenStops(path, digest string, load planner.AccessLoad) (*Stops, error) {
 	}
 	r := clearanceReader{rest: string(data)}
 	h := r.row()
-	if len(h) != 3 || (h[0] != "stops-v1" && h[0] != "stops-v2") || h[1] != strconv.FormatInt(load.ID, 10) || h[2] != load.SHA256 {
+	if len(h) != 3 || (h[0] != "stops-v1" && h[0] != "stops-v2" && h[0] != "stops-v3") || h[1] != strconv.FormatInt(load.ID, 10) || h[2] != load.SHA256 {
 		return nil, errors.New("invalid stop header or different map publication")
 	}
 	s := &Stops{
-		load:    load,
-		allowed: make(map[planner.GroundSite]bool),
-		timing:  make(map[planner.StoppingPosition]planner.Manoeuvre),
-		ground:  make(map[planner.GroundSite]planner.GroundEvidence),
+		snapshot:     digest,
+		measurements: make(map[int32]planner.CoordinateMeasurement),
+		reviews:      make(map[planner.GroundSite]planner.CoordinateReview),
+		load:         load,
+		allowed:      make(map[planner.GroundSite]bool),
+		timing:       make(map[planner.StoppingPosition]planner.Manoeuvre),
+		ground:       make(map[planner.GroundSite]planner.GroundEvidence),
 	}
 	targets := make(map[int32]planner.Point)
 	seen := make(map[planner.GroundSite]bool)
 	surfaces := newStopSurfaces()
 	for r.rest != "" {
 		f := r.row()
-		site, ok := stopSite(f, load, h[0] == "stops-v2")
+		site, ok := stopSite(f, load, h[0] != "stops-v1")
 		if !ok || len(seen) >= maxClearances {
 			return nil, fmt.Errorf("invalid or excess stop at line %d", r.line)
 		}
@@ -105,6 +111,9 @@ func OpenStops(path, digest string, load planner.AccessLoad) (*Stops, error) {
 		}
 		s.allowed[site] = true
 		s.timing[site.Stop] = m
+		if h[0] == "stops-v3" && !s.readCoordinates(&r, site) {
+			return nil, fmt.Errorf("invalid coordinate evidence at line %d", r.line)
+		}
 	}
 	if len(seen) == 0 {
 		return nil, errors.New("empty stop publication")
@@ -112,8 +121,8 @@ func OpenStops(path, digest string, load planner.AccessLoad) (*Stops, error) {
 	return s, nil
 }
 
-func stopSite(f []string, load planner.AccessLoad, v2 bool) (planner.GroundSite, bool) {
-	parking := v2 && len(f) == 10
+func stopSite(f []string, load planner.AccessLoad, allowParking bool) (planner.GroundSite, bool) {
+	parking := allowParking && len(f) == 10
 	if (!parking && len(f) != 9) || !surveyToken.MatchString(f[8]) {
 		return planner.GroundSite{}, false
 	}

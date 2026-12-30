@@ -57,7 +57,7 @@ func newLiveHandler(lookup config.LookupFunc, cfg *planning, plans *planner.Plan
 				Excluded: stops.Excluded, Manoeuvre: stops.Manoeuvre,
 				Walking: timing.Walking,
 				Labels:  planner.ConfidenceLabels{Supported: "supported", Uncertain: "uncertain"},
-			},
+			}.WithCoordinateScreen(stops.Snapshot(), stops.Measurement, stops.CoordinateReview),
 			Between: independentWalks,
 			Notices: planner.RecommendationView{
 				CandidateLimitNotice:    "The search reached its candidate limit. Some nearby zones were not checked.",

@@ -265,8 +265,10 @@ Supply all three input groups together. Incomplete settings stop startup.
 
 - Provide the reviewed stop file and digest below. Coverage is limited to
   reviewed generic service roads and exact shared parking nodes on the
-  checked route. Parking requires `stops-v2`. Missing or excluded
-  sites cannot become recommendations.
+  checked route. Parking requires `stops-v2` or `stops-v3`. Use
+  [the v3 format](guides/stops.md) for measured zone-coordinate
+  uncertainty and separately reviewed visits. Existing files need no
+  conversion. Missing or excluded sites cannot become recommendations.
 - Configure [timing and walking calibration](guides/timing.md). In the
   absence of a linked player, the takeover model uses its unknown-rank
   estimate without a bonus. The browser never supplies prices.
