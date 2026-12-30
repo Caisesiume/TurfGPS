@@ -59,6 +59,7 @@ func (b DetourBase) Promotion() Promotion {
 type DetourCandidate struct {
 	road        *Promotion
 	candidate   ClassifiedCandidate
+	prefix      *prefixProof
 	individuals []DetourCandidate // Original verified stops in visit order, nil for a single.
 }
 

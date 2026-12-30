@@ -97,11 +97,7 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 		}
 		stops, err := base.admittedStops(candidates)
 		if err == nil {
-			originals[i] = independentCandidates(candidates)
-			if originals[i] != nil {
-				candidates = originals[i]
-			}
-			pools[i] = newReviewPool(base, candidates)
+			pools[i], originals[i] = evaluatedReviewPool(base, candidates)
 		}
 		return stops, err
 	})

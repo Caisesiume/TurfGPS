@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"reflect"
 	"slices"
 	"time"
 
@@ -21,6 +22,8 @@ type reviewTerms struct {
 	fastest              Journey
 	zones                promotedZones
 	unmapped, incomplete string
+	original             []Stop
+	groups               map[int32]Stop
 	options              map[int32]reviewOption
 }
 
@@ -51,6 +54,13 @@ func (r *reviewIndex) priced(id int32) (Stop, bool) {
 	d := r.candidates[id]
 	c := d.candidate
 	s := c.estimate.Stop()
+	// Never mix position-only walking checks into a prefix review.
+	if len(r.prefixes) > 0 && c.class == AccessParkAndWalk && d.prefix == nil {
+		return Stop{}, false
+	}
+	if d.prefix != nil && (s != d.prefix.member || !reflect.DeepEqual(c, d.prefix.frozen)) {
+		return Stop{}, false
+	}
 	return s, id > 0 && d.road == r.base.road && d.individuals == nil && c.zone.ID == id &&
 		c.matchesReviewUse(ReviewReplacement) && s.Uncertainty == c.uncertainty && s.Uncertainty.StoppingUnverified
 }
@@ -60,9 +70,27 @@ func (r *reviewIndex) bindTerms(ctx context.Context, a Alternative, roads []Prom
 	if len(a.Stops) == 0 || !road.same(a.Journey) || slices.ContainsFunc(road.Legs, func(l Leg) bool { return l.Warned || len(l.Marked) != 0 }) {
 		return
 	}
+	groups := make(map[int32]Stop)
 	for _, s := range a.Stops {
-		if original, ok := r.priced(s.Zone); !ok || original != s {
+		if s.additional == nil {
+			if original, ok := r.priced(s.Zone); !ok || original != s {
+				return
+			}
+			continue
+		}
+		if r.prefixes[s.additional] != s {
 			return
+		}
+		ids := s.ZoneIDs()
+		rebuilt, err := r.prefixStop(ctx, ids, s)
+		if err != nil || !reflect.DeepEqual(rebuilt, s) {
+			return
+		}
+		for _, id := range ids {
+			if r.shown[id] != 1 {
+				return
+			}
+			groups[id] = s
 		}
 	}
 	fastest := road
@@ -72,7 +100,7 @@ func (r *reviewIndex) bindTerms(ctx context.Context, a Alternative, roads []Prom
 		}
 	}
 	t := &reviewTerms{
-		budget: budget, fastest: fastest, zones: zones,
+		original: slices.Clone(a.Stops), groups: groups, budget: budget, fastest: fastest, zones: zones,
 		unmapped: view.UnmappedApproachNotice, incomplete: view.IncompleteProfileNotice,
 		options: make(map[int32]reviewOption),
 	}
@@ -128,8 +156,8 @@ func (t *reviewTerms) assess(ctx context.Context, a Alternative) (TimeAssessment
 	return checked[1], nil
 }
 
-// Only a single edit shares successful replacement checks between its
-// two reports. Both still check the publication before and after assembly.
+// Legacy position checks can be reused within one edit. Prefix evidence
+// is replayed for every report. Keep both sets of IDs for target checks.
 type reviewVisit struct {
 	base     DetourBase
 	zone     corridor.Zone
@@ -153,23 +181,11 @@ func (r *reviewIndex) reviewReport(ctx context.Context, ids []int32, checked rev
 	if slices.ContainsFunc(road.Legs, func(l Leg) bool { return l.Warned || len(l.Marked) != 0 }) {
 		return empty, ErrReviewStale
 	}
-	seen := make(map[int32]bool, len(ids))
-	a := Alternative{Base: road, Journey: road, Stops: make([]Stop, 0, len(ids))}
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return empty, err
-		}
-		if id <= 0 || seen[id] {
-			return empty, ErrReviewChange
-		}
-		seen[id] = true
-		s, ok := r.priced(id)
-		if !ok {
-			return empty, ErrReviewStale
-		}
-		a.Stops = append(a.Stops, s)
+	stops, err := r.reviewStops(ctx, ids)
+	if err != nil {
+		return empty, err
 	}
-	slices.SortStableFunc(a.Stops, compareReviewVisits)
+	a := Alternative{Base: road, Journey: road, Stops: stops}
 	if _, _, err := budgetLegs(road, a.Stops); err != nil {
 		return empty, ErrReviewStale
 	}
@@ -178,16 +194,22 @@ func (r *reviewIndex) reviewReport(ctx context.Context, ids []int32, checked rev
 	if err != nil {
 		return empty, err
 	}
-	for _, s := range a.Stops {
-		candidate := r.candidates[s.Zone]
+	for _, id := range ids {
+		candidate := r.candidates[id]
+		s := candidate.candidate.estimate.stop
 		c := candidate.candidate
 		visit := reviewVisit{b, c.zone, c.reviewPosition, c.routeIndex, s}
-		if previous, ok := checked[s.Zone]; ok && previous == visit {
+		if candidate.prefix != nil {
+			if err := b.replayPrefix(ctx, candidate); err != nil {
+				return empty, err
+			}
+		} else if previous, ok := checked[s.Zone]; ok && previous == visit {
 			continue
-		}
-		offer, err := b.CheckReviewAccess(ctx, candidate, ReviewReplacement)
-		if err != nil || offer != OfferEligible {
-			return empty, reviewFailure(ctx, err)
+		} else {
+			offer, err := b.CheckReviewAccess(ctx, candidate, ReviewReplacement)
+			if err != nil || offer != OfferEligible {
+				return empty, reviewFailure(ctx, err)
+			}
 		}
 		if checked != nil {
 			checked[s.Zone] = visit

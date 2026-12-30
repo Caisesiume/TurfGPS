@@ -12,7 +12,8 @@ func (z *ZoneReview) CheckReserve(ctx context.Context, rejectedZone, candidateZo
 	if err := z.check(ctx); err != nil {
 		return OfferWithheld, err
 	}
-	if !slices.Contains(z.selected.ids, rejectedZone) {
+	pos := slices.Index(z.selected.ids, rejectedZone)
+	if pos < 0 {
 		return OfferWithheld, ErrReviewChange
 	}
 	if candidateZone <= 0 || z.selected.excluded[candidateZone] || slices.Contains(z.selected.ids, candidateZone) {
@@ -26,16 +27,19 @@ func (z *ZoneReview) CheckReserve(ctx context.Context, rejectedZone, candidateZo
 	// Recheck even the outgoing visit. The total includes road deviation
 	// and every retained visit, including replacements from earlier edits.
 	checked := make(reviewChecks, len(z.selected.ids))
-	shown, err := z.report(ctx, checked)
+	_, err = z.report(ctx, checked)
 	if err != nil {
 		return OfferWithheld, err
 	}
-	removed, ok := r.priced(rejectedZone)
-	if !ok {
-		return OfferWithheld, ErrReviewStale
+	kept := slices.Delete(slices.Clone(z.selected.ids), pos, pos+1)
+	// Verify the projected selection too. A retained walk may now start
+	// the group, or be the only remaining capture.
+	projected, err := r.reviewReport(ctx, kept, checked)
+	if err != nil {
+		return OfferWithheld, reviewFailure(ctx, err)
 	}
 	// This review can retain only priced stops. The proposal is the sole reserve.
-	if !bound.fits(r.terms.budget, shown.JourneyTotal-removed.Time, 1) {
+	if !bound.fits(r.terms.budget, projected.JourneyTotal, 1) {
 		return OfferWithheld, nil
 	}
 	offer, err := r.reserveAccess(ctx, d)

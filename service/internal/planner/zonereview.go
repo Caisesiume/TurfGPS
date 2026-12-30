@@ -30,8 +30,8 @@ type ZoneReview struct {
 	removed, suggested int32
 }
 
-// NewZoneReview accepts only the original presentation of independently
-// priced stops. Keep IDs in visit order, never the view's mutable slices.
+// NewZoneReview accepts only the original indexed presentation of verified
+// visits. Keep IDs in visit order, never the view's mutable slices.
 func NewZoneReview(a PresentedAlternative) *ZoneReview {
 	return NewZoneReviewWithBound(a, ReserveBound{})
 }
@@ -39,7 +39,7 @@ func NewZoneReview(a PresentedAlternative) *ZoneReview {
 // NewZoneReviewWithBound enables server-only reserve checks after priced options run out.
 func NewZoneReviewWithBound(a PresentedAlternative, bound ReserveBound) *ZoneReview {
 	r := a.review
-	if r == nil || r.terms == nil || r.base.road == nil || len(a.Stops) == 0 || len(a.Stops) != len(r.shown) {
+	if r == nil || r.terms == nil || r.base.road == nil || len(a.Stops) == 0 || len(a.Stops) != len(r.terms.original) {
 		return nil
 	}
 	road := r.base.road.Route
@@ -49,18 +49,33 @@ func NewZoneReviewWithBound(a PresentedAlternative, bound ReserveBound) *ZoneRev
 		return nil
 	}
 	ids := make([]int32, 0, len(r.shown))
-	for _, id := range r.order {
-		if r.shown[id] == 0 {
-			continue
-		}
-		s, priced := r.priced(id)
-		_, eligible := r.terms.options[id]
-		if !priced || !eligible || r.shown[id] != 1 || len(ids) >= len(a.Stops) || a.Stops[len(ids)].Stop != s {
+	for i, s := range r.terms.original {
+		if a.Stops[i].Stop != s {
 			return nil
 		}
-		ids = append(ids, id)
+		for _, id := range s.ZoneIDs() {
+			member, priced := r.priced(id)
+			_, eligible := r.terms.options[id]
+			if !priced || !eligible || r.shown[id] != 1 {
+				return nil
+			}
+			if s.additional != nil {
+				if r.terms.groups[id] != s || !r.matchesPrefix(id, s) {
+					return nil
+				}
+			} else if member != s {
+				return nil
+			}
+			ids = append(ids, id)
+		}
 	}
-	if len(ids) != len(r.shown) {
+	var indexed []int32
+	for _, id := range r.order {
+		if r.shown[id] != 0 {
+			indexed = append(indexed, id)
+		}
+	}
+	if len(ids) != len(r.shown) || !slices.Equal(ids, indexed) {
 		return nil
 	}
 	return &ZoneReview{index: r, bound: bound, selected: reviewSelection{ids: ids, excluded: make(map[int32]bool)}}
@@ -121,7 +136,7 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 	}
 	// The outgoing stop also has to be verifiable on this publication.
 	checked := make(reviewChecks, len(z.selected.ids))
-	shown, err := z.report(ctx, checked)
+	_, err := z.report(ctx, checked)
 	if err != nil {
 		return nil, PresentedAlternative{}, err
 	}
@@ -136,11 +151,10 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 		return nil, PresentedAlternative{}, reviewFailure(ctx, err)
 	}
 	kept := slices.Delete(slices.Clone(z.selected.ids), pos, pos+1)
-	removed, ok := z.index.priced(zoneID)
-	if !ok {
-		return nil, PresentedAlternative{}, ErrReviewStale
+	retained, err := z.retainedTotal(ctx, kept)
+	if err != nil {
+		return nil, PresentedAlternative{}, err
 	}
-	retained := shown.JourneyTotal - removed.Time
 	suggested, err := z.replacement(ctx, order, retained)
 	if err != nil {
 		return nil, PresentedAlternative{}, err
@@ -163,6 +177,20 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 	// Verify the entire result, including a drop to zero stops, before
 	// releasing the successor. A static ranking grants no access.
 	return next.verified(ctx, checked)
+}
+
+func (z *ZoneReview) retainedTotal(ctx context.Context, ids []int32) (time.Duration, error) {
+	r := z.index
+	stops, err := r.reviewStops(ctx, ids)
+	if err != nil {
+		return 0, reviewFailure(ctx, err)
+	}
+	road := r.base.road.Route
+	cost, err := r.terms.assess(ctx, Alternative{Base: road, Journey: road, Stops: stops})
+	if err != nil {
+		return 0, reviewFailure(ctx, err)
+	}
+	return cost.Total, nil
 }
 
 // The drive and other visits are fixed. Subtract their checked total

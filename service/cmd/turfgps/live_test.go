@@ -82,30 +82,8 @@ func TestLiveRecommendations(t *testing.T) {
 	markedParking := reportInputsWithMap(t, sameWayParking{parkingReportMap{highway: "residential", marked: true}}).Planner
 	markedService := reportInputsWithMap(t, parkingReportMap{highway: "service", marked: true}).Planner
 	t.Chdir("../../..")
-	env := map[string]string{
-		config.EnvValhallaURL: "http://127.0.0.1:8002", config.EnvTileIdentityFile: "unused-in-startup",
-		config.EnvZoneFeedMaxAge: "7m", config.EnvZoneFullSyncMaxAge: "31h",
-		config.EnvAccessBarrierTolerance: "1", config.EnvAccessBarrierToleranceOrigin: "fixture",
-		config.EnvEndTolerance: "1", config.EnvEndToleranceOrigin: "fixture",
-		config.EnvCeilingMultiplier: "1", config.EnvCeilingMultiplierOrigin: "fixture",
-		config.EnvDirectTolerance: "0", config.EnvDirectToleranceOrigin: "fixture",
-		config.EnvPromotionCap: "2", config.EnvPromotionCapOrigin: "fixture",
-		config.EnvCorridorFloor: "25", config.EnvCorridorCap: "50", config.EnvCorridorGrowth: "1", config.EnvCorridorOrigin: "fixture",
-		config.EnvGradient: "0.1", config.EnvGradientOrigin: "fixture",
-		config.EnvStoppingMaximum: "5", config.EnvStoppingOrigin: "fixture",
-		"TURFGPS_EXIT_AND_LOCK": "3s", "TURFGPS_UNLOCK_AND_ENTER": "5s", "TURFGPS_CAR_TIMING_ORIGIN": "fixture",
-		"TURFGPS_WALKING_MPS": "1", "TURFGPS_WALKING_CALIBRATION": "stone:0:1:1", "TURFGPS_WALKING_ORIGIN": "fixture",
-		"TURFGPS_RANKING_WEIGHTS": "12,11,10,9,8,7,6,5,4,3,2", "TURFGPS_RANKING_ORDINARY": "1", "TURFGPS_RANKING_ORIGIN": "fixture",
-	}
-	pin := func(key, content string) {
-		t.Helper()
-		path := filepath.Join(t.TempDir(), "evidence.tsv")
-		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
-			t.Fatal(err)
-		}
-		env[key+"_FILE"] = path
-		env[key+"_SHA256"] = fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
-	}
+	env := liveFixtureEnv()
+	pin := func(key, content string) { t.Helper(); pinLiveEvidence(t, env, key, content) }
 	pinWalkAt := func(feature string, way int64, lat string) {
 		t.Helper()
 		pin("TURFGPS_GROUND_SURVEY", fmt.Sprintf("ground-grade-v1\t1\t%s\tEGM2008\n%d\t59\t18\t"+lat+"\t18\t10\t10\tfield-27\n", clearSHA256, way))
@@ -346,4 +324,32 @@ func TestLiveRecommendations(t *testing.T) {
 		t.Fatal(err)
 	}
 	post(disabled, order, 503)
+}
+
+func liveFixtureEnv() map[string]string {
+	return map[string]string{
+		config.EnvValhallaURL: "http://127.0.0.1:8002", config.EnvTileIdentityFile: "unused-in-startup",
+		config.EnvZoneFeedMaxAge: "7m", config.EnvZoneFullSyncMaxAge: "31h",
+		config.EnvAccessBarrierTolerance: "1", config.EnvAccessBarrierToleranceOrigin: "fixture",
+		config.EnvEndTolerance: "1", config.EnvEndToleranceOrigin: "fixture",
+		config.EnvCeilingMultiplier: "1", config.EnvCeilingMultiplierOrigin: "fixture",
+		config.EnvDirectTolerance: "0", config.EnvDirectToleranceOrigin: "fixture",
+		config.EnvPromotionCap: "2", config.EnvPromotionCapOrigin: "fixture",
+		config.EnvCorridorFloor: "25", config.EnvCorridorCap: "50", config.EnvCorridorGrowth: "1", config.EnvCorridorOrigin: "fixture",
+		config.EnvGradient: "0.1", config.EnvGradientOrigin: "fixture",
+		config.EnvStoppingMaximum: "5", config.EnvStoppingOrigin: "fixture",
+		"TURFGPS_EXIT_AND_LOCK": "3s", "TURFGPS_UNLOCK_AND_ENTER": "5s", "TURFGPS_CAR_TIMING_ORIGIN": "fixture",
+		"TURFGPS_WALKING_MPS": "1", "TURFGPS_WALKING_CALIBRATION": "stone:0:1:1", "TURFGPS_WALKING_ORIGIN": "fixture",
+		"TURFGPS_RANKING_WEIGHTS": "12,11,10,9,8,7,6,5,4,3,2", "TURFGPS_RANKING_ORDINARY": "1", "TURFGPS_RANKING_ORIGIN": "fixture",
+	}
+}
+
+func pinLiveEvidence(t *testing.T, env map[string]string, key, content string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "evidence.tsv")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env[key+"_FILE"] = path
+	env[key+"_SHA256"] = fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 }

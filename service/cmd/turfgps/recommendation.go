@@ -15,17 +15,18 @@ import (
 // player's preferences and binds all evidence to the planner's publication.
 // A nil Player represents an unknown rank under the planner's takeover model.
 type recommendationInputs struct {
-	Planner    *planner.Planner
-	Choose     planner.SelectCandidates
-	Checks     planner.AccessChecks
-	Ground     planner.CheckGround
-	Walks      planner.MappedWalkProvider
-	Between    planner.ValidateBetween
-	Timings    planner.StopTimings
-	Player     *ownership.Player
-	RegionLord bool
-	Ranking    planner.AttributeRanking
-	Notices    planner.RecommendationView
+	Planner         *planner.Planner
+	Choose          planner.SelectCandidates
+	Checks          planner.AccessChecks
+	Ground          planner.CheckGround
+	Walks           planner.MappedWalkProvider
+	Between         planner.ValidateBetween
+	CheckedPrefixes bool
+	Timings         planner.StopTimings
+	Player          *ownership.Player
+	RegionLord      bool
+	Ranking         planner.AttributeRanking
+	Notices         planner.RecommendationView
 }
 
 func openRecommendations(load func(context.Context, planner.Request) (recommendationInputs, error)) httpapi.OpenRecommendations {
@@ -40,7 +41,7 @@ func openRecommendations(load func(context.Context, planner.Request) (recommenda
 		if err := ctx.Err(); err != nil {
 			return httpapi.RecommendationSession{}, err
 		}
-		if in.Planner == nil || in.Choose == nil || !in.Ranking.Valid() || in.Ground == nil || in.Walks == nil || in.Checks.Excluded == nil || in.Between == nil || in.Timings == nil {
+		if in.Planner == nil || in.Choose == nil || !in.Ranking.Valid() || in.Ground == nil || in.Walks == nil || in.Checks.Excluded == nil || in.Timings == nil {
 			return httpapi.RecommendationSession{}, errors.New("incomplete recommendation inputs")
 		}
 		walk := in.Checks.Walking
@@ -52,9 +53,18 @@ func openRecommendations(load func(context.Context, planner.Request) (recommenda
 			return httpapi.RecommendationSession{}, errors.New("missing distinct confidence labels")
 		}
 		checks := in.Checks.WithRouteServiceStops(in.Ground).WithMappedApproaches(in.Walks)
+		var evaluate planner.EvaluatePromoted
+		switch {
+		case in.CheckedPrefixes && in.Between == nil:
+			evaluate = planner.CheckedPrefixRecommendations(checks, in.Timings, in.Player, in.RegionLord)
+		case !in.CheckedPrefixes && in.Between != nil:
+			evaluate = planner.WalkingRecommendations(checks, in.Between, in.Timings, in.Player, in.RegionLord)
+		default:
+			return httpapi.RecommendationSession{}, errors.New("expected exactly one walking strategy")
+		}
 		return httpapi.RecommendationSession{
 			Planner: in.Planner, Choose: in.Choose, Ranking: in.Ranking, Notices: in.Notices,
-			Evaluate: planner.WalkingRecommendations(checks, in.Between, in.Timings, in.Player, in.RegionLord),
+			Evaluate: evaluate,
 		}, nil
 	}
 }

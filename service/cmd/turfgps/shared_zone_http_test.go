@@ -23,7 +23,7 @@ func (sharedZoneMap) ZonesInCorridor(context.Context, []corridor.Point, float64)
 
 func TestSharedZoneRouteInfo(t *testing.T) {
 	in := reportInputsWithMap(t, sharedZoneMap{})
-	// Live independentWalks supplies no link. Only this fixture verifies the path both ways.
+	// Exercise an explicit between-zone validator with non-nested walks.
 	in.Between = func(_ context.Context, a, b corridor.Zone) (planner.WalkingLeg, error) {
 		return planner.WalkingLeg{
 			From: planner.Point{Latitude: a.Latitude, Longitude: a.Longitude},
@@ -46,7 +46,7 @@ func TestSharedZoneRouteInfo(t *testing.T) {
 		t.Fatalf("want one walk 7 -> 8: %v", stops)
 	}
 	car := planner.Point{Latitude: 59, Longitude: 18}
-	want := []reviewZone{{7, "Garden", 59.000081, 17.999982, car}, {8, "Gate", 59.000094, 18.000021, car}}
+	want := []reviewZone{{nil, 7, "Garden", 59.000081, 17.999982, car}, {nil, 8, "Gate", 59.000094, 18.000021, car}}
 	if zones := got.RouteInfo[0].Map.Zones; !slices.Equal(zones, want) {
 		t.Fatalf("routeInfo[0].map.zones = %v, want %v", zones, want)
 	}
