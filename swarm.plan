@@ -1,0 +1,107 @@
+# TurfGPS remaining delivery plan
+
+Baseline 8b58d1b, after #527–529. This is a queue of work, not evidence that the checks have passed.
+The first milestone is a real mobile journey where a player can verify the exact Turf targets and see how to get to them.
+A nearby road on the wrong bank must never earn a direct stop.
+
+## First proof to show the Owner
+
+Use one small Göteborg replay for debugging before scaling to the six-country scope in Architecture D5.
+Reproduce the reported misplaced pins on the original preview if available. Save its inputs, viewport, tile coordinates,
+zone IDs, selected alternative and screenshot. Record the first mismatch in the chain below. Keep the report open
+if the old preview cannot be identified. SampleJourney uses fictional roads and zones. The mobile test also uses fictional Hill #7 at the car. The Göteborg preview tiles
+draw water independently of route eligibility. Neither establishes that the old preview used real Turf positions.
+
+1. Compare the source record by ID with the synchronized row, planner target, HTTP response and visible anchor.
+   Show the raw and rendered coordinates, separation in metres, snapshot date and independent screen error for each.
+   Keep the parking point and walking endpoints in separate columns. Never snap a target to the road.
+2. Use these historical controls from the local 2025-01-04 and 2026-08-03 dumps, in latitude, longitude order.
+   BasarZone (372) stayed at (57.702533, 11.969041). GothOpera (11452) moved from (57.711564, 11.963680)
+   to (57.711322, 11.964261). Verify current coordinates against a dated v7 capture before calling a preview current.
+   Use minimal permitted fixtures. Keep whole dumps, generated tiles and player data out of Git.
+3. Pair a same-bank stop with a comparably close opposite-bank target, then a route via a legal footbridge.
+   Capture the actual decision, evidence version, walking distance, return, time and exclusion reason in the test report.
+   Repeat with a short gap to the water's edge and a bridge overhead. A plausible picture alone cannot pass.
+4. Show the real route, fixed anchors and checked walks on phones. Mark synthetic edge cases separately.
+   Do not present an unverified stop as a recommendation to make a demonstration work.
+
+## Dispatch
+
+One coordinator. Each row owns an isolated change or an evidence report. A dash means ready immediately.
+Start all ready rows up to capacity, prioritizing Z, B and M. Start successors as soon as their own inputs pass.
+Split contract tests and fixture work from integration wherever possible. Serialize shared-file edits and exclusive resources.
+
+### Zone truth and mobile map
+
+ID | Owner and deliverable | Needs | Acceptance proof
+---|---|---|---
+Z1 | Data QA · dated Turf reference set and preview provenance | - | Include the two controls above, a negative longitude, unequal axes valid when swapped, a shared stop and a moved ID. Detect a deliberate swap and stale source. Identify fabricated or missing IDs.
+Z2 | Sync · zonesync → syncstore → zonestore replay | Z1 | Assert WGS84 X longitude, Y latitude. New-zone feed inserts only. Full refresh moves the same ID. Check omissions, restart, failed refresh and both freshness boundaries. Document update lag without increasing polling.
+Z3 | API · planner/mapzones.go through HTTP and zonereview_test.go | - | Assert exact ID, name and coordinates separately from stop in routeInfo for alternative B, multiple zones per car, replacement and Undo. Detect swapped alternatives and a target replaced by its car stop.
+M1 | Map UX · RouteMap.tsx anchor visibility | - | Move labels only. Prevent the larger car symbol hiding a true anchor. Use short clear leaders and selectable shared positions. Test dense collisions and shared stops. Placement still selects the checked car stop.
+M2 | Browser QA · independent projection tests | - | Use independently computed XYZ references and known landmarks. Target ≤1 CSS pixel anchor error after pan, zoom, rotation of the device, resize, focus, wrapping and parent tile fallback. Test the plain map separately. A deliberately shifted layer must fail.
+M3 | Cartography · attributed same-origin tiles | - | Check streams, ponds, lakes, islands, banks, bridges and coastline against complete source geometry. Expose missing coverage. Keep the zoom 13–16 city sample separate from regional coverage and safety evidence.
+Z4 | Integration · source-to-screen replay | Z2 Z3 M1 M2 M3 | Produce the comparison in step 1 after selection, edit, replacement, Undo and reload. New plans use refreshed coordinates. Reject stale review actions and keep confirmed snapshots distinguishable from fresh data.
+
+### Water, terrain and real access
+
+Follow SPECIFICATION § Direct road-access validation and Access-path validation, FR-070–078 and the safety guide.
+At this baseline, elevation/stops_ground.go accepts reviewed clearance and sets BarriersClear. The routing fixture
+omits water. No independent water intersection check was found. Add one using complete vector evidence
+along the actual connection, including short endpoint gaps. A contradictory review must lose direct eligibility. Never infer clearance from proximity, a zone type,
+a rendered tile, flat elevations or the absence of a barrier in a partial extract.
+
+ID | Owner and deliverable | Needs | Acceptance proof
+---|---|---|---
+B1 | Spatial QA · paired barrier cases and current-path reproduction | - | Hold distance constant while adding a canal, pond, narrow stream, fence, railway or wall. Include a same-bank control, island, valid crossing, different level, missing return and clipped data. Trace preview and live results separately.
+B2 | Geodata · obstacle coverage and provenance | - | Inventory reviewed facts against source ways, waterways, polygons, holes, crossings and levels. Bind coverage and conflicts to the same publication and exact stop/target. Detect missing members, stale evidence and contradictory clear flags. Record unknowns explicitly.
+B3 | Access · direct stop and ground review integration | B1 B2 | Require compatible levels and verified clear connection. An established barrier sends the candidate to walking evaluation. Unresolved levels remain uncertain. No unsupported direct classification, even at very small distances or high value.
+B4 | Walking · route and terrain verification | B1 B2 | Check car → exact target → car, including every snap gap, directed span, structure, surface, grade and restriction. Reject a disconnected path. Verify independent return and current retracing requirements. Use Brunnsparksbron way 44500665 as a bridge control, verify both approaches and price the full walk. Never infer a bridge from overlapping lines.
+B5 | Planner · multiple visits and edits | B3 B4 | Validate each zone-to-zone leg before chaining. Otherwise evaluate independently. Recheck after replacement, reorder, reserve and Undo. No earlier clearance can authorize a different point. Check the ceiling using the actual walk.
+M4 | Mobile integration · first proof | Z4 B5 | Show verified walking geometry separately from the drive. No invented straight connectors, corridors, ring warnings or colored side rails. Retain subtle private stripes, consent and readable targets. Check portrait and landscape, 44 px controls, iOS Safari and Android Chrome. Record device gaps.
+
+### Parking detours, review and real journeys
+
+#527 partitions geometry and #529 checks a graph in tests. Neither authorizes changed driving routes in production.
+#528 supports optional measured uncertainty. Preserve the existing hybrid choice, priced replacements first and Undo.
+
+ID | Owner and deliverable | Needs | Acceptance proof
+---|---|---|---
+D1 | Routing · #300 directed transitions from the pinned Valhalla build | - | Preserve occurrence and via-way history. Reject the forbidden left in relation 2911511 even when split legs pass. Add a via-way case, straight control and missing identity refusal.
+D2 | Access store · #300 off-route branches | - | Cut shared intervals at changes in barriers, markings, outlines and holes. Test overlapping areas, repeated ways and stale or partial evidence.
+D3 | Routing QA · #300 public origins and completeness | - | Identify verifiable public entry points. Never assume a trip endpoint or extract boundary is public. Escalate new policy. Withhold unproved exemptions.
+D4 | Graph integration · #300 legal reachability | D1 D2 D3 | Bind transitions, profile, tile identity and access load digest. Reject mixed versions, incomplete history and invalid seeds. Test both a clear entrance and an apparently clear route behind a gate.
+D5 | Planner · #300 whole-drive validation | D4 | Compare against the actual no-stop choice. Replay AC8–17 with qualifying parking, extra gates out and back, changed partial length, unrelated lots, ordered stop changes and stale proofs. Keep unchanged-drive restrictions until proven.
+R1 | Review API · #276 reserve preflight and acceptance | - | Exercise RecheckReserve on the exact retained visit. Recheck access, walking, time and identity. Ceiling equality passes that check, one nanosecond over fails. No scoring or ranking of uncertainty. Reject stale actions and test 30-minute idle expiry.
+R2 | Review UX · #276 replacement and escalation | R1 | Offer reserves only after rejection and exhaustion of priced choices. Widen time visibly on acceptance. Exercise area exclusions, farther suggestions, Undo and expiry. Preserve manual stop semantics.
+R3 | Consent · #275 #288 warned stop flow | - | Distinguish user placement from system choice through every edit. Keep reports withheld until exact affected stops, checked warning geometry and explicit consent are supported. Reset consent on change. Test alternate routes and stale responses.
+R4 | Recommendations · integrated safety regression | B5 D5 R2 R3 Z3 | Recheck every affected suggestion on changed drives and every reserve. Test a new barrier after replacement, stale review, private parking, refusal, Undo and absolute ceiling. No unproved report or implied consent.
+P1 | Player · live context and ordered preferences | - | Validate username and distinguish unknown from retryable failure. Test held zones, lord timing, attribute edits and fallback. Keep #31 and #242 history gaps explicit.
+P2 | Journey entry · destinations and mobile editing | - | Verify ordered map pins, zone search and self-hosted address lookup with ambiguous names, reorder and partial failure. Preserve mandatory stops. Make limits and progress visible.
+P3 | Ranking QA · #17 #57 #69 #82 | - | Review #339 evidence separately, starting with journey 08. Compare useful alternatives, diversity, stretch and stop confidence on a fixed corpus. Record human judgements before changing thresholds.
+P4 | Calibration · real stop, terrain, timing and ranking inputs | - | Prepare reviewed direct and walking samples tied to a publication. Keep measurement origins, no invented precision. Test absent inputs, missing elevations, conflicting profiles and stale loads. Gate operational use on #82 where applicable.
+J1 | Full journey · confirmation | M4 R4 P1 P2 P3 P4 | Confirm the complete selected plan with price, warnings, ordered visits and return. Freeze verified inputs. Editing invalidates confirmation. Verify competing responses cannot restore it.
+J2 | Storage · #136 #137 #175 privacy and lifecycle | - | Resolve retention and privacy decisions, prototype with fixtures. Keep drafts in memory. Test expiry, multiple plans, round changes, outage and deletion. No live storage before approval.
+J3 | Navigation · mobile handoff contract | - | Verify ordered car stops, configurable Google Maps chunks, omission warning and smaller fallback on supported devices. Never substitute walking targets. Keep fixture work separate from actual dispatch.
+J4 | Browser · confirmed journey reopening and dispatch | J1 J2 J3 | Persist only confirmed plans under approved rules. Reopen original data with freshness information, preserve order and require valid confirmation before handoff.
+
+### Release preparation
+
+ID | Owner and deliverable | Needs | Acceptance proof
+---|---|---|---
+L1 | Data operations · #304 regional build | - | Rehearse complete extracts for DK, SE, NO, FI, DE and GB. Verify border members, matched routing and PostGIS identities, guarded reload, stale refusal and rollback from migrations through 0016 and later changes.
+L2 | Operations · #25 #109 #146 deployment package | - | Prepare off-host artifacts, service supervision, loopback backend, Caddy automated TLS, exact CORS, backups and recovery. Rehearse locally. Defer Vercel until backend readiness and resolve #133 before frontend rollout.
+L3 | Capacity · local or CI production-size rehearsal | L1 L2 M3 P4 | Measure build separately from serving, reload, latency, disk and peak memory. Include OS, existing bots and explicit headroom in the 4 GB budget. Block rollout if unproven. Measure #221 before enabling Q2.
+L4 | Release review · evidence and rollback | J4 L3 | Repeat the geographic and barrier suite on the release artifact. Verify regional coverage, current inputs, backups and rollback locally. Obtain migration and release authorization separately.
+
+## Delivery rules
+
+- Use AGENTS.md and docs/TEAM.md. Start with the failing case, then focused tests and bash scripts/team/gates.sh.
+  Keep PRs issue-scoped. Independent safety review first for safety paths, then independent correctness review
+  of the exact head. Include UX review for interaction changes. Follow the Owner decision and hold rules.
+- Merge one eligible PR at a time after current-head approval and green CI. Recheck affected successors,
+  verify main, log on #205 and sync the board. Track evidence and remaining gaps against row IDs.
+- Never build, test, replay or run clients on the shared VPS. Use local machines or CI. Deploy verified artifacts only.
+  Production access is through Tailscale, with existing logs, status, metrics and heartbeats for observation.
+- Keep unrelated maintenance and retired workflow tickets separate. This plan covers live recommendations,
+  mobile journeys and release readiness. It grants no new access classifications, reduced geography or deployment.
