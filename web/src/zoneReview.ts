@@ -33,7 +33,8 @@ function visits(report: Report, route: number, omit = 0) {
     const kept = [visit.zone, ...visit.additionalZones ?? []].flatMap(id => {
       const zone = zones[index++]!
       return id === omit ? [] : [[id, zone.name, coordinates(zone), coordinates(zone.stop),
-        zone.walk?.outbound.map(coordinates), zone.walk?.return.map(coordinates)]]
+        zone.walk?.outbound.map(coordinates), zone.walk?.return.map(coordinates),
+        zone.walk?.outbound_metres, zone.walk?.return_metres]]
     })
     return kept.length ? [{ kept, notices: visit.notices }] : []
   })

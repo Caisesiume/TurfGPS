@@ -8,7 +8,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('details follow verified visit order and clear walking instructions at a direct stop', () => {
+test.each([
+  [undefined, null], [0.4, '<1 m each way'], [42.6, '43 m each way'], [999.8, '1 km each way'],
+] as const)('shows checked metres (%s) and clears walking instructions at a direct stop', (metres, label) => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
   const car = { latitude: 57, longitude: 11 }
   const pier = { ...car, longitude: 11.001 }
@@ -22,9 +24,10 @@ test('details follow verified visit order and clear walking instructions at a di
     routeInfo: [{ stretch: false, zoneDataStale: false, map: {
       legs: [{ shape: [car, end] }],
       zones: [
-        { id: 5, name: 'Pier', ...pier, stop: car, walk: { outbound: [car, pier], return: [pier, car] } },
-        { id: 9, name: 'Hill', ...hill, stop: car, walk: { outbound: [car, hill], return: [hill, car] } },
-        { id: 3, name: 'Park', ...park, stop: car, walk: { outbound: [car, hill, park], return: [park, hill, car] } },
+        { id: 5, name: 'Pier', ...pier, stop: car, walk: {
+          outbound_metres: metres, return_metres: metres, outbound: [car, pier], return: [pier, car] } },
+        { id: 9, name: 'Hill', ...hill, stop: car, walk: { outbound_metres: 225, return_metres: 225, outbound: [car, hill], return: [hill, car] } },
+        { id: 3, name: 'Park', ...park, stop: car, walk: { outbound_metres: 1250, return_metres: 1250, outbound: [car, hill, park], return: [park, hill, car] } },
         { id: 8, name: 'Oak', ...end, stop: end },
       ],
     } }],
@@ -35,13 +38,15 @@ test('details follow verified visit order and clear walking instructions at a di
   expect(details.queryByText(/return to the car/i)).toBeNull()
   click('Zone 1, Pier')
   expect(details.getByText('Walk toward zone 1, then return to the car.')).toBeTruthy()
+  expect(details.queryByText(/each way/)?.textContent ?? null).toBe(label)
   for (const name of ['Hill', 'Park']) {
     click('Next zone')
     expect(details.getByRole('heading', { name })).toBeTruthy()
     expect(details.getByText('Walk toward zones 2–3 in order, then return to the car.')).toBeTruthy()
+    expect(details.getByText('1.25 km each way')).toBeTruthy()
     expect(details.getByText(notice)).toBeTruthy()
   }
   click('Next zone')
   expect(details.getByRole('heading', { name: 'Oak' })).toBeTruthy()
-  expect(details.queryByText(/walk|return to the car/i)).toBeNull()
+  expect(details.queryByText(/walk|return to the car|each way/i)).toBeNull()
 })

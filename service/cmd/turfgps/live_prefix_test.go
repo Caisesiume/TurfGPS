@@ -108,12 +108,13 @@ const prefixSearch = `{"origin":{"latitude":59,"longitude":17.99},"destination":
 
 func TestLiveCheckedPrefixes(t *testing.T) {
 	m := &prefixMap{load: 1}
-	post := reviewPost(t, prefixHandler(t, m), 1)
+	handler := prefixHandler(t, m)
+	post := reviewPost(t, handler, 1, "application/vnd.turfgps.walk-distance+json")
 	car := planner.Point{Latitude: 59, Longitude: 18}
 	gate := planner.Point{Latitude: 59.0001, Longitude: 18}
 	garden := planner.Point{Latitude: 59.0002, Longitude: 18}
-	near := reviewZone{&reviewWalk{[]planner.Point{car, gate}, []planner.Point{gate, car}}, 7, "Gate", gate.Latitude, 18, car}
-	far := reviewZone{&reviewWalk{[]planner.Point{car, gate, garden}, []planner.Point{garden, gate, car}}, 8, "Garden", garden.Latitude, 18, car}
+	near := reviewZone{&reviewWalk{[]planner.Point{car, gate}, []planner.Point{gate, car}, 12, 12}, 7, "Gate", gate.Latitude, 18, car}
+	far := reviewZone{&reviewWalk{[]planner.Point{car, gate, garden}, []planner.Point{garden, gate, car}, 24, 24}, 8, "Garden", garden.Latitude, 18, car}
 	check := func(r liveReviewReport, price string, want ...reviewZone) {
 		t.Helper()
 		stops, info := r.Routes[0], r.RouteInfo[0]
@@ -126,6 +127,16 @@ func TestLiveCheckedPrefixes(t *testing.T) {
 		}
 	}
 	const edit = "/recommendations/review"
+	// Each response negotiates independently, even within a review session.
+	legacy := reviewPost(t, handler, 1)
+	first := post("/recommendations", prefixSearch, 200)
+	removed := legacy(edit, fmt.Sprintf(`{"token":%q,"revision":0,"route":0,"action":"reject","zone":7}`, first.Review.Token), 200)
+	legacyFar := far
+	legacyFar.Walk = &reviewWalk{Outbound: far.Walk.Outbound, Return: far.Walk.Return}
+	check(removed, "140", legacyFar)
+	restored := post(edit, fmt.Sprintf(`{"token":%q,"revision":1,"route":0,"action":"undo"}`, removed.Review.Token), 200)
+	check(restored, "164", near, far)
+
 	for _, tc := range []struct {
 		drop  int32
 		keep  reviewZone

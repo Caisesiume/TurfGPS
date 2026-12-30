@@ -10,7 +10,7 @@ import { journeyRequest, type Input, type Point } from './journey'
 export const apiBaseUrl: string = import.meta.env.VITE_API_BASE_URL
 export const recommendationHeaders = {
   'Content-Type': 'application/json',
-  Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json',
+  Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json',
 }
 
 // Convert decimal minutes without rounding through a JS floating-point number.

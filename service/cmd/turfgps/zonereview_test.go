@@ -163,7 +163,11 @@ func reviewFixture(t *testing.T, plans *planner.Planner, parking bool, coordinat
 	return h
 }
 
-type reviewWalk struct{ Outbound, Return []planner.Point }
+type reviewWalk struct {
+	Outbound, Return []planner.Point
+	OutboundMetres   float64 `json:"outbound_metres"`
+	ReturnMetres     float64 `json:"return_metres"`
+}
 
 type reviewZone struct {
 	Walk                *reviewWalk
