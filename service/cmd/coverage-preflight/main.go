@@ -1,5 +1,5 @@
-// Command coverage-preflight compares one offline plan with pinned reviews.
-package main
+// Package coveragepreflight compares one offline plan with pinned reviews.
+package coveragepreflight
 
 import (
 	"context"
@@ -9,20 +9,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/elevation"
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
-func main() {
-	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-}
-
-func run(args []string, in io.Reader, out io.Writer) error {
+// Run reads one plan from stdin and writes the offline coverage report.
+func Run(args []string, in io.Reader, out io.Writer) error {
 	var load planner.AccessLoad
 	var files elevation.ReviewFiles
 	flags := flag.NewFlagSet("coverage-preflight", flag.ContinueOnError)

@@ -293,7 +293,7 @@ and reviewed evidence. It does not read the PBF, call a router or decide
 eligibility.
 
 ```sh
-GOPROXY=off go run ./cmd/coverage-preflight \
+GOPROXY=off go run ./cmd/turfgps coverage-preflight \
   -load-id "$LOAD_ID" -expected-sha256 "$PBF_SHA256" \
   -stops stops.tsv -stops-sha256 "$STOPS_SHA256" \
   -survey grades.tsv -survey-sha256 "$SURVEY_SHA256" \
