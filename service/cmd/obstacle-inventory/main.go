@@ -21,6 +21,7 @@ import (
 func Run(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("obstacle-inventory", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	regional := flags.Bool("regional-gaps", false, "trace regional inventory gaps to candidate parents")
 	limit := flags.Int("max-refs", 5000000, "maximum distinct typed dependencies")
 	var review, pin, loadID string
 	for name, target := range map[string]*string{"review": &review, "review-sha256": &pin, "load-id": &loadID} {
@@ -46,7 +47,7 @@ func Run(args []string, out io.Writer) error {
 		expected = value
 		return nil
 	})
-	const usage = "usage: turfgps obstacle-inventory [-max-refs N] [-expected-sha256 HEX] [-review TSV -review-sha256 HEX -load-id N] extract.osm.pbf"
+	const usage = "usage: turfgps obstacle-inventory [-regional-gaps] [-max-refs N] [-expected-sha256 HEX] [-review TSV -review-sha256 HEX -load-id N] extract.osm.pbf"
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%w: %s", err, usage)
 	}
@@ -60,6 +61,9 @@ func Run(args []string, out io.Writer) error {
 	defer func() { _ = f.Close() }()
 	buf := bufio.NewWriter(out)
 	s := newScan(buf, *limit)
+	if *regional {
+		s.region = newRegion(*limit)
+	}
 	if review != "" || pin != "" || loadID != "" {
 		load, parseErr := strconv.ParseInt(loadID, 10, 64)
 		if parseErr != nil || load <= 0 || decimal(load) != loadID {
@@ -79,36 +83,50 @@ func Run(args []string, out io.Writer) error {
 
 func candidate(tags map[string]string) bool {
 	for key, value := range tags {
-		if osmpbf.LevelTag(key) {
+		if tagClass(key, value) != 0 {
 			return true
-		}
-		family, _, _ := strings.Cut(key, ":")
-		switch family {
-		case "water", "waterway", "wetland", "barrier", "railway", "crossing", "ford":
-			return true
-		case "man_made":
-			if oneOf(value, "dyke", "breakwater", "groyne", "embankment", "bridge", "pier") {
-				return true
-			}
-		case "natural":
-			if oneOf(value, "water", "coastline", "wetland", "bay", "strait", "cliff") {
-				return true
-			}
-		case "landuse":
-			if oneOf(value, "reservoir", "basin", "salt_pond") {
-				return true
-			}
-		case "highway":
-			if oneOf(value, "crossing", "ford") {
-				return true
-			}
-		case "type":
-			if value == "waterway" {
-				return true
-			}
 		}
 	}
 	return false
+}
+
+func tagClass(key, value string) int {
+	if osmpbf.LevelTag(key) {
+		return contextTag
+	}
+	family, _, _ := strings.Cut(key, ":")
+	switch family {
+	case "water", "waterway", "wetland":
+		return waterTag
+	case "barrier", "railway":
+		return obstacleTag
+	case "crossing", "ford":
+		return contextTag
+	case "man_made":
+		if oneOf(value, "dyke", "breakwater", "groyne", "embankment", "bridge", "pier") {
+			return obstacleTag
+		}
+	case "natural":
+		if oneOf(value, "water", "coastline", "wetland", "bay", "strait") {
+			return waterTag
+		}
+		if oneOf(value, "cliff") {
+			return obstacleTag
+		}
+	case "landuse":
+		if oneOf(value, "reservoir", "basin", "salt_pond") {
+			return waterTag
+		}
+	case "highway":
+		if oneOf(value, "crossing", "ford") {
+			return contextTag
+		}
+	case "type":
+		if value == "waterway" {
+			return waterTag
+		}
+	}
+	return 0
 }
 
 func oneOf(value string, choices ...string) bool {
@@ -124,11 +142,13 @@ const (
 	collectMembers = iota
 	collectNodes
 	emit
+	traceGaps
 )
 
 var kinds = [...]string{"node", "way", "relation"}
 
 type scan struct {
+	region    *region
 	audit     *audit
 	phase     int
 	remaining int
@@ -145,14 +165,18 @@ func newScan(w io.Writer, limit int) *scan {
 }
 
 // Re-read instead of retaining the extract or assuming nodes precede ways.
-// Only the final pass writes objects. The digest trailer commits to all three reads.
+// Only the emit pass writes objects. The digest trailer commits to all reads.
 func inventory(f io.ReadSeeker, w io.Writer, limit int, expected string) error {
 	return newScan(w, limit).run(f, expected)
 }
 
 func (s *scan) run(f io.ReadSeeker, expected string) error {
 	var digest string
-	for s.phase = collectMembers; s.phase <= emit; s.phase++ {
+	last := emit
+	if s.region != nil {
+		last = traceGaps
+	}
+	for s.phase = collectMembers; s.phase <= last; s.phase++ {
 		if s.audit != nil {
 			s.audit.phase = s.phase
 		}
@@ -201,6 +225,11 @@ func (s *scan) finish(digest string) error {
 			}
 		}
 	}
+	if s.region != nil {
+		if err := s.out.Encode(s.region); err != nil {
+			return err
+		}
+	}
 	if s.audit != nil {
 		if err := s.audit.report(s.out); err != nil {
 			return err
@@ -241,6 +270,9 @@ func (s *scan) selected(kind osmpbf.MemberType, id int64, tags map[string]string
 func (*scan) Header(osmpbf.Header) error { return nil }
 
 func (s *scan) Node(n osmpbf.Node) error {
+	if s.phase == traceGaps {
+		return nil
+	}
 	if s.audit != nil {
 		if s.phase == emit {
 			s.selected(osmpbf.MemberNode, n.ID, nil)
@@ -254,6 +286,9 @@ func (s *scan) Node(n osmpbf.Node) error {
 }
 
 func (s *scan) Way(w osmpbf.Way) error {
+	if s.phase == traceGaps {
+		return s.traceWay(w)
+	}
 	if s.audit != nil {
 		if err := s.audit.Way(w); err != nil {
 			return err
@@ -284,6 +319,9 @@ func (s *scan) Way(w osmpbf.Way) error {
 }
 
 func (s *scan) Relation(r osmpbf.Relation) error {
+	if s.phase == traceGaps {
+		return s.traceRelation(r)
+	}
 	if s.audit != nil {
 		if err := s.audit.Relation(r); err != nil {
 			return err
@@ -295,6 +333,11 @@ func (s *scan) Relation(r osmpbf.Relation) error {
 	if s.phase == collectMembers {
 		if !r.ConflictingTags && !candidate(r.Tags) {
 			return nil
+		}
+		if s.region != nil {
+			if err := s.region.remember(r); err != nil {
+				return err
+			}
 		}
 		for _, m := range r.Members {
 			if err := s.require(m.Type, m.Ref); err != nil {
