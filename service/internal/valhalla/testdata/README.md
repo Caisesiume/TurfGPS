@@ -23,8 +23,8 @@ This file is a derivative database of OpenStreetMap. It is licensed under the
 ODbL, and **not** under this repository's `LICENSE`, which covers the code. Anything
 derived from it is subject to the ODbL's share-alike terms.
 
-**Not everything in it is from OpenStreetMap.** 460 ways, 632 nodes and three
-relations are synthetic, written for #255's, #248's, #253's, #271's, #302's and #276's tests:
+**Not everything in it is from OpenStreetMap.** 467 ways, 641 nodes and four
+relations are synthetic, written for #255's, #248's, #253's, #271's, #302's, #276's and #300's tests:
 every object with an id of 9,000,000,000,000,000,000 or above. *The synthetic
 cases*, below, says which and why.
 
@@ -34,10 +34,24 @@ cases*, below, says which and why.
 |---|---|
 | Area | 57.6980–57.7120 N, 11.9500–11.9850 E — Inom Vallgraven and the streets around it, about 1.6 km by 2.1 km (3.2 km²); seven small islands elsewhere, below; and the synthetic cases, in the Kattegat, 56.80–57.25 N |
 | Content | every way tagged `highway`, every `type=restriction` relation, and the nodes and member ways they reference, which reach slightly past the box; the box's area features carrying an access key (#253), with the member ways and nodes they reference; the access-marking cases below, with the nodes of their ways; and the synthetic cases |
-| Size | 210,731 bytes; SHA-256 `af1bbcda9d3237a6b5ab3d2542126f0aea33a1404ba8217ef746361b0330e8a6` — 14,821 nodes, 4,413 ways, 65 relations |
+| Size | 211,123 bytes; SHA-256 `5de875e4739bde9a90528e7fb2f68a019a083a143e876358e7800fdd86c3fb97` — 14,830 nodes, 4,420 ways, 66 relations |
 | Data as of | the box: `osm_base` 2026-10-22T07:05:28Z; the cases: `osm_base` 2026-11-14T22:32:02Z; the box's areas: `osm_base` 2026-11-15T22:56:51Z; each as the Overpass API reported it. The synthetic cases are no OpenStreetMap data and have no such date |
 | Retrieved | the box on 22 October 2026, the cases on 14 November 2026, the box's areas on 15 November 2026, from `https://overpass-api.de/api/interpreter` |
-| Query | the box: `goteborg-inom-vallgraven.overpassql`; the cases: `access-marking-cases.overpassql`; the box's areas: `access-area-cases.overpassql`; all beside this file. The synthetic cases are `access-marking-synthetic.osm`, `access-area-synthetic.osm`, `access-area-runs.osm`, `stop-offer-run.osm` and `parking-nodes.osm`, beside it too |
+| Query | the box: `goteborg-inom-vallgraven.overpassql`; the cases: `access-marking-cases.overpassql`; the box's areas: `access-area-cases.overpassql`; all beside this file. The synthetic cases are `access-marking-synthetic.osm`, `access-area-synthetic.osm`, `access-area-runs.osm`, `stop-offer-run.osm`, `parking-nodes.osm` and `via-way-history.osm`, beside it too |
+
+For #300, `via-way-history.osm` is an invented one-way network. IDs are
+offsets from 9,000,000,000,000,300,000. Relation 21 prohibits the left turn
+11 → 13 → 14. From node 1 to 9 the only legal path goes straight at 5
+(control exit 15), then around via 16. From node 2, entry 12 permits the
+short left onto 14. Node 4 is a bend inside way 13, away from either
+junction. Splitting there gives both entries the same fresh departure.
+The test checks the ordered geometry of each original car route against
+the PBF. The two independent legs cannot certify the combined turn.
+
+The #300 blocks follow the #276 insertion method below. Removing the
+100-byte dense node block, 164-byte way block and 128-byte relation block
+restores the 210,731-byte #276 file (SHA-256
+`af1bbcda9d3237a6b5ab3d2542126f0aea33a1404ba8217ef746361b0330e8a6`).
 
 For #276, `parking-nodes.osm` adds two isolated `highway=service` ways
 with `maxspeed=5`. IDs here are offsets from 9,000,000,000,000,000,000.
@@ -431,8 +445,8 @@ python -c "import osmium, sys; w = osmium.SimpleWriter(sys.argv[2]); [w.add(o) f
 Then fetch the access-marking cases the same way, from
 `access-marking-cases.overpassql`, into `access-marking-cases.osm`, and the
 box's areas from `access-area-cases.overpassql`, into `access-area-cases.osm`,
-and merge them and the five synthetic files into the box's PBF. Block boundaries
-and the digest may differ for #276. pyosmium 4.3.2's merge sorts
+and merge them and the six synthetic files into the box's PBF. Block boundaries
+and the digest may differ for #276 and #300. pyosmium 4.3.2's merge sorts
 and de-duplicates, and gave the earlier extract byte for byte on two runs (#248's
 cases were merged the same way into the file before them, which holds the box
 and #255's cases, and #271's into the file holding #248's, each with the same
@@ -440,7 +454,7 @@ result on two runs):
 
 ```bash
 python -c "import osmium, sys; r = osmium.MergeInputReader(); [r.add_file(f) for f in sys.argv[1:-1]]; h = osmium.WriteHandler(sys.argv[-1]); r.apply(h); h.close()" \
-  box.osm.pbf access-marking-cases.osm access-area-cases.osm access-marking-synthetic.osm access-area-synthetic.osm access-area-runs.osm stop-offer-run.osm parking-nodes.osm goteborg-inom-vallgraven.osm.pbf
+  box.osm.pbf access-marking-cases.osm access-area-cases.osm access-marking-synthetic.osm access-area-synthetic.osm access-area-runs.osm stop-offer-run.osm parking-nodes.osm via-way-history.osm goteborg-inom-vallgraven.osm.pbf
 ```
 
 #253's areas and synthetic cases were merged the same way into the file before
@@ -450,7 +464,7 @@ and #271's, into the file holding all of #253's (PR #297).
 
 where `box.osm.pbf` is the box converted as above, under that name. Delete
 `access-marking-cases.osm`, `access-area-cases.osm`, the box's `.osm` and
-`box.osm.pbf` afterwards; the merged PBF and the five synthetic files, written
+`box.osm.pbf` afterwards; the merged PBF and the six synthetic files, written
 by hand or by a script and fetched from nowhere, are what is committed. A regeneration keeps the synthetic
 file as it is.
 The access-marking tests establish each case from the file before measuring
