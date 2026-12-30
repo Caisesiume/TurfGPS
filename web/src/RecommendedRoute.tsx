@@ -147,6 +147,16 @@ function ReviewUpdate({ session }: { session: Session }) {
   )
 }
 
+function revealNotice(panel: HTMLElement, row: HTMLElement, footer: HTMLElement) {
+  // The footer is sticky unless the optional offer is open.
+  const bounds = panel.getBoundingClientRect()
+  const top = bounds.top + 4
+  const bottom = Math.min(bounds.bottom, footer.getBoundingClientRect().top) - 4
+  const rect = row.getBoundingClientRect()
+  if (rect.top < top || rect.height > bottom - top) panel.scrollTop += rect.top - top
+  else if (rect.bottom > bottom) panel.scrollTop += rect.bottom - bottom
+}
+
 function SelectedRoute({ session, geometry, info, editor }: {
   editor?: StopEditor
   session: Session; geometry: RouteGeometry; info: Info
@@ -177,6 +187,17 @@ function SelectedRoute({ session, geometry, info, editor }: {
   }
 
   useLayoutEffect(() => {
+    function onResize() {
+      const panel = details.current
+      const footer = review.current?.parentElement
+      const row = panel?.querySelector<HTMLElement>('[data-notice]:focus')
+      if (panel && row && footer) revealNotice(panel, row, footer)
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  useLayoutEffect(() => {
     const panel = details.current
     if (session.skipped && !pending && !error) moveFocus.current = true
     if (revision !== lastRevision.current) {
@@ -196,15 +217,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
     if (!panel) return
     const row = saved && panel.querySelector<HTMLButtonElement>(`[data-notice="${saved.first}"]`)
     panel.scrollTop = row ? saved.scrollTop : 0
-    if (row && review.current?.parentElement) {
-      // Rotation can reflow notices. Keep the focus outline clear of the sticky footer.
-      const bounds = panel.getBoundingClientRect()
-      const top = bounds.top + 4
-      const bottom = Math.min(bounds.bottom, review.current.parentElement.getBoundingClientRect().top) - 4
-      const rect = row.getBoundingClientRect()
-      if (rect.top < top || rect.height > bottom - top) panel.scrollTop += rect.top - top
-      else if (rect.bottom > bottom) panel.scrollTop += rect.bottom - bottom
-    }
+    if (row && review.current?.parentElement) revealNotice(panel, row, review.current.parentElement)
     const offer = panel.querySelector<HTMLElement>('[data-reserve-offer]')
     if (!row && offer) panel.scrollTop += offer.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8
     const launcher = row ?? offer ?? review.current ?? heading.current

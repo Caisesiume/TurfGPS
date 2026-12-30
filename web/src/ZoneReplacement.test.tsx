@@ -344,8 +344,8 @@ test.each([
   const panelHeight = Math.round(height * 0.39)
   const top = height - panelHeight
   const offerTop = 112
-  const rowTop = offerTop + offerHeight + 44
-  const footerTop = rowTop + rowHeight + 8
+  let rowTop = offerTop + offerHeight + 44
+  let footerTop = rowTop + rowHeight + 8
   // Landscape simulates a saved scroll position from before a rotation.
   panel.scrollTop = footerTop + 60 - panelHeight - reflow
   fireEvent.click(notice())
@@ -368,6 +368,18 @@ test.each([
     const rect = row.getBoundingClientRect()
     expect(rect.top).toBeGreaterThanOrEqual(top)
     expect(rect.bottom).toBeLessThanOrEqual(height)
+    // Rotation after Overview reflows the offer above the still-focused row.
+    const shift = height - rect.bottom + 8
+    rowTop += shift
+    footerTop += shift
+    fireEvent.resize(window)
+    expect(document.activeElement).toBe(row)
+    expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(height - 4)
+    row.blur()
+    const offset = panel.scrollTop
+    rowTop += 32
+    fireEvent.resize(window)
+    expect(panel.scrollTop).toBe(offset)
   } finally {
     bounds.mockRestore()
   }
