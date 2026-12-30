@@ -32,7 +32,7 @@ func TestCheckReserveNeedsTraversal(t *testing.T) {
 }
 
 // Reclassify only the fixture's incomplete walk with an independently
-// uncertain result after a checked out-and-back on the same road.
+// reviewed coordinate after a checked out-and-back on the same road.
 func reserveCheckOffer(t *testing.T) (PresentedAlternative, *changedPublication) {
 	t.Helper()
 	a, source := zoneReviewOffer(t)
@@ -50,22 +50,18 @@ func reserveCheckOffer(t *testing.T) (PresentedAlternative, *changedPublication)
 	store.distances = func(AccessLoad, []WalkSpan) ([]float64, error) { return []float64{20}, nil }
 	b.planner.markings = store
 	b.road.maximumWalk = terrainLimits(t, 30, 10, .2)
-	route := b.routedWalk(func(_ context.Context, s GroundSite, spans []WalkSpan) (WalkTerrain, error) {
+	terrain := func(_ context.Context, s GroundSite, spans []WalkSpan) (WalkTerrain, error) {
 		low, high := 0., 1.
 		return WalkTerrain{Site: s, Drivable: true, Connected: true, AreasClear: true, Structures: StructuresClear, Barriers: BarriersClear, KnownSurface: true, CompleteProfile: true,
 			Samples: []WalkSample{{spans[0], &GroundGrade{s.Load, spans[0], "survey", &high, &low}, "paved"}}}, nil
-	}, nil)
+	}
 	checks := fixtureChecks(t, nil).WithRouteServiceStops(sampleGround)
 	checks.Excluded = func(_ context.Context, z corridor.Zone, _ StoppingPosition) (bool, error) {
 		return z.ID != c.zone.ID, nil
 	}
-	checks.Walk = func(ctx context.Context, z corridor.Zone, pos StoppingPosition) ([]AccessValidation, error) {
-		paths, err := route(ctx, z, pos)
-		for i := range paths {
-			paths[i].Class = AccessUncertain
-		}
-		return paths, err
-	}
+	checks = checks.WithWalkTerrain(terrain).WithCoordinateScreen("copy", func(s GroundSite) CoordinateMeasurement {
+		return measuredCoordinate(s, endDistance(s.Stop.At, s.Target)-b.road.direct.metres)
+	}, reviewedCoordinate)
 	checks.BasePrice = func(context.Context, corridor.Zone, StoppingPosition, StoppingRoad, AccessClass) (Stop, error) {
 		t.Fatal("priced reserve")
 		return Stop{}, nil

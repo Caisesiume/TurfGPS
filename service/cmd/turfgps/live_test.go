@@ -183,6 +183,20 @@ func TestLiveRecommendations(t *testing.T) {
 	}
 	total(checkCap(capped, walkFirst), 8)
 	before := total(post(h, order, 200), 8)
+	v3 := "stops-v3\t1\t" + clearSHA256 + "\n"
+	pin("TURFGPS_STOP_EVIDENCE", v3+row)
+	total(post(open(plans), order, 200), 8)
+	const measurement = "measured-m\t12\tsurvey-8\n"
+	const review = "borderline\t1\t0\t12\tsurvey-8\tvisit-8\n"
+	for _, evidence := range []string{measurement, measurement + review} {
+		pin("TURFGPS_STOP_EVIDENCE", v3+row+evidence)
+		if body := post(open(plans), order, 200); strings.Contains(body, `"zone":`) || strings.Contains(body, "survey-8") || strings.Contains(body, "visit-8") {
+			t.Fatalf("borderline walk disclosed or ranked: %s", body)
+		}
+	}
+	pin("TURFGPS_STOP_EVIDENCE", v3+row+review)
+	post(open(plans), order, 503)
+	pin("TURFGPS_STOP_EVIDENCE", header+row)
 	if body := post(h, order+`,"max_walk_metres":0`, 200); strings.Contains(body, `"zone":`) {
 		t.Fatalf("ignored limit: %s", body)
 	}

@@ -11,9 +11,10 @@ import (
 // AccessUncertainty records the grounds for FR-088 disclosure. These flags
 // convey evidence only. They neither admit a candidate nor price a stop.
 type AccessUncertainty struct {
-	StoppingUnverified bool
-	UnmappedApproach   bool
-	IncompleteProfile  bool
+	CoordinateBorderline bool `json:"-"`
+	StoppingUnverified   bool
+	UnmappedApproach     bool
+	IncompleteProfile    bool
 }
 
 // PresentedStop pairs a surviving stop with its own access disclosures.

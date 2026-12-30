@@ -173,7 +173,7 @@ func TestStopsPublication(t *testing.T) {
 	// Both endpoints are inside, but an inward notch cuts the link.
 	reject(stopData(strings.Replace(directStop, "4\t56.999", "5\t57.000006\t11.001\n6\t57.000005\t10.9999\n7\t57.000004\t11.001\n4\t56.999", 1)))
 	for _, change := range [][2]string{
-		{"stops-v1", "stops-v3"}, {"\n", "\r\n"}, {"\n3\t", "\n0\t"}, {"\n3\t", "\n2147483648\t"},
+		{"stops-v1", "stops-v4"}, {"\n", "\r\n"}, {"\n3\t", "\n0\t"}, {"\n3\t", "\n2147483648\t"},
 		{"57.00001", "57.00001000000000001"}, {"57.00001", "NaN"}, {"57.00001", "91"}, {"57.00001", "57.002"},
 		{"\t42\t", "\t042\t"}, {"\t42\t", "\t0\t"}, {"\t57\t", "\t-0\t"}, {"service-direct", "yes"},
 		{"roadside", "-"}, {"field-27", ""}, {"clear", "unknown"}, {"conflicts-clear", "unknown"}, {"known-surface", "unknown"},

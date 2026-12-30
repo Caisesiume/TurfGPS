@@ -77,7 +77,9 @@ func (c *ClassifiedCandidate) validateWalks(ctx context.Context, checks AccessCh
 		if err := trial.validateEvidence(ctx, checks, pos, target, road, v, true); err != nil {
 			return err
 		}
-		if trial.Class() == AccessParkAndWalk {
+		// A reviewed borderline walk already has full traversal evidence.
+		// A later path to the same target must not displace it.
+		if trial.Class() == AccessParkAndWalk || (trial.uncertainty.CoordinateBorderline && trial.traversal != nil) {
 			*c = trial
 			return nil
 		}
