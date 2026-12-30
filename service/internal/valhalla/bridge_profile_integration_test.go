@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,33 +99,56 @@ func bridgeBase(t *testing.T, site planner.GroundSite, router planner.Pedestrian
 	return bases[0]
 }
 
-// Synthetic field observations, including both sub-metre endpoint joins.
-// Only the deck rises. Neither the route nor OSM establishes these facts.
-func bridgeEvidence(t *testing.T, site planner.GroundSite, path []planner.WalkSpan) (*elevation.Survey, elevation.Clearance) {
-	load := site.Load
-	data := fmt.Sprintf("ground-grade-v1\t%d\t%s\tfixture\n", load.ID, load.SHA256)
-	direction := func(source string) elevation.Direction {
-		return elevation.Direction{Source: source, Connected: true, AreasClear: true, Structures: planner.StructuresClear, Barriers: planner.BarriersClear, Steps: make([]elevation.Step, len(path))}
-	}
-	c := elevation.Clearance{Site: site, Drivable: true, Outbound: direction("fixture-out"), Return: direction("fixture-back")}
-	height := 0
-	for i, s := range path {
-		surface := "paving_stones"
-		start := height
-		if s.WayID == 44500665 {
-			surface = "wood"
-			height++
-		}
-		data += fmt.Sprintf("%d\t%v\t%v\t%v\t%v\t%d\t%d\tfixture-%d\n", s.WayID, s.From.Latitude, s.From.Longitude, s.To.Latitude, s.To.Longitude, start, height, i)
-		c.Outbound.Steps[i] = elevation.Step{Span: s, Surface: surface}
-		s.From, s.To = s.To, s.From
-		c.Return.Steps[len(path)-1-i] = elevation.Step{Span: s, Surface: surface}
-	}
+// Fixed independently of the replay. The outer vertices are PBF nodes
+// 10959273409 and 1916846205. Interior vertices are polyline6. The two
+// joins, parking, materials, heights and clearance are fictional controls.
+const fixtureClearance = `site	1	57.7070498	11.9688921	99000000533	57.7069146	11.9689662	parking	n	99000000533	none	yes
+out	fixture-out	yes	yes	clear	clear	5
+1179958576	57.7069146	11.9689662	57.706915	11.968966	paving_stones
+1179958576	57.706915	11.968966	57.706924	11.968963	paving_stones
+44500665	57.706924	11.968963	57.707034	11.9689	wood
+139212861	57.707034	11.9689	57.70705	11.968892	paving_stones
+139212861	57.70705	11.968892	57.7070498	11.9688921	paving_stones
+back	fixture-back	yes	yes	clear	clear	5
+139212861	57.7070498	11.9688921	57.70705	11.968892	paving_stones
+139212861	57.70705	11.968892	57.707034	11.9689	paving_stones
+44500665	57.707034	11.9689	57.706924	11.968963	wood
+1179958576	57.706924	11.968963	57.706915	11.968966	paving_stones
+1179958576	57.706915	11.968966	57.7069146	11.9689662	paving_stones
+`
+
+const fixtureGrades = `1179958576	57.7069146	11.9689662	57.706915	11.968966	0	0	fixture-car
+1179958576	57.706915	11.968966	57.706924	11.968963	0	0	fixture-near
+44500665	57.706924	11.968963	57.707034	11.9689	0	1	fixture-deck
+139212861	57.707034	11.9689	57.70705	11.968892	1	1	fixture-far
+139212861	57.70705	11.968892	57.7070498	11.9688921	1	1	fixture-target
+`
+
+func bridgePublication(t *testing.T, data string) (string, string) {
+	t.Helper()
 	file := filepath.Join(t.TempDir(), "fixture.tsv")
 	bridgeMust(t, os.WriteFile(file, []byte(data), 0600))
-	grades, err := elevation.OpenSurvey(file, fmt.Sprintf("%x", sha256.Sum256([]byte(data))), load)
+	return file, fmt.Sprintf("%x", sha256.Sum256([]byte(data)))
+}
+
+func bridgeTerrain(t *testing.T, load planner.AccessLoad, grades, clearance string) *elevation.Terrain {
+	t.Helper()
+	var survey *elevation.Survey
+	var err error
+	if grades != "" {
+		file, digest := bridgePublication(t, fmt.Sprintf("ground-grade-v1\t%d\t%s\tfixture\n", load.ID, load.SHA256)+grades)
+		survey, err = elevation.OpenSurvey(file, digest, load)
+		bridgeMust(t, err)
+	}
+	if clearance == "" {
+		terrain, err := elevation.NewTerrain(load, survey, nil)
+		bridgeMust(t, err)
+		return terrain
+	}
+	file, digest := bridgePublication(t, fmt.Sprintf("terrain-clearance-v1\t%d\t%s\n", load.ID, load.SHA256)+clearance)
+	terrain, err := elevation.OpenClearance(file, digest, load, survey)
 	bridgeMust(t, err)
-	return grades, c
+	return terrain
 }
 
 // Replay both independent responses unchanged through DetourBase, which
@@ -147,14 +171,13 @@ func checkBridgeProfile(t *testing.T, load planner.AccessLoad, trip planner.Walk
 		t.Fatalf("expected both inset gaps: %v to %v via %v", from, to, core)
 	}
 	pos := planner.StoppingPosition{At: from, DrivingWayID: fixtureRoad, Feature: planner.StopFeature{
-		Kind: planner.MappedParking, OSMType: "w", OSMID: fixtureRoad, Restriction: planner.NoRestrictionRecorded, SiteChecked: true,
+		Kind: planner.MappedParking, OSMType: "n", OSMID: fixtureRoad, Restriction: planner.NoRestrictionRecorded, SiteChecked: true,
 	}}
 	site := planner.GroundSite{Load: load, ZoneID: 1, Stop: pos, Target: to}
 	base := bridgeBase(t, site, bridgeReplay{trip}, store)
 	path := []planner.WalkSpan{{WayID: core[0].WayID, From: from, To: core[0].From}}
 	path = append(path, core...)
 	path = append(path, planner.WalkSpan{WayID: core[2].WayID, From: core[2].To, To: to})
-	grades, c := bridgeEvidence(t, site, path)
 	threshold, err := planner.ParseGradientThreshold("1", "fixture")
 	bridgeMust(t, err)
 	checks := planner.AccessChecks{
@@ -176,31 +199,38 @@ func checkBridgeProfile(t *testing.T, load planner.AccessLoad, trip planner.Walk
 			return planner.Stop{Zone: 1, At: from, Time: time.Minute}, nil
 		},
 	}
+	siteRow, _, _ := strings.Cut(fixtureClearance, "\n")
+	out, back, _ := strings.Cut(fixtureClearance, "back\t")
+	back = "back\t" + back
+	withoutGrade := func(label string) string {
+		var kept strings.Builder
+		for row := range strings.SplitSeq(fixtureGrades, "\n") {
+			if row != "" && !strings.HasSuffix(row, "\tfixture-"+label) {
+				kept.WriteString(row + "\n")
+			}
+		}
+		return kept.String()
+	}
 	for _, tc := range []struct {
-		name string
-		want planner.AccessClass
+		name, grades, clearance string
+		want                    planner.AccessClass
 	}{
-		{"controlled profile", planner.AccessParkAndWalk},
-		{"no clearance record", planner.AccessExcluded},
-		{"no survey", planner.AccessUncertain},
-		{"missing return structure clearance", planner.AccessUncertain},
-		{"contradictory levels", planner.AccessExcluded},
-		{"unaccounted gaps", planner.AccessExcluded},
+		{"controlled profile", fixtureGrades, fixtureClearance, planner.AccessParkAndWalk},
+		{"no clearance record", fixtureGrades, "", planner.AccessExcluded},
+		{"no survey", "", fixtureClearance, planner.AccessUncertain},
+		{"missing near approach grade", withoutGrade("near"), fixtureClearance, planner.AccessUncertain},
+		{"missing far approach grade", withoutGrade("far"), fixtureClearance, planner.AccessUncertain},
+		{"missing target join grade", withoutGrade("target"), fixtureClearance, planner.AccessUncertain},
+		{"missing return clearance", fixtureGrades, out + "back\tunknown\n", planner.AccessExcluded},
+		{"missing outbound clearance", fixtureGrades, siteRow + "\nout\tunknown\n" + back, planner.AccessExcluded},
+		{"missing return deck surface", fixtureGrades, out + strings.Replace(back, "\twood", "\tunknown", 1), planner.AccessUncertain},
+		{"missing return structure clearance", fixtureGrades, out + strings.Replace(back, "\tclear", "\tunknown", 1), planner.AccessUncertain},
+		{"contradictory levels", fixtureGrades, out + strings.Replace(back, "\tclear", "\tseparated", 1), planner.AccessExcluded},
+		{"far approach on deck way", fixtureGrades, strings.ReplaceAll(fixtureClearance, "139212861\t", "44500665\t"), planner.AccessExcluded},
+		{"unaccounted gaps", fixtureGrades, fixtureClearance, planner.AccessExcluded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			survey, records := grades, []elevation.Clearance{c}
-			switch tc.name {
-			case "no clearance record":
-				records = nil
-			case "no survey":
-				survey = nil
-			case "missing return structure clearance":
-				records[0].Return.Structures = 0
-			case "contradictory levels":
-				records[0].Return.Structures = planner.LevelsSeparated
-			}
-			terrain, err := elevation.NewTerrain(load, survey, records)
-			bridgeMust(t, err)
+			terrain := bridgeTerrain(t, load, tc.grades, tc.clearance)
 			input := checks.WithMappedApproaches(terrain)
 			if tc.name == "unaccounted gaps" {
 				input = checks.WithWalkTerrain(terrain.CheckWalkTerrain)
@@ -248,8 +278,7 @@ func checkBridgeProfile(t *testing.T, load planner.AccessLoad, trip planner.Walk
 	t.Run("missing inset return", func(t *testing.T) {
 		missing := errors.New("no inset return")
 		b := bridgeBase(t, site, outboundOnlyBridge{trip.Outbound, missing}, store)
-		terrain, err := elevation.NewTerrain(load, grades, []elevation.Clearance{c})
-		bridgeMust(t, err)
+		terrain := bridgeTerrain(t, load, fixtureGrades, fixtureClearance)
 		got, err := b.ClassifyAccess(t.Context(), checks.WithMappedApproaches(terrain))
 		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, missing) || len(got) != 0 {
 			t.Fatalf("got %d candidates, %v", len(got), err)
