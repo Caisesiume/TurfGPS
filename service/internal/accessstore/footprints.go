@@ -75,7 +75,7 @@ func (s *Store) ParkingFootprints(ctx context.Context, load planner.AccessLoad, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	// Pin before taking a snapshot. TRUNCATE can empty an older snapshot.
-	if _, err = tx.Exec(ctx, `LOCK TABLE public.area_run_part, public.area_run_unknown,
+	if _, err = tx.Exec(ctx, `LOCK TABLE public.access_site_member, public.area_run_part, public.area_run_unknown,
  public.area_run_publication, public.parking_area, public.parking_publication IN ACCESS SHARE MODE`); err != nil {
 		return nil, fmt.Errorf("pinning parking evidence: %w", err)
 	}
@@ -150,7 +150,8 @@ const footprintQuery = `
    SELECT l.id FROM public.osm_extract_load l
    JOIN public.parking_publication pub ON pub.load_id=l.id
    WHERE l.current AND l.id=$1 AND l.extract_sha256=$2
-     AND l.classification_revision='RD-088' AND l.site_member_rows IS NOT NULL
+     AND l.classification_revision='RD-088'
+     AND l.site_member_rows=(SELECT count(*) FROM public.access_site_member)
      AND pub.area_rows >= 0
      AND (cardinality($5::bigint[])=0 OR l.id IN (` + areaPublication + `))
      AND (SELECT count(*) FROM source)=cardinality($5::bigint[])

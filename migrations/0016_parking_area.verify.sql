@@ -49,7 +49,7 @@ BEGIN
         ('r',2,'SRID=4326;MULTIPOLYGON EMPTY'::geometry),
         ('r',2,'SRID=4326;MULTIPOLYGON(((10 60,11 61,10 61,11 60,10 60)))'::geometry),
         ('r',2,ST_Translate(outline,0,40)),
-        ('r',2,ST_SetSRID(outline,3857)), ('r',2,ST_GeometryN(outline,1))
+        ('r',2,ST_SetSRID(outline,3857)), ('r',2,'SRID=4326;LINESTRING(10 60,11 61)'::geometry)
     ) AS cases(kind,id,shape) LOOP
         BEGIN
             INSERT INTO public.parking_area VALUES (lid,bad.kind,bad.id,bad.shape);
@@ -57,6 +57,14 @@ BEGIN
         EXCEPTION WHEN check_violation OR not_null_violation OR invalid_parameter_value THEN NULL;
         END;
     END LOOP;
+    -- PostGIS promotes an individual polygon to this column's MultiPolygon.
+    -- Verify the stored type and all rings, including the hole.
+    INSERT INTO public.parking_area VALUES (lid,'r',2,ST_GeometryN(outline,1));
+    IF NOT EXISTS (SELECT FROM public.parking_area WHERE load_id=lid AND osm_type='r'
+        AND osm_id=2 AND ST_AsEWKB(geom)=ST_AsEWKB(outline)) THEN
+        RAISE EXCEPTION 'polygon promotion changed the outline';
+    END IF;
+    DELETE FROM public.parking_area WHERE load_id=lid AND osm_type='r' AND osm_id=2;
     BEGIN
         INSERT INTO public.parking_publication VALUES (lid,-1);
         RAISE EXCEPTION 'negative parking count accepted';
