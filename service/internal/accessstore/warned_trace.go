@@ -13,6 +13,20 @@ import (
 // WarnedTrace places the ordinary drive and all candidate legs in a single
 // sealed publication. This supplies traversal evidence only, never permission.
 func (s *Store) WarnedTrace(ctx context.Context, load planner.AccessLoad, drives [][]planner.Edge) ([][]planner.SourceSpan, error) {
+	source, err := s.warnedSource(ctx, load, drives, nil)
+	if err != nil {
+		return nil, err
+	}
+	return warnedTraces(source.graph, source.gates, drives)
+}
+
+type warnedSource struct {
+	graph areaGraph
+	gates map[int64]bool
+}
+
+// Read independent spans alongside the drives under the same publication seal.
+func (s *Store) warnedSource(ctx context.Context, load planner.AccessLoad, drives [][]planner.Edge, branches []planner.SourceSpan) (*warnedSource, error) {
 	if load.ID <= 0 || load.SHA256 == "" || len(drives) == 0 {
 		return nil, planner.ErrNoLeastRun
 	}
@@ -30,6 +44,15 @@ func (s *Store) WarnedTrace(ctx context.Context, load planner.AccessLoad, drives
 				ids = append(ids, e.WayID)
 				seen[e.WayID] = true
 			}
+		}
+	}
+	for _, b := range branches {
+		if !validParkingSpan(b) {
+			return nil, ErrUnchecked
+		}
+		if !seen[b.WayID] {
+			ids = append(ids, b.WayID)
+			seen[b.WayID] = true
 		}
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -72,7 +95,7 @@ func (s *Store) WarnedTrace(ctx context.Context, load planner.AccessLoad, drives
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return warnedTraces(g, gates, drives)
+	return &warnedSource{graph: g, gates: gates}, nil
 }
 
 const warnedParts = `

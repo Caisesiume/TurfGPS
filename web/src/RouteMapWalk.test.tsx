@@ -67,6 +67,9 @@ test('selecting a short walk leaves visible dashes between the car and zone dots
   expect(line[0]![1] - line[1]![1]).toBeGreaterThan(40)
   fireEvent.click(screen.getByLabelText('Fit route'))
   expect(path()).toEqual(overview)
+  rerender(<RouteMap journey={journey} zones={zones} />)
+  rerender(<RouteMap journey={journey} zones={zones} active={0} />)
+  expect(path()).toEqual(line)
 })
 
 test('keeps walks separate and drops geometry when the next route has no walk', () => {
