@@ -145,11 +145,17 @@ type recommendationLeg struct {
 	Shape []wirePoint `json:"shape"`
 }
 
+type recommendationWalk struct {
+	Outbound []wirePoint `json:"outbound"`
+	Return   []wirePoint `json:"return"`
+}
+
 type recommendationZone struct {
 	ID   int32  `json:"id"`
 	Name string `json:"name"`
 	wirePoint
-	Stop wirePoint `json:"stop"`
+	Stop wirePoint           `json:"stop"`
+	Walk *recommendationWalk `json:"walk,omitempty"`
 }
 
 type recommendationMap struct {
@@ -198,6 +204,9 @@ func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone, placed 
 			return nil, errRouteMap
 		}
 		m.Zones[i] = recommendationZone{ID: z.ID, Name: z.Name, wirePoint: wirePoint(z.Point), Stop: wirePoint(z.Stop)}
+		if out, back := z.Walk(); out != nil {
+			m.Zones[i].Walk = &recommendationWalk{Outbound: encodePoints(out), Return: encodePoints(back)}
+		}
 	}
 	return &m, nil
 }

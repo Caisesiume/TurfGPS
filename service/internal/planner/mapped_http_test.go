@@ -24,7 +24,7 @@ func TestMappedWalkingHTTP(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := !tc.missingReturn && !tc.barred
-			req, open, evaluate, ranking := planner.MappedHTTPFixture(t, tc.missingReturn, tc.barred)
+			req, open, evaluate, ranking, path := planner.MappedHTTPFixture(t, tc.missingReturn, tc.barred)
 			// Measurements stay server-side. Inspect the actual evaluation used by the report.
 			evaluated := false
 			handler := reportHandler(req, open, func(ctx context.Context, b planner.DetourBase) ([]planner.DetourCandidate, error) {
@@ -46,20 +46,40 @@ func TestMappedWalkingHTTP(t *testing.T) {
 			}, ranking)
 			request := httptest.NewRequest(http.MethodPost, "/recommendations", strings.NewReader(`{"origin":{"latitude":57,"longitude":11},"destination":{"latitude":57,"longitude":11.1},"additional_time_seconds":1800}`))
 			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Accept", "application/vnd.turfgps.route+json")
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, request)
 			var got struct {
+				RouteInfo []struct {
+					Map struct {
+						Zones []struct {
+							ID   int32
+							Walk *struct{ Outbound, Return []planner.Point }
+						}
+					}
+				}
 				Routes [][]struct {
 					Zone            int32
 					AdditionalZones []int32
 					Notices         []string
 				}
 			}
-			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Routes) == 0 || !evaluated {
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Routes) == 0 || len(got.RouteInfo) != len(got.Routes) || !evaluated {
 				t.Fatalf("report %d %s", rec.Code, rec.Body)
 			}
 			offered := false
-			for _, route := range got.Routes {
+			for i, route := range got.Routes {
+				zones := got.RouteInfo[i].Map.Zones
+				if len(zones) != len(route) {
+					t.Fatal(rec.Body)
+				}
+				for _, z := range zones {
+					back := slices.Clone(path)
+					slices.Reverse(back)
+					if z.ID != 1 || z.Walk == nil || !slices.Equal(z.Walk.Outbound, path) || !slices.Equal(z.Walk.Return, back) {
+						t.Fatal(rec.Body)
+					}
+				}
 				for _, visit := range route {
 					if visit.Zone != 1 || len(visit.AdditionalZones) != 0 || !slices.Equal(visit.Notices, []string{"We’re unsure whether you can stop here."}) {
 						t.Fatalf("unexpected visit %s", rec.Body)

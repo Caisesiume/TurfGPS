@@ -53,6 +53,7 @@ function geometry(journey: Journey, zones: MapZone[], size: Size) {
   const mercator = (lat: number) => 0.5 - Math.asinh(Math.tan(lat * Math.PI / 180)) / (2 * Math.PI)
   const tiled = import.meta.env.VITE_LOCAL_MAP_TILES === 'true' &&
     [...journey.locations, ...zones, ...zones.map(z => z.stop)].every(p => Math.abs(p.latitude) <= 85.051128) &&
+    zones.every(z => !z.walk || z.walk.outbound.every(p => Math.abs(p.latitude) <= 85.051128)) &&
     journey.legs.every(l => l.shape.every(p => Math.abs(p.latitude) <= 85.051128) &&
       l.marked?.some(m => m.at && Math.abs(m.at.latitude) > 85.051128) !== true)
   const east = 111195 * Math.max(1e-8, Math.cos(origin.latitude * Math.PI / 180))
@@ -103,9 +104,17 @@ function geometry(journey: Journey, zones: MapZone[], size: Size) {
   const pins = zones.map(zone => {
     const stop = project(zone.stop, previous)
     previous = stop.x
-    return { point: project(zone, stop.x), stop }
+    // The checked return retraces the outbound exactly. Paint it once so
+    // reverse dashes cannot fill the gaps. Wrap from this car, never another walk.
+    let near = stop.x
+    const walk = zone.walk?.outbound.map(p => {
+      const point = project(p, near)
+      near = point.x
+      return point
+    })
+    return { point: project(zone, near), stop, walk }
   })
-  const overview = fit([...legs.flat(), ...stops, ...crossings.flatMap(c => c.path), ...pins.flatMap(p => [p.point, p.stop])], 12, size)
+  const overview = fit([...legs.flat(), ...stops, ...crossings.flatMap(c => c.path), ...pins.flatMap(p => p.walk ?? [p.point, p.stop])], 12, size)
   // Give the zoom controls a full touch target of clearance without
   // displacing the easternmost zone from its true position.
   if (pins.some(({ point }) => (point.x - overview.x) * overview.scale > size.width / 2 - 74 &&
@@ -219,8 +228,14 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   const { legs, stops, crossings, overview, pins, tiled, base, world, project, unproject } = useMemo(() => geometry(journey, zones, size), [journey, zones, size])
   const [camera, setCamera] = useState<{ journey: Journey; view: View | 'overview'; selected?: number; zone?: number }>()
   const current = camera?.journey === journey && camera.zone === active ? camera : undefined
+  // A prior Fit route or pan should not override a fresh selection.
+  if (camera && !current) setCamera(undefined)
   const focus = active === undefined ? undefined : pins[active]
-  const detail = focus && fit([focus.stop, focus.point], 145, size)
+  // Leave room for visible dashes on short walks. The wider driving context
+  // would fit an 11 m walk almost entirely under its two endpoint symbols.
+  const detail = focus && (focus.walk
+    ? fit(focus.walk, 24, size)
+    : fit([focus.stop, focus.point], 145, size))
   const automatic = detail && detail.scale > overview.scale ? detail : overview
   const view = current?.view === 'overview' ? overview : current?.view ?? automatic
   const move = (next: View | 'overview') => setCamera({ journey, view: next, zone: active })
@@ -278,7 +293,10 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   const gates = crossings.map(({ gate, path }) => gate ? screen(path[0]!) : null)
   const gatePoints = gates.filter(g => g !== null)
   const occupied: XY[] = [...gatePoints]
-  const privatePaths = crossings.filter(c => !c.gate).map(c => c.path)
+  const walkOrder = pins.flatMap(({ walk }, i) => walk && i !== active ? [{ walk, i }] : [])
+  if (active !== undefined && focus?.walk) walkOrder.push({ walk: focus.walk, i: active })
+  const walks = walkOrder.map(({ walk }) => walk)
+  const protectedPaths = [...crossings.filter(c => !c.gate).map(c => c.path), ...walks]
   const anchors = pins.map(pin => screen(pin.point))
   const carStops = pins.map(pin => screen(pin.stop))
   const clearOfAnchors = (p: XY, halfWidth: number, halfHeight: number) =>
@@ -287,12 +305,12 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   const clearOfControls = (p: XY, halfWidth: number, halfHeight: number) =>
     p.x + halfWidth <= width - 52 || p.y - halfHeight >= 153
   const offsets = [[0, -30], [0, 30], [-40, 0], [40, 0], [-40, -30], [40, 30], [-40, 30], [40, -30]] as const
-  const stopLabel = stopPoint && (clearOfAnchors(stopPoint, 23, 14) ? stopPoint :
+  const stopLabel = stopPoint && (clearOfAnchors(stopPoint, 23, 14) && clearOfPaths(stopPoint, walks, 27, 18) ? stopPoint :
     offsets.map(([dx, dy]) => ({ x: stopPoint.x + dx, y: stopPoint.y + dy }))
       .find(p => p.x >= 24 && p.x <= width - 24 && p.y >= 15 && p.y <= height - 15 &&
         clearOfControls(p, 24, 15) && clearOfAnchors(p, 23, 14) &&
         [...carStops, ...gatePoints].every(q => Math.abs(q.x - p.x) > 32 || Math.abs(q.y - p.y) > 23) &&
-        clearOfPaths(p, privatePaths, 27, 18)))
+        clearOfPaths(p, protectedPaths, 27, 18)))
   function clearOfStopSymbols(p: XY, halfWidth: number, halfHeight: number) {
     return clearOfAnchors(p, halfWidth, halfHeight) &&
       (!stopLabel || Math.abs(stopLabel.x - p.x) > halfWidth + 24 || Math.abs(stopLabel.y - p.y) > halfHeight + 15) &&
@@ -307,7 +325,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
         clearOfControls(p, 25, 11) && clearOfStopSymbols(p, 25, 11) &&
         // Even a fallback label must leave the entire private stroke clear.
         // Half of the 50 × 22 label plus the 3px stroke radius.
-        clearOfPaths(p, privatePaths, 28, 14) &&
+        clearOfPaths(p, protectedPaths, 28, 14) &&
         gatePoints.every(g => Math.abs(g.x - p.x) > 34 || Math.abs(g.y - p.y) > 20))
     const free = options.filter(p => occupied.every(q => Math.abs(q.x - p.x) > 54 || Math.abs(q.y - p.y) > 29))
     const label = free.find(p => clearOfPaths(p, legs, 34, 20)) ?? free[0] ?? options[0]
@@ -319,7 +337,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   // A leader ties each displaced number back to its exact position.
   if (stopLabel) occupied.push(stopLabel)
   const clearOfStops = (p: XY) => carStops.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29) &&
-    anchors.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29)
+    anchors.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29) && clearOfPaths(p, walks, 25, 25)
   const bottomEdge = height - 22
   const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= bottomEdge &&
     clearOfControls(p, 22, 22)
@@ -401,7 +419,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
     }
     // Check long private paths only until the nearest clear slot is found.
     options.sort((a, b) => a.score - b.score)
-    const pos = options.find(p => clearOfPaths(p, privatePaths, 52, 20) &&
+    const pos = options.find(p => clearOfPaths(p, protectedPaths, 52, 20) &&
       gatePoints.every(g => Math.abs(g.x - p.x) >= 58 || Math.abs(g.y - p.y) >= 26))
     if (pos) callouts.push({ anchor, label, ordinal, pos })
     else if (ordinal !== undefined) outside.push({ label, ordinal })
@@ -429,7 +447,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
       occupied.every(q => q === pos || Math.abs(q.x - p.x) > half + 24 || Math.abs(q.y - p.y) > 36) &&
       callouts.every(q => Math.abs(q.pos.x - p.x) > half + 50 || Math.abs(q.pos.y - p.y) > 36) &&
       captions.every(q => Math.abs(q.x - p.x) > half + q.half + 4 || Math.abs(q.y - p.y) > 32) &&
-      clearOfPaths(p, legs, half + 5, 19))
+      clearOfPaths(p, legs, half + 5, 19) && clearOfPaths(p, walks, half + 5, 19))
     if (label) captions.push({ ...label, half, index })
   }
   // Paint sparse, directional chevrons on the road itself. Start
@@ -459,6 +477,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
     <div className="review-map relative flex min-h-56 flex-1 flex-col bg-[#eaf0f2] text-sm text-[#112337]">
       <div className="relative min-h-40 flex-1 overflow-hidden">
         <svg ref={map} role="img" aria-label={'Driving route. Drag or use arrow keys to pan.' +
+          (walks.length ? ' Dashed lines show walks to zones and back.' : '') +
           (onPick ? ' Tap to preview a stop or press Enter to pick the centre.' : '')} tabIndex={0}
           className="group absolute inset-0 block h-full w-full touch-none cursor-grab select-none focus-visible:outline-offset-[-3px] active:cursor-grabbing"
           viewBox={'0 0 ' + width + ' ' + height}
@@ -494,6 +513,18 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
             <path key={i} transform={'translate(' + x + ',' + y + ') rotate(' + angle + ')'}
               d="M-5 -4L1 0L-5 4" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
           ))}
+          {walkOrder.map(({ walk, i }) => {
+            // Keep offscreen bends in the polyline. SVG clips each segment
+            // without joining the visible fragments across the viewport.
+            const trace = points(walk)
+            return (
+              <g key={i} strokeLinecap="round" strokeLinejoin="round">
+                <polyline aria-hidden="true" points={trace} fill="none" stroke="white" strokeWidth="6" strokeDasharray="6 9" />
+                <polyline aria-label={'Walk to zone ' + (i + 1) + ' and back'} points={trace}
+                  fill="none" stroke="#006451" strokeWidth={active === i ? 4 : 3} strokeDasharray="6 9" />
+              </g>
+            )
+          })}
           {labels.map(({ x, y, label, name }) => (
             <g key={name}>
               {label && <line x1={x} y1={y} x2={label.x} y2={label.y} stroke="#334155" strokeWidth="1.5" />}

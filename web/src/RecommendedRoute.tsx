@@ -337,6 +337,7 @@ function RouteSession({ report: initial, onEdit, editor }: Props) {
   const session = useZoneReview(initial, editor)
   const { report, route, pending } = session
   const info = report.routeInfo![route]!
+  const hasWalk = info.map!.zones.some(zone => zone.walk)
   return (
     <section aria-label="Route with zones" className="route-review fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
       <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
@@ -347,8 +348,8 @@ function RouteSession({ report: initial, onEdit, editor }: Props) {
         </button>
         <h2 className={info.map!.zones.length ? 'sr-only' : 'mr-auto text-lg font-semibold tracking-tight'}>Your route</h2>
         {info.map!.zones.length > 0 && (
-          <div className={'flex items-center justify-evenly gap-1 text-[12px] font-medium min-[430px]:text-sm ' +
-            (report.routes.length > 1 ? 'order-last w-full pb-1' : 'order-last w-full pb-1 min-[370px]:order-none min-[370px]:w-auto min-[370px]:flex-1 min-[370px]:pb-0')} aria-label="Map key" role="group">
+          <div className={'flex min-w-0 flex-wrap items-center justify-evenly gap-1 text-[12px] font-medium min-[430px]:text-sm ' +
+            (hasWalk || report.routes.length > 1 ? 'order-last w-full pb-1' : 'order-last w-full pb-1 min-[370px]:order-none min-[370px]:w-auto min-[370px]:flex-1 min-[370px]:pb-0')} aria-label="Map key" role="group">
             <span className="flex items-center gap-1.5">
               <svg width="26" height="14" viewBox="0 0 26 14" fill="none" aria-hidden="true">
                 <path d="M3 7H23" stroke="#2256dd" strokeWidth="6" strokeLinecap="round" />
@@ -359,6 +360,14 @@ function RouteSession({ report: initial, onEdit, editor }: Props) {
             <span className="flex items-center gap-1.5">
               <span className="size-3 rounded-full border-[3px] border-[#112337]" />Car stop
             </span>
+            {hasWalk && (
+              <span className="flex items-center gap-1">
+                <svg width="26" height="14" aria-hidden="true">
+                  <line x1="2" y1="7" x2="24" y2="7" stroke="#006451" strokeWidth="3" strokeDasharray="6 9" strokeLinecap="round" />
+                </svg>
+                Walk
+              </span>
+            )}
             <span className="flex items-center gap-1.5">
               <span aria-hidden="true" className="grid size-5 place-items-center rounded-full bg-[#007664] text-xs font-bold text-white">1</span>
               Zone
