@@ -37,6 +37,9 @@ type warnedTraversal struct {
 	complete bool
 	roads    []warnedInterval
 	gates    []int64
+	// For provesBound only, one restriction state per actual atom in
+	// roads, in this load. Supply the entire path before any deductions.
+	turns []parkingTurnState
 }
 
 // withinWarnedBound checks only the combined subset condition (RD-080).

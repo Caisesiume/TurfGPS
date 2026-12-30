@@ -13,6 +13,9 @@ type warnedParkingGraph struct {
 	lastCut    map[warnedArc]int
 	parts      map[warnedInterval]warnedParkingPart
 	clearTurns map[parkingTurnState][]parkingTurnState
+	// All proven legal car transitions, including those past marked
+	// barriers. Only the clear subset can establish parking reachability.
+	legalTurns map[parkingTurnState][]parkingTurnState
 	// Actual no-stop states proved marked or reachable only across a marking.
 	// A merely precautionary charge in base.roads does not qualify.
 	stretch []parkingTurnState
@@ -42,6 +45,27 @@ func (g warnedParkingGraph) adjacent(a, b warnedInterval) bool {
 		return a.hi == b.lo
 	}
 	return a.hi == g.lastCut[a.arc] && a.arc.to == b.arc.from && b.lo == 0
+}
+
+// followsTurns checks one continuous drive through all stops. A stop
+// does not reset a via-way restriction or bridge a gap in the partition.
+func (g warnedParkingGraph) followsTurns(legs []warnedTraversal) bool {
+	var prev parkingTurnState
+	for _, leg := range legs {
+		if !leg.complete || leg.load != g.load || len(leg.roads) == 0 || len(leg.turns) != len(leg.roads) {
+			return false
+		}
+		for i, next := range leg.turns {
+			if next.part != leg.roads[i] || next.history <= 0 || !g.atom(next.part) {
+				return false
+			}
+			if prev.history != 0 && (!g.adjacent(prev.part, next.part) || !slices.Contains(g.legalTurns[prev], next)) {
+				return false
+			}
+			prev = next
+		}
+	}
+	return true
 }
 
 // allowed returns only the parking exception for ONE leg. Supply only
@@ -75,7 +99,8 @@ func (g warnedParkingGraph) allowed(base warnedTraversal, areas []StopFeature) m
 			queue = queue[1:]
 			for _, next := range g.clearTurns[at] {
 				p := g.parts[next.part]
-				if seen[next] || !p.unmarked || next.history <= 0 || !g.atom(next.part) ||
+				if seen[next] || !slices.Contains(g.legalTurns[at], next) ||
+					!p.unmarked || next.history <= 0 || !g.atom(next.part) ||
 					!g.adjacent(at.part, next.part) || !slices.Contains(p.within, area) {
 					continue
 				}
