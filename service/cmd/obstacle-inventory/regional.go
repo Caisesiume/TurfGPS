@@ -54,22 +54,26 @@ type target struct {
 }
 
 type region struct {
-	Missing   map[string]int `json:"distinct_missing"`
-	classes   map[target]string
-	Counts    map[string]int `json:"regional_gaps"`
-	Coverage  string         `json:"coverage"`
-	remaining int
-	ways      map[int64][]membership
+	Missing      map[string]int `json:"distinct_missing"`
+	classes      map[target]string
+	Counts       map[string]int `json:"regional_gaps"`
+	Coverage     string         `json:"coverage"`
+	remaining    int
+	ways         map[int64][]membership
+	waterParents map[int64][]membership
+	pathsLeft    int
 }
 
 func newRegion(limit int) *region {
 	return &region{
-		Missing:   map[string]int{"water": 0, "obstacle": 0, "context": 0, "conflict": 0, "shared": 0},
-		classes:   make(map[target]string),
-		Counts:    map[string]int{"water": 0, "obstacle": 0, "context": 0, "conflict": 0},
-		Coverage:  "unknown",
-		remaining: limit,
-		ways:      make(map[int64][]membership),
+		Missing:      map[string]int{"water": 0, "obstacle": 0, "context": 0, "conflict": 0, "shared": 0},
+		classes:      make(map[target]string),
+		Counts:       map[string]int{"water": 0, "obstacle": 0, "context": 0, "conflict": 0},
+		Coverage:     "unknown",
+		remaining:    limit,
+		ways:         make(map[int64][]membership),
+		waterParents: make(map[int64][]membership),
+		pathsLeft:    limit,
 	}
 }
 
@@ -79,14 +83,17 @@ func (g *region) remember(r osmpbf.Relation) error {
 	p.Type = strings.Clone(p.Type)
 	p.Key, p.Value = strings.Clone(p.Key), strings.Clone(p.Value)
 	for _, m := range r.Members {
-		if m.Type != osmpbf.MemberWay {
+		index := g.ways
+		if m.Type == osmpbf.MemberRelation && p.Class == "water" {
+			index = g.waterParents
+		} else if m.Type != osmpbf.MemberWay {
 			continue
 		}
 		if g.remaining == 0 {
 			return fmt.Errorf("regional membership limit exceeded at relation %d", r.ID)
 		}
 		g.remaining--
-		g.ways[m.Ref] = append(g.ways[m.Ref], membership{&p, strings.Clone(m.Role)})
+		index[m.Ref] = append(index[m.Ref], membership{&p, strings.Clone(m.Role)})
 	}
 	return nil
 }
@@ -155,6 +162,10 @@ func (s *scan) traceWay(w osmpbf.Way) error {
 }
 
 func (s *scan) traceRelation(r osmpbf.Relation) error {
+	// Even an untagged child can carry dependencies for a water parent.
+	if err := s.traceWaterMembers(r); err != nil {
+		return err
+	}
 	p := evidence("relation", r.ID, r.Tags, r.ConflictingTags)
 	if p.Class == "" {
 		return nil
@@ -176,6 +187,39 @@ func (s *scan) traceRelation(r osmpbf.Relation) error {
 		}
 		if reason != "" {
 			if err := s.record(membership{&p, m.Role}, reason, kinds[m.Type], m.Ref, ""); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Report one more edge without recursively expanding cycles or changing
+// direct gap counts. Only dependencies indexed before emit have known presence.
+func (s *scan) traceWaterMembers(r osmpbf.Relation) error {
+	g := s.region
+	for _, path := range g.waterParents[r.ID] {
+		if len(r.Members) > g.pathsLeft {
+			return fmt.Errorf("regional nested path limit exceeded at relation %d", r.ID)
+		}
+		g.pathsLeft -= len(r.Members)
+		for _, m := range r.Members {
+			status := "untracked"
+			if seen, tracked := s.refs[m.Type][m.Ref]; tracked {
+				status = "missing"
+				if seen {
+					status = "present"
+				}
+			}
+			row := struct {
+				membership
+				Via         string `json:"via_relation"`
+				RoleInChild string `json:"member_role"`
+				Kind        string `json:"target_kind"`
+				ID          string `json:"target_id"`
+				Status      string `json:"nested_dependency"`
+			}{path, decimal(r.ID), m.Role, kinds[m.Type], decimal(m.Ref), status}
+			if err := s.out.Encode(row); err != nil {
 				return err
 			}
 		}
