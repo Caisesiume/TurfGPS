@@ -22,7 +22,7 @@ type link struct {
 }
 
 type rings struct {
-	outer   int64
+	outer   []int64
 	inner   []int64
 	problem string
 }
@@ -172,11 +172,7 @@ func (a *audit) Relation(r osmpbf.Relation) error {
 		seen[m.Ref] = true
 		switch m.Role {
 		case "outer":
-			if group.outer != 0 {
-				group.problem = "multiple outer ways"
-				return nil
-			}
-			group.outer = m.Ref
+			group.outer = append(group.outer, m.Ref)
 		case "inner":
 			group.inner = append(group.inner, m.Ref)
 		default:
@@ -185,7 +181,7 @@ func (a *audit) Relation(r osmpbf.Relation) error {
 		}
 		a.ways[m.Ref] = nil
 	}
-	if group.outer == 0 {
+	if len(group.outer) == 0 {
 		group.problem = "missing outer member"
 	}
 	return nil
@@ -245,7 +241,7 @@ func (a *audit) compare(l link) string {
 			return "mismatch expected POLYGON"
 		}
 		p := g.MustAsPolygon()
-		if result := a.checkWay(group.outer, "outer ", p.ExteriorRing().Coordinates(), true); result != "match" {
+		if result := a.checkOuter(group.outer, p.ExteriorRing().Coordinates()); result != "match" {
 			return result
 		}
 		for i, id := range group.inner {
@@ -285,6 +281,72 @@ func (a *audit) checkWay(id int64, role string, seq geom.Sequence, ring bool) st
 		if *xy != seq.GetXY(i) {
 			return fmt.Sprintf("mismatch vertex %d on %sway %d", i+1, role, id)
 		}
+	}
+	return "match"
+}
+
+// checkOuter verifies a single simple cycle against the validated polygon.
+// Each source edge must occupy one distinct slot in the review ring. A
+// vertex can bind only one node ID, even across member boundaries.
+func (a *audit) checkOuter(ids []int64, seq geom.Sequence) string {
+	if len(ids) == 1 {
+		return a.checkWay(ids[0], "outer ", seq, true)
+	}
+	n := seq.Length() - 1
+	if n < 3 || seq.GetXY(0) != seq.GetXY(n) {
+		return "mismatch incomplete review ring"
+	}
+	positions := make(map[geom.XY]int, n)
+	for i := range n {
+		xy := seq.GetXY(i)
+		if _, repeated := positions[xy]; repeated {
+			return "unresolved repeated outer vertex"
+		}
+		positions[xy] = i
+	}
+	bound := make([]int64, n)
+	used := make([]bool, n)
+	edges := 0
+	for _, id := range ids {
+		refs := a.ways[id]
+		if refs == nil {
+			return fmt.Sprintf("unresolved missing outer way %d", id)
+		}
+		if len(refs) < 2 || refs[0] == refs[len(refs)-1] {
+			return fmt.Sprintf("unresolved invalid split outer way %d", id)
+		}
+		var prev int
+		for i, node := range refs {
+			xy := a.nodes[node]
+			if node <= 0 || xy == nil {
+				return fmt.Sprintf("unresolved missing node %d on outer way %d", node, id)
+			}
+			pos, ok := positions[*xy]
+			if !ok {
+				return fmt.Sprintf("mismatch node %d on outer way %d", node, id)
+			}
+			if bound[pos] != 0 && bound[pos] != node {
+				return fmt.Sprintf("unresolved conflicting outer node IDs at vertex %d", pos+1)
+			}
+			bound[pos] = node
+			if i > 0 {
+				slot := prev
+				if (pos+1)%n == prev {
+					slot = pos
+				} else if (prev+1)%n != pos {
+					return fmt.Sprintf("mismatch edge on outer way %d", id)
+				}
+				if used[slot] {
+					return fmt.Sprintf("unresolved repeated edge on outer way %d", id)
+				}
+				used[slot] = true
+				edges++
+			}
+			prev = pos
+		}
+	}
+	if edges != n {
+		return "mismatch incomplete outer ring"
 	}
 	return "match"
 }
