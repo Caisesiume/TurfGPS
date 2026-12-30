@@ -30,6 +30,7 @@ func (a ParkingAtom) Within() iter.Seq[ParkingOutline] { return slices.Values(a.
 type ParkingPartition struct {
 	load     planner.AccessLoad
 	drives   [][]planner.SourceSpan
+	branches []planner.SourceSpan
 	segments map[parkingIndex]*parkingSegment
 	stops    [][]ParkingOutline
 }
@@ -40,8 +41,17 @@ func (p ParkingPartition) Load() planner.AccessLoad { return p.load }
 // Expand only on demand. A cancelled walk yields the error once, never a
 // successful truncated traversal.
 func (p ParkingPartition) Drive(ctx context.Context, i int) iter.Seq2[ParkingAtom, error] {
+	return p.atoms(ctx, p.drives[i])
+}
+
+// Branch expands one independently supplied occurrence in its input direction.
+func (p ParkingPartition) Branch(ctx context.Context, i int) iter.Seq2[ParkingAtom, error] {
+	return p.atoms(ctx, p.branches[i:i+1])
+}
+
+func (p ParkingPartition) atoms(ctx context.Context, spans []planner.SourceSpan) iter.Seq2[ParkingAtom, error] {
 	return func(yield func(ParkingAtom, error) bool) {
-		for _, s := range p.drives[i] {
+		for _, s := range spans {
 			segment := p.segments[parkingIndex{s.WayID, s.Segment}]
 			c := segment.cuts
 			start, _ := slices.BinarySearch(c, s.From)
@@ -89,8 +99,8 @@ type parkingCoverage struct {
 	parts []ParkingPart
 }
 
-// Query the union of driven ranges once per stop. Repeated passes share
-// geometry, but disjoint ranges must not probe an undriven boundary.
+// Query the union of supplied ranges once per stop. Repeated passes share
+// geometry, but disjoint ranges must not probe an unsupplied boundary.
 func parkingRanges(spans []planner.SourceSpan) []planner.SourceSpan {
 	for i, s := range spans {
 		if s.From > s.To {
@@ -143,12 +153,20 @@ func sameParkingPosition(a planner.SourceSpan, x float64, b planner.SourceSpan, 
 }
 
 func partitionParking(ctx context.Context, traces [][]planner.SourceSpan, lookup func(int, []planner.SourceSpan) ([]ParkingFootprint, error)) (ParkingPartition, error) {
+	return partitionParkingBranches(ctx, traces, nil, warnedSource{}, lookup)
+}
+
+func partitionParkingBranches(ctx context.Context, traces [][]planner.SourceSpan, branches []planner.SourceSpan, source warnedSource, lookup func(int, []planner.SourceSpan) ([]ParkingFootprint, error)) (ParkingPartition, error) {
 	var zero ParkingPartition
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
 	if len(traces) < 3 {
 		return zero, ErrUnchecked
+	}
+	roads, err := parkingBranchRoads(source.graph, source.gates, branches)
+	if err != nil {
+		return zero, err
 	}
 	nodes := make(map[parkingIndex]int64)
 	gates := make(map[int64]bool)
@@ -164,7 +182,11 @@ func partitionParking(ctx context.Context, traces [][]planner.SourceSpan, lookup
 	}
 	segments := make(map[parkingIndex]*parkingSegment)
 	var prev planner.SourceSpan
-	for i, trace := range traces {
+	all := traces
+	if len(branches) > 0 {
+		all = slices.Concat(traces, [][]planner.SourceSpan{branches})
+	}
+	for i, trace := range all {
 		if len(trace) == 0 {
 			return zero, ErrUnchecked
 		}
@@ -176,10 +198,12 @@ func partitionParking(ctx context.Context, traces [][]planner.SourceSpan, lookup
 			if !validParkingSpan(s) || !record(k, s.A, s.GateA) || !record(parkingIndex{s.WayID, s.Segment + 1}, s.B, s.GateB) {
 				return zero, ErrUnchecked
 			}
-			if (j > 0 || i > 1) && !parkingJoin(prev, s) {
-				return zero, ErrUnchecked
+			if i < len(traces) {
+				if (j > 0 || i > 1) && !parkingJoin(prev, s) {
+					return zero, ErrUnchecked
+				}
+				prev = s
 			}
-			prev = s
 			if segments[k] == nil {
 				segments[k] = &parkingSegment{cuts: []float64{0, 1}}
 			}
@@ -194,8 +218,25 @@ func partitionParking(ctx context.Context, traces [][]planner.SourceSpan, lookup
 		return zero, ErrUnchecked
 	}
 
-	spans := parkingRanges(slices.Concat(traces...))
-	result := ParkingPartition{segments: segments, drives: make([][]planner.SourceSpan, len(traces)), stops: make([][]ParkingOutline, len(traces)-2)}
+	spans := parkingRanges(slices.Concat(all...))
+	// Preserve changes inside branch ranges even when no drive visits them.
+	// Work on merged ranges so repeated occurrences share the same cuts.
+	for _, s := range spans {
+		road, ok := roads[s.WayID]
+		if !ok {
+			continue
+		}
+		seg := segments[parkingIndex{s.WayID, s.Segment}]
+		if s.Segment >= len(road) || road[s.Segment][0].seg != s.Segment+1 {
+			return zero, ErrUnchecked
+		}
+		parts := road[s.Segment]
+		k, _ := slices.BinarySearchFunc(parts, s.From, func(p areaPart, x float64) int { return cmp.Compare(p.hi, x) })
+		for ; k < len(parts) && parts[k].hi < s.To; k++ {
+			seg.cuts = append(seg.cuts, parts[k].hi)
+		}
+	}
+	result := ParkingPartition{branches: slices.Clone(branches), segments: segments, drives: make([][]planner.SourceSpan, len(traces)), stops: make([][]ParkingOutline, len(traces)-2)}
 	seen := make(map[ParkingOutline][]ParkingPart)
 	for i := range result.stops {
 		if err := ctx.Err(); err != nil {
