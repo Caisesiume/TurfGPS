@@ -130,3 +130,35 @@ func (z *ZoneReview) RecheckReserve(ctx context.Context) (int32, error) {
 	}
 	return z.reserve, nil
 }
+
+// ReserveProposal describes one unselected visit. The bound is additional
+// time for that visit alone, never a price or a change to JourneyTotal.
+type ReserveProposal struct {
+	Zone              MapZone
+	UpperBoundSeconds string
+}
+
+// ReserveProposal exposes only an independently reviewed coordinate screen.
+// Generic uncertainty and placement-only markers carry no such proof.
+func (z *ZoneReview) ReserveProposal(ctx context.Context) (*ReserveProposal, error) {
+	id, err := z.RecheckReserve(ctx)
+	if err != nil || id == 0 || z.suggested != 0 {
+		return nil, err
+	}
+	c := z.index.candidates[id].candidate
+	if c.uncertainty != (AccessUncertainty{CoordinateBorderline: true, StoppingUnverified: true}) {
+		return nil, nil
+	}
+	p := c.traversal
+	zone := z.index.terms.zones[id]
+	zone.Stop = p.site.Stop.At
+	if p.walk.RoundTrip > 0 {
+		zone.path = p.coordinate.path
+	}
+	// Target verification can span a publication change.
+	b := z.index.base
+	if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
+		return nil, reviewFailure(ctx, err)
+	}
+	return &ReserveProposal{Zone: zone, UpperBoundSeconds: journeySeconds(z.bound.duration)}, nil
+}

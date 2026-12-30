@@ -16,6 +16,12 @@ export type RouteGeometry = {
 
 type StopNotice = { zone: number; additionalZones?: number[]; notices: string[] }
 type RouteInfo = { stretch: boolean; gain?: number[]; zoneDataStale?: boolean; additionalTimeSeconds?: string; map?: RouteGeometry }
+export type ReserveProposal = {
+  zone: MapZone
+  coordinateBorderline: true
+  stoppingUnverified: true
+  upperBoundSeconds: string
+}
 export type Review = {
   token: string
   revision: number
@@ -23,6 +29,7 @@ export type Review = {
   removed: number
   suggested: number
   canUndo: boolean
+  reserve?: ReserveProposal
 }
 export type Report = { routes: StopNotice[][]; routeInfo?: RouteInfo[]; candidateLimitNotice: string; review?: Review }
 
@@ -112,6 +119,22 @@ function validWalk(value: unknown, stop: Point, target: Point): value is NonNull
       (!i || !samePoint(p, outbound[i - 1]!)))
 }
 
+function validZone(zone: unknown): zone is MapZone {
+  const hasWalk = !!zone && Object.hasOwn(zone, 'walk')
+  return exactFields(zone, 'id', 'name', 'latitude', 'longitude', 'stop', ...(hasWalk ? ['walk'] : [])) &&
+    typeof zone.name === 'string' && !!zone.name.trim() && typeof zone.id === 'number' &&
+    Number.isSafeInteger(zone.id) && zone.id > 0 && coordinates(zone) && validPoint(zone.stop) &&
+    (!hasWalk || validWalk(zone.walk, zone.stop, zone))
+}
+
+function validReserve(value: unknown): value is ReserveProposal {
+  if (!exactFields(value, 'zone', 'coordinateBorderline', 'stoppingUnverified', 'upperBoundSeconds')) return false
+  const { zone, upperBoundSeconds } = value
+  return value.coordinateBorderline === true && value.stoppingUnverified === true &&
+    validZone(zone) && zone.id <= 2147483647 && typeof upperBoundSeconds === 'string' &&
+    validSeconds(upperBoundSeconds) && !upperBoundSeconds.startsWith('-') && upperBoundSeconds !== '0'
+}
+
 type PlacementEcho = Pick<ReturnType<typeof journeyRequest>, 'locations' | 'indices'>
 
 function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho) {
@@ -137,13 +160,9 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho) 
     let previous: Point[] | undefined
     for (const id of [visit.zone, ...visit.additionalZones ?? []]) {
       const zone: unknown = zones[index++]
-      const hasWalk = !!zone && Object.hasOwn(zone, 'walk')
-      if (!exactFields(zone, 'id', 'name', 'latitude', 'longitude', 'stop', ...(hasWalk ? ['walk'] : [])) ||
-        zone.id !== id || typeof zone.name !== 'string' || !zone.name.trim() ||
-        !coordinates(zone) || !validPoint(zone.stop)) return false
-      if (stop && hasWalk !== (previous !== undefined)) return false
-      if (hasWalk) {
-        if (!validWalk(zone.walk, zone.stop, zone)) return false
+      if (!validZone(zone) || zone.id !== id) return false
+      if (stop && !!zone.walk !== (previous !== undefined)) return false
+      if (zone.walk) {
         const { outbound } = zone.walk
         if (previous && (previous.length >= outbound.length ||
           !previous.every((p, i) => samePoint(p, outbound[i]!)))) return false
@@ -158,10 +177,11 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho) 
 
 // Count members outside JSON strings so escaped duplicate keys cannot hide a
 // conflicting echo. Unlike journey data, notices and zone names may contain colons.
-function decodeServiceReport(text: string, placed: boolean) {
+function decodeServiceReport(text: string, placed: boolean, requestedReserve: boolean) {
   let members = 0
   let invalidInteger = false
   const report = JSON.parse(text, function (this: unknown, key, value: unknown, context?: { source?: string }) {
+    if (key === 'reserve' && !requestedReserve) throw new Error('Unsolicited reserve')
     if (value && typeof value === 'object' && !Array.isArray(value)) members += Object.keys(value).length
     if (typeof value === 'number' && (Array.isArray(this) || ['revision', 'removed', 'suggested', 'id', 'zone'].includes(key)) &&
       !/^\d+$/.test(context?.source ?? '')) {
@@ -174,10 +194,14 @@ function decodeServiceReport(text: string, placed: boolean) {
   return report
 }
 
-function validReview(report: Report, edit: boolean) {
+type EditMode = 'legacy' | 'reserve'
+
+function validReview(report: Report, edit?: EditMode) {
   const review = report.review
-  if (!exactFields(review, 'token', 'revision', 'routes', 'removed', 'suggested', 'canUndo')) return false
-  const { token, revision, routes, removed, suggested, canUndo } = review
+  const offered = edit === 'reserve' && !!review && Object.hasOwn(review, 'reserve')
+  if (!exactFields(review, 'token', 'revision', 'routes', 'removed', 'suggested', 'canUndo',
+    ...(offered ? ['reserve'] : []))) return false
+  const { token, revision, routes, removed, suggested, canUndo, reserve } = review
   // The final base64url digit of a 32-byte token has two zero padding bits.
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(token) ||
     !Number.isSafeInteger(revision) || !Array.isArray(routes) || !routes.length ||
@@ -185,11 +209,16 @@ function validReview(report: Report, edit: boolean) {
     ![removed, suggested].every(id => Number.isInteger(id) && id >= 0 && id <= 2147483647) ||
     canUndo !== (removed > 0) || (!canUndo && suggested !== 0)) return false
   if (edit ? revision <= 0 || routes.length !== 1 || !routes[0] : revision !== 0 || canUndo) return false
+  if (offered && (!canUndo || suggested !== 0 || !validReserve(reserve) || reserve.zone.id === removed)) return false
+  if (edit && (!exactFields(report, 'routes', 'routeInfo', 'candidateLimitNotice', 'review') ||
+    !report.routes.every(route => route.every(visit =>
+      exactFields(visit, 'zone', 'notices', ...(visit.additionalZones ? ['additionalZones'] : [])))))) return false
   return report.routeInfo?.every(info => {
     if (!info.map || info.additionalTimeSeconds === undefined) return false
+    if (edit && !exactFields(info, 'stretch', 'zoneDataStale', 'additionalTimeSeconds', 'map')) return false
     const ids = new Set(info.map.zones.map(zone => zone.id))
     return ids.size === info.map.zones.length && info.map.zones.every(zone => zone.id <= 2147483647) &&
-      !ids.has(removed) && (!suggested || ids.has(suggested))
+      !ids.has(removed) && (!suggested || ids.has(suggested)) && (!reserve || !ids.has(reserve.zone.id))
   })
 }
 
@@ -199,13 +228,14 @@ export function parse(text: string, source: 'file' | 'service' = 'file', input?:
   return readReport(text, source, request?.indices.length ? request : undefined)
 }
 
-export function parseReviewEdit(text: string, previous: RouteGeometry) {
+export function parseReviewEdit(text: string, previous: RouteGeometry, mode: EditMode = 'legacy') {
   const placed = previous.locations && { locations: previous.locations, indices: previous.placed_stop_indices! }
-  return readReport(text, 'service', placed, true)
+  return readReport(text, 'service', placed, mode)
 }
 
-function readReport(text: string, source: 'file' | 'service', placed?: PlacementEcho, edit = false) {
-  const report: Partial<Report> | null = source === 'service' ? decodeServiceReport(text, !!placed) : JSON.parse(text)
+function readReport(text: string, source: 'file' | 'service', placed?: PlacementEcho, edit?: EditMode) {
+  const report: Partial<Report> | null = source === 'service'
+    ? decodeServiceReport(text, !!placed, edit === 'reserve') : JSON.parse(text)
   if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
     (report.candidateLimitNotice !== '' && (!report.candidateLimitNotice.trim() || /\p{Number}/u.test(report.candidateLimitNotice))) ||
     !report.routes.every(route => Array.isArray(route) && route.every(validVisit)) ||

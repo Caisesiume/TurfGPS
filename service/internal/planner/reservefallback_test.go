@@ -72,6 +72,52 @@ func TestReviewReserveFallback(t *testing.T) {
 	}
 }
 
+func TestReserveProposalCheckedWalk(t *testing.T) {
+	a, _ := reserveCheckOffer(t)
+	z, id := exhaustPriced(t, NewZoneReviewWithBound(a, reserveCheckBound(t, 42*time.Second-1)))
+	if p, err := z.ReserveProposal(t.Context()); err != nil || p != nil {
+		t.Fatal("priced replacement exposed a proposal", err)
+	}
+	next, _ := rejectZone(t, z, id)
+	d := z.index.candidates[6]
+	site := d.candidate.traversal.site
+	p, err := next.ReserveProposal(t.Context())
+	if err != nil || p == nil || p.UpperBoundSeconds != "41.999999999" || p.Zone.ID != 6 ||
+		p.Zone.Point != site.Target || p.Zone.Stop != site.Stop.At || p.Zone.Name != d.candidate.zone.Name {
+		t.Fatalf("proposal %+v: %v", p, err)
+	}
+	out, back := p.Zone.Walk()
+	if len(out) < 2 || len(back) < 2 || out[0] != site.Stop.At || out[len(out)-1] != site.Target ||
+		back[0] != site.Target || back[len(back)-1] != site.Stop.At {
+		t.Fatalf("wrong traversal %v %v", out, back)
+	}
+	checkZoneReport(t, next, 95*time.Second, 1, 5)
+	for _, change := range []string{"generic uncertainty", "placement only", "different stop", "different visit"} {
+		t.Run(change, func(t *testing.T) {
+			changed := d
+			c := &changed.candidate
+			switch change {
+			case "generic uncertainty":
+				proof := *c.traversal
+				proof.coordinate = nil
+				c.traversal = &proof
+				c.uncertainty.CoordinateBorderline = false
+			case "placement only":
+				c.restricted = true
+			case "different stop":
+				c.reviewPosition.At.Latitude++
+			case "different visit":
+				c.routeIndex++
+			}
+			z.index.candidates[6] = changed
+			t.Cleanup(func() { z.index.candidates[6] = d })
+			if got, err := next.ReserveProposal(t.Context()); err != nil || got != nil {
+				t.Fatalf("unexpected proposal %+v: %v", got, err)
+			}
+		})
+	}
+}
+
 func TestReviewReserveFallbackOrder(t *testing.T) {
 	// Classify both visits independently so each has its own reviewed screen and walk.
 	a, source := reserveWithChecks(t, func(r *reviewIndex, checks *AccessChecks) {

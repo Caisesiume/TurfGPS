@@ -39,6 +39,78 @@ function reply(data: unknown, status = 200) {
 }
 afterEach(() => { vi.unstubAllGlobals() })
 
+const opted = { ...reject, requestReserve: true } as const
+const zone = { id: 8, name: 'East', ...via, stop: origin }
+const proposal = { zone, coordinateBorderline: true, stoppingUnverified: true, upperBoundSeconds: '120' }
+function offered(reserve: unknown = proposal, data = body([1, 3], 1, 2)) {
+  return { ...data, review: { ...data.review, reserve } }
+}
+
+test('only opt-in rejection negotiates a separate proposal, with unchanged request and checked route', async () => {
+  const report = initial()
+  const legacy = reply(body([1, 3], 1, 2))
+  const plain = await editReview(report, 1, reject, signal)
+  const request = reply(offered())
+  await expect(editReview(report, 1, reject, signal)).rejects.toThrow(/plan/i)
+  const next = await editReview(report, 1, opted, signal)
+  const init = legacy.mock.calls[0]![1]
+  expect(request.mock.calls[1]![1]).toEqual({
+    ...init, headers: { ...init.headers, Accept: new Headers(init.headers).get('Accept') + ', application/vnd.turfgps.reserve+json' },
+  })
+  expect(next).toEqual({ ...plain, review: { ...plain.review, reserve: proposal } })
+  expect(report).toEqual(initial())
+  reply(body([1, 3], 1, 2))
+  await expect(editReview(report, 1, opted, signal)).resolves.toEqual(plain)
+  reply(body([3], 2, 1))
+  expect((await editReview(next, 0, { ...opted, zone: 1 }, signal)).review).not.toHaveProperty('reserve')
+  const snapshot = { report, route: 1 }
+  reply(offered(proposal, body(undefined, 2)))
+  await expect(editReview(next, 0, undo, signal, snapshot)).rejects.toThrow(/plan/i)
+  const restored = reply(body(undefined, 2))
+  expect((await editReview(next, 0, undo, signal, snapshot)).review).not.toHaveProperty('reserve')
+  expect(restored.mock.calls[0]![1].headers).toEqual(init.headers)
+})
+
+test('checks reserve walks and retains exact positive nanoseconds', async () => {
+  const walk = { outbound: [origin, via], return: [via, origin] }
+  for (const upperBoundSeconds of ['0.000000001', '9223372036.854775807']) {
+    const reserve = { ...proposal, zone: { ...zone, walk }, upperBoundSeconds }
+    reply(offered(reserve))
+    expect((await editReview(initial(), 1, opted, signal)).review?.reserve).toEqual(reserve)
+  }
+})
+
+test('rejects unsolicited, contradictory or malformed reserve data', async () => {
+  expect(() => parse(JSON.stringify(offered(proposal, body())), 'service', input)).toThrow()
+  expect(() => parse(JSON.stringify({ ...body(), reserve: proposal }), 'service', input)).toThrow()
+  const data = offered()
+  const raw = JSON.stringify(data)
+  for (const text of [raw.replace('"id":8', '"id":8.0000000000000001'),
+    raw.replace('"reserve"', '"reser\\u0076e":null,"reserve"')]) {
+    vi.stubGlobal('fetch', async () => new Response(text, { headers: { 'Content-Type': 'application/json' } }))
+    await expect(editReview(initial(), 1, opted, signal)).rejects.toThrow(/plan/i)
+  }
+  for (const invalid of [
+    offered(proposal, body([1, 3], 2, 2)), { ...data, review: { ...data.review, token: 'B'.repeat(43) } },
+    offered(proposal, body([1, 4, 3], 1, 2, 4)), offered(proposal, body([1, 3], 1)),
+    { ...data, accepted: true }, { ...data, review: { ...data.review, consent: true } },
+    { ...data, routeInfo: [{ ...data.routeInfo[0], score: 1 }] },
+    { ...data, routes: [[{ ...data.routes[0]![0], reserve: proposal }, data.routes[0]![1]]] },
+    ...[null, [], {}, { ...proposal, score: 1 }, { ...proposal, accepted: true },
+      { ...proposal, stoppingUnverified: false }, { ...proposal, coordinateBorderline: 1 },
+      ...[0, '0', '-1', '+1', '01', '1e2', '1.0000000001', '9223372036.854775808', null]
+        .map(upperBoundSeconds => ({ ...proposal, upperBoundSeconds })),
+      ...[...[0, 1, 2, 3, 2147483648, '8', 8.5].map(id => ({ id })),
+        { name: ' ' }, { longitude: 181 }, { stop: { ...via, accepted: true } }, { placement: 1 },
+        { walk: { outbound: [origin, via], return: [via, destination] } },
+      ].map(change => ({ ...proposal, zone: { ...zone, ...change } })),
+    ].map(value => offered(value)),
+  ]) {
+    reply(invalid)
+    await expect(editReview(initial(), 1, opted, signal)).rejects.toThrow(/plan/i)
+  }
+})
+
 test('rejects on selected route, then sends undo for route zero and verifies the snapshot', async () => {
   const report = initial()
   const request = reply(body([4, 1, 3], 1, 2, 4))

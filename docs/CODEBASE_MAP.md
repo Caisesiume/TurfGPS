@@ -153,10 +153,13 @@ unavailable for selection. Driver placement stays separate.
 revision. It requires the exact stop and visit, matching traversal evidence
 and publication, fresh access checks and room under the absolute ceiling
 for the configured upper bound (`config.LoadReserveBound`). The bound never
-enters scoring. The current providers produce no independently uncertain
-candidate with a complete traversal proof. The HTTP review therefore
-continues to offer priced replacements only. Accepting a reserve would
-also require explicit consent and a widened time estimate.
+enters scoring. After rejection exhausts priced replacements, clients can
+add `application/vnd.turfgps.reserve+json` to the review request's existing
+`Accept` list. `ZoneReview.ReserveProposal` calls `RecheckReserve` before
+returning a reviewed borderline coordinate and its checked stop. The optional
+`review.reserve` carries the map zone, uncertainty flags and incremental
+`upperBoundSeconds`. It leaves the selection and time unchanged. Undo clears
+the proposal. Acceptance would require explicit consent and a widened estimate.
 
 **Candidate promotion (#74, #75).** `Planner.Promote` in
 `internal/planner/promotion.go` takes each route's deduplicated corridor set

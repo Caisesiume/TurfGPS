@@ -200,15 +200,24 @@ func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone, placed 
 		m.Legs[i].Shape = encodePoints(leg.Shape)
 	}
 	for i, z := range zones {
-		if z.ID <= 0 || strings.TrimSpace(z.Name) == "" || !validMapPoint(z.Point) || !validMapPoint(z.Stop) {
-			return nil, errRouteMap
+		zone, err := encodeRecommendationZone(z)
+		if err != nil {
+			return nil, err
 		}
-		m.Zones[i] = recommendationZone{ID: z.ID, Name: z.Name, wirePoint: wirePoint(z.Point), Stop: wirePoint(z.Stop)}
-		if out, back := z.Walk(); out != nil {
-			m.Zones[i].Walk = &recommendationWalk{Outbound: encodePoints(out), Return: encodePoints(back)}
-		}
+		m.Zones[i] = zone
 	}
 	return &m, nil
+}
+
+func encodeRecommendationZone(z planner.MapZone) (recommendationZone, error) {
+	if z.ID <= 0 || strings.TrimSpace(z.Name) == "" || !validMapPoint(z.Point) || !validMapPoint(z.Stop) {
+		return recommendationZone{}, errRouteMap
+	}
+	zone := recommendationZone{ID: z.ID, Name: z.Name, wirePoint: wirePoint(z.Point), Stop: wirePoint(z.Stop)}
+	if out, back := z.Walk(); out != nil {
+		zone.Walk = &recommendationWalk{Outbound: encodePoints(out), Return: encodePoints(back)}
+	}
+	return zone, nil
 }
 
 // Run the same whole-report private-access check and notice writer before
