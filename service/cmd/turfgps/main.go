@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Caisesiume/TurfGPS/service/cmd/obstacle-inventory"
 	"github.com/Caisesiume/TurfGPS/service/internal/accessstore"
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
 	"github.com/Caisesiume/TurfGPS/service/internal/httpapi"
@@ -149,8 +150,16 @@ func main() {
 		return
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "obstacle-inventory" {
+		if err := obstacleinventory.Run(os.Args[2:], os.Stdout); err != nil {
+			slog.Error("writing obstacle inventory", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	// FR-091 applies to the service, including starts without an engine.
-	// The offline load commands above do not serve journeys.
+	// The offline commands above do not serve journeys.
 	if err := config.ValidateEnforcement(os.LookupEnv); err != nil {
 		slog.Error("refusing to start", "error", err)
 		os.Exit(1)
