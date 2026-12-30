@@ -173,7 +173,7 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 		previous: &previous, removed: zoneID, suggested: suggested,
 	}
 	if suggested == 0 {
-		next.reserve, err = z.firstReserve(ctx, current, retained)
+		next.reserve, err = next.firstReserve(ctx, current, retained)
 		if err != nil {
 			return nil, PresentedAlternative{}, err
 		}

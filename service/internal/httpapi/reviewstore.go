@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -42,9 +43,10 @@ type reviewSession struct {
 }
 
 type reviewStore struct {
-	mu       sync.Mutex
-	sessions map[string]*reviewSession
-	ttl      time.Duration
+	mu                 sync.Mutex
+	sessions           map[string]*reviewSession
+	ttl                time.Duration
+	proposals, accepts uint64
 }
 
 func newReviewStore(ttl time.Duration) *reviewStore {
@@ -138,5 +140,25 @@ func (s *reviewStore) update(ctx context.Context, token string, revision int, ed
 	}
 	session.timer.Stop()
 	s.store(token, revision+1, next)
+	s.recordReserve(session.state, next)
 	return data, nil
+}
+
+// Caller holds mu after committing the winning edit. A rejection records
+// a removed zone, Undo clears history, and only acceptance is undoable
+// without a removal after a disclosed proposal.
+func (s *reviewStore) recordReserve(before, after reviewState) {
+	switch {
+	case after.disclosed != 0:
+		s.proposals++
+	case before.disclosed != 0 && len(after.routes) == 1:
+		removed, _, canUndo := after.routes[0].Change()
+		if removed != 0 || !canUndo {
+			return
+		}
+		s.accepts++
+	default:
+		return
+	}
+	slog.Info("reserve totals", "proposals", s.proposals, "accepts", s.accepts)
 }

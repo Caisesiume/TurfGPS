@@ -5,7 +5,7 @@ export type MapZone = Point & {
   id: number
   name: string
   stop: Point
-  walk?: { outbound: Point[]; return: Point[] }
+  walk?: { outbound: Point[]; return: Point[]; outbound_metres?: number; return_metres?: number }
 }
 export type RouteGeometry = {
   legs: { shape: Point[] }[]
@@ -117,7 +117,11 @@ function samePoint(a: Point, b: Point) {
 }
 
 function validWalk(value: unknown, stop: Point, target: Point): value is NonNullable<MapZone['walk']> {
-  if (!exactFields(value, 'outbound', 'return')) return false
+  if (!exactFields(value, 'outbound', 'return')) {
+    if (!exactFields(value, 'outbound', 'return', 'outbound_metres', 'return_metres')) return false
+    const metres = value.outbound_metres
+    if (typeof metres !== 'number' || !Number.isFinite(metres) || metres <= 0 || metres !== value.return_metres) return false
+  }
   const { outbound, return: back } = value
   if (!Array.isArray(outbound) || !Array.isArray(back) || outbound.length < 2 ||
     outbound.length !== back.length || !outbound.every(validPoint) || !back.every(validPoint)) return false
@@ -138,7 +142,7 @@ function reserveBound(value: unknown, proposal: boolean) {
   if (!exactFields(value, 'coordinateBorderline', 'stoppingUnverified', 'upperBoundSeconds',
     ...(proposal ? ['zone'] : []))) return
   if (value.coordinateBorderline !== true || value.stoppingUnverified !== true ||
-    (proposal && (!validZone(value.zone) || value.zone.id > 2147483647))) return
+    (proposal && (!validZone(value.zone) || value.zone.walk?.outbound_metres !== undefined || value.zone.id > 2147483647))) return
   const nanos = durationNanos(value.upperBoundSeconds)
   if (nanos !== undefined && nanos > 0n) return nanos
 }
@@ -166,12 +170,17 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho) 
   for (const visit of visits) {
     let stop: Point | undefined
     let previous: Point[] | undefined
+    let previousMetres = 0
     for (const id of [visit.zone, ...visit.additionalZones ?? []]) {
       const zone: unknown = zones[index++]
       if (!validZone(zone) || zone.id !== id) return false
       if (stop && !!zone.walk !== (previous !== undefined)) return false
       if (zone.walk) {
-        const { outbound } = zone.walk
+        const { outbound, outbound_metres: metres } = zone.walk
+        if (metres !== undefined) {
+          if (visit.reserve || metres <= previousMetres) return false
+          previousMetres = metres
+        }
         if (previous && (previous.length >= outbound.length ||
           !previous.every((p, i) => samePoint(p, outbound[i]!)))) return false
         previous = outbound

@@ -29,7 +29,8 @@ function sameDrive(a: RouteGeometry, b: RouteGeometry) {
 function zoneIdentity(zone: MapZone) {
   const coordinates = ({ latitude, longitude }: Point) => [latitude, longitude]
   return [zone.id, zone.name, coordinates(zone), coordinates(zone.stop),
-    zone.walk?.outbound.map(coordinates), zone.walk?.return.map(coordinates)]
+    zone.walk?.outbound.map(coordinates), zone.walk?.return.map(coordinates),
+    zone.walk?.outbound_metres, zone.walk?.return_metres]
 }
 
 function visits(report: Report, route: number, omit = 0) {

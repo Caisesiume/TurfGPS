@@ -93,7 +93,7 @@ func (s RecommendationSession) report(ctx context.Context, req planner.Request, 
 	placed := len(req.PlacedStops)
 	view.Show = recommendationReport(&out, header, placed)
 	if acceptsReview(header) {
-		view.Show = startReview(&out, placed, reviews, bound)
+		view.Show = startReview(&out, placed, reviews, bound, explicitlyAccepts(header, walkDistanceMedia))
 	}
 	if err := s.Planner.PresentRankedRecommendations(ctx, req, s.Choose, s.Evaluate, s.Ranking, view); err != nil {
 		return nil, err
@@ -119,11 +119,12 @@ func safeReport(out *bytes.Buffer) func(context.Context, []planner.PresentedAlte
 // must continue to receive the location-free report.
 func recommendationReport(out *bytes.Buffer, header http.Header, placed int) func(context.Context, []planner.PresentedAlternative, string) error {
 	if explicitlyAccepts(header, routeMedia) {
-		return mappedReport(out, placed)
+		return mappedReport(out, placed, explicitlyAccepts(header, walkDistanceMedia))
 	}
 	return safeReport(out)
 }
 
+const walkDistanceMedia = "application/vnd.turfgps.walk-distance+json"
 const routeMedia = "application/vnd.turfgps.route+json"
 
 func explicitlyAccepts(header http.Header, media string) bool {
@@ -146,8 +147,10 @@ type recommendationLeg struct {
 }
 
 type recommendationWalk struct {
-	Outbound []wirePoint `json:"outbound"`
-	Return   []wirePoint `json:"return"`
+	OutboundMetres float64     `json:"outbound_metres,omitempty"`
+	ReturnMetres   float64     `json:"return_metres,omitempty"`
+	Outbound       []wirePoint `json:"outbound"`
+	Return         []wirePoint `json:"return"`
 }
 
 type recommendationZone struct {
@@ -171,7 +174,7 @@ func validMapPoint(p planner.Point) bool {
 	return p.Latitude >= -90 && p.Latitude <= 90 && p.Longitude >= -180 && p.Longitude <= 180
 }
 
-func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone, placed int) (*recommendationMap, error) {
+func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone, placed int, distances bool) (*recommendationMap, error) {
 	if len(j.Legs) == 0 || len(j.Legs)+1 != len(j.Locations) {
 		return nil, errRouteMap
 	}
@@ -204,6 +207,12 @@ func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone, placed 
 		if err != nil {
 			return nil, err
 		}
+		if distances && zone.Walk != nil {
+			if metres, ok := z.OutboundMetres(); ok {
+				// Checked returns retrace every outbound span, including mapped joins.
+				zone.Walk.OutboundMetres, zone.Walk.ReturnMetres = metres, metres
+			}
+		}
 		m.Zones[i] = zone
 	}
 	return &m, nil
@@ -222,9 +231,9 @@ func encodeRecommendationZone(z planner.MapZone) (recommendationZone, error) {
 
 // Run the same whole-report private-access check and notice writer before
 // attaching geometry. Keep every notice field, including exact time strings.
-func mappedReport(out *bytes.Buffer, placed int) func(context.Context, []planner.PresentedAlternative, string) error {
+func mappedReport(out *bytes.Buffer, placed int, distances bool) func(context.Context, []planner.PresentedAlternative, string) error {
 	return func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
-		report, err := buildMappedReport(ctx, offers, notice, placed)
+		report, err := buildMappedReport(ctx, offers, notice, placed, distances)
 		if err != nil {
 			return err
 		}
@@ -232,7 +241,7 @@ func mappedReport(out *bytes.Buffer, placed int) func(context.Context, []planner
 	}
 }
 
-func buildMappedReport(ctx context.Context, offers []planner.PresentedAlternative, notice string, placed int) (map[string]any, error) {
+func buildMappedReport(ctx context.Context, offers []planner.PresentedAlternative, notice string, placed int, distances bool) (map[string]any, error) {
 	var plain bytes.Buffer
 	if err := safeReport(&plain)(ctx, offers, notice); err != nil {
 		return nil, err
@@ -256,7 +265,7 @@ func buildMappedReport(ctx context.Context, offers []planner.PresentedAlternativ
 		if !ok {
 			return nil, errRouteMap
 		}
-		route["map"], err = encodeRecommendationMap(offer.Journey, zones, placed)
+		route["map"], err = encodeRecommendationMap(offer.Journey, zones, placed, distances)
 		if err != nil {
 			return nil, err
 		}

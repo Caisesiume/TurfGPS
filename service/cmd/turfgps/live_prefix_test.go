@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -71,6 +72,11 @@ func (*prefixMap) WalkingDistances(_ context.Context, _ planner.AccessLoad, span
 
 func prefixHandler(t *testing.T, m *prefixMap) http.Handler {
 	t.Helper()
+	return prefixHandlerWithScreen(t, m, "")
+}
+
+func prefixHandlerWithScreen(t *testing.T, m *prefixMap, screen string) http.Handler {
+	t.Helper()
 	plans := reportInputsWithMap(t, m).Planner
 	t.Chdir("../../..")
 	env := liveFixtureEnv()
@@ -79,7 +85,7 @@ func prefixHandler(t *testing.T, m *prefixMap) http.Handler {
 	pinObstacles(t, env)
 	pinLiveEvidence(t, env, "TURFGPS_STOP_EVIDENCE", "stops-v3\t1\t"+clearSHA256+"\n"+
 		"7\t59.0001\t18\t1\t59\t18\tservice-walk\troadside\tfield-7\n"+
-		"8\t59.0002\t18\t1\t59\t18\tservice-walk\troadside\tfield-8\n")
+		"8\t59.0002\t18\t1\t59\t18\tservice-walk\troadside\tfield-8\n"+screen)
 	pinLiveEvidence(t, env, "TURFGPS_GROUND_SURVEY", "ground-grade-v1\t1\t"+clearSHA256+"\tEGM2008\n"+
 		"2\t59\t18\t59.0001\t18\t10\t10\tfield-7\n"+
 		"2\t59.0001\t18\t59.0002\t18\t10\t10\tfield-8\n")
@@ -108,12 +114,13 @@ const prefixSearch = `{"origin":{"latitude":59,"longitude":17.99},"destination":
 
 func TestLiveCheckedPrefixes(t *testing.T) {
 	m := &prefixMap{load: 1}
-	post := reviewPost(t, prefixHandler(t, m), 1)
+	handler := prefixHandler(t, m)
+	post := reviewPost(t, handler, 1, "application/vnd.turfgps.walk-distance+json")
 	car := planner.Point{Latitude: 59, Longitude: 18}
 	gate := planner.Point{Latitude: 59.0001, Longitude: 18}
 	garden := planner.Point{Latitude: 59.0002, Longitude: 18}
-	near := reviewZone{&reviewWalk{[]planner.Point{car, gate}, []planner.Point{gate, car}}, 7, "Gate", gate.Latitude, 18, car}
-	far := reviewZone{&reviewWalk{[]planner.Point{car, gate, garden}, []planner.Point{garden, gate, car}}, 8, "Garden", garden.Latitude, 18, car}
+	near := reviewZone{&reviewWalk{[]planner.Point{car, gate}, []planner.Point{gate, car}, 12, 12}, 7, "Gate", gate.Latitude, 18, car}
+	far := reviewZone{&reviewWalk{[]planner.Point{car, gate, garden}, []planner.Point{garden, gate, car}, 24, 24}, 8, "Garden", garden.Latitude, 18, car}
 	check := func(r liveReviewReport, price string, want ...reviewZone) {
 		t.Helper()
 		stops, info := r.Routes[0], r.RouteInfo[0]
@@ -126,6 +133,16 @@ func TestLiveCheckedPrefixes(t *testing.T) {
 		}
 	}
 	const edit = "/recommendations/review"
+	// Each response negotiates independently, even within a review session.
+	legacy := reviewPost(t, handler, 1)
+	first := post("/recommendations", prefixSearch, 200)
+	removed := legacy(edit, fmt.Sprintf(`{"token":%q,"revision":0,"route":0,"action":"reject","zone":7}`, first.Review.Token), 200)
+	legacyFar := far
+	legacyFar.Walk = &reviewWalk{Outbound: far.Walk.Outbound, Return: far.Walk.Return}
+	check(removed, "140", legacyFar)
+	restored := post(edit, fmt.Sprintf(`{"token":%q,"revision":1,"route":0,"action":"undo"}`, removed.Review.Token), 200)
+	check(restored, "164", near, far)
+
 	for _, tc := range []struct {
 		drop  int32
 		keep  reviewZone
@@ -151,6 +168,41 @@ func TestLiveCheckedPrefixes(t *testing.T) {
 	check(post("/recommendations", strings.Replace(prefixSearch, "164", `164,"max_walk_metres":23`, 1), 200), "116", near)
 	m.divergent = true
 	check(post("/recommendations", strings.Replace(prefixSearch, "164", "300", 1), 200), "116", near)
+}
+
+func TestLiveReserveWalkDistanceNegotiation(t *testing.T) {
+	m := &prefixMap{load: 1}
+	h := prefixHandlerWithScreen(t, m, "measured-m\t24\tsurvey-8\nborderline\t1\t0\t24\tsurvey-8\tvisit-8\n")
+	const distance = "application/vnd.turfgps.walk-distance+json"
+	post := reviewPost(t, h, 1, reserveMedia, distance)
+	first := post("/recommendations", prefixSearch, 200)
+	zones := first.RouteInfo[0].Map.Zones
+	if len(zones) != 1 || zones[0].ID != 7 || zones[0].Walk == nil || zones[0].Walk.OutboundMetres != 12 || zones[0].Walk.ReturnMetres != 12 {
+		t.Fatalf("priced walk missing negotiated distance: %+v", zones)
+	}
+	const path = "/recommendations/review"
+	edit := func(rev int, action string, id int) string {
+		return fmt.Sprintf(`{"token":%q,"revision":%d,"route":0,"action":%q,"zone":%d}`, first.Review.Token, rev, action, id)
+	}
+	dropped := post(path, edit(0, "reject", 7), 200)
+	var proposal struct{ Zone reviewZone }
+	car := planner.Point{Latitude: 59, Longitude: 18}
+	gate := planner.Point{Latitude: 59.0001, Longitude: 18}
+	garden := planner.Point{Latitude: 59.0002, Longitude: 18}
+	want := &reviewWalk{Outbound: []planner.Point{car, gate, garden}, Return: []planner.Point{garden, gate, car}}
+	if json.Unmarshal(dropped.Review.Reserve, &proposal) != nil || proposal.Zone.ID != 8 || !reflect.DeepEqual(proposal.Zone.Walk, want) {
+		t.Fatalf("wrong unpriced proposal: %s", dropped.Review.Reserve)
+	}
+	accept := edit(1, "accept", 8)
+	reviewPost(t, h, 1, distance)(path, accept, 400)
+	m.divergent = true
+	post(path, accept, 410)
+	m.divergent = false
+	info := post(path, accept, 200).RouteInfo[0]
+	if !reflect.DeepEqual(info.Map.Zones, []reviewZone{proposal.Zone}) || info.AdditionalTimeSeconds != "" ||
+		info.AdditionalTimeRangeSeconds == nil || info.AdditionalTimeRangeSeconds.Lower != "0" || info.AdditionalTimeRangeSeconds.Upper != "1" {
+		t.Fatalf("accepted walk changed path, distance or range: %+v", info)
+	}
 }
 
 func TestLivePrefixRevalidation(t *testing.T) {

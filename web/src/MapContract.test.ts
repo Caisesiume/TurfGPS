@@ -24,7 +24,7 @@ test('requests route JSON and never retries a private crossing as notice-only', 
   expect(request).toHaveBeenCalledTimes(1)
   const [url, init] = request.mock.calls[0]!
   expect(url).toBe(apiBaseUrl + '/recommendations')
-  expect(new Headers(init.headers).get('Accept')).toBe('application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json')
+  expect(new Headers(init.headers).get('Accept')).toBe('application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json')
 })
 
 test('keeps ordered shared walks, empty routes and notice-only fallbacks', () => {
@@ -130,4 +130,25 @@ test('only initial mapped service reports admit unambiguous review metadata', ()
     body(review).replace('"zone":7', '"zone":7.0000000000000001'),
     body(review).replaceAll('"id":5', '"id":7').replace('"zone":5', '"zone":7'),
   ]) expect(() => parse(text, 'service')).toThrow()
+})
+
+test('accepts paired checked distances only on live walks and rejects inconsistent prefixes', () => {
+  const first = { latitude: 57.1, longitude: 11 }
+  const last = { latitude: 57.2, longitude: 11 }
+  const measured = (outbound_metres: unknown, return_metres = outbound_metres) => ({ outbound_metres, return_metres })
+  function payload(fields: object) {
+    return report({ legs, zones: [
+      { ...zones[0], ...first, walk: { outbound: [origin, first], return: [first, origin], ...measured(10) } },
+      { ...zones[1], ...last, walk: { outbound: [origin, first, last], return: [last, first, origin], ...fields } },
+      zones[2],
+    ] })
+  }
+  const text = payload(measured(25.75))
+  expect(parse(text, 'service').routeInfo![0]!.map!.zones[1]!.walk).toMatchObject(measured(25.75))
+  expect(parse(text).routeInfo![0]!.map!.zones[1]!.walk).toBeUndefined()
+  for (const fields of [{ outbound_metres: 20 }, { return_metres: 20 }, measured(20, 21),
+    measured('20'), measured(null), measured(-1), measured(0), measured(9), { ...measured(20), total: 40 }]) {
+    expect(() => parse(payload(fields), 'service')).toThrow()
+  }
+  expect(() => parse(text.replaceAll('25.75', '1e999'), 'service')).toThrow()
 })

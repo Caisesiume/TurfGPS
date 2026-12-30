@@ -103,6 +103,7 @@ test('rejects unsolicited, contradictory or malformed reserve data', async () =>
       ...[...[0, 1, 2, 3, 2147483648, '8', 8.5].map(id => ({ id })),
         { name: ' ' }, { longitude: 181 }, { stop: { ...via, accepted: true } }, { placement: 1 },
         { walk: { outbound: [origin, via], return: [via, destination] } },
+        { walk: { outbound: [origin, via], return: [via, origin], outbound_metres: 20, return_metres: 20 } },
       ].map(change => ({ ...proposal, zone: { ...zone, ...change } })),
     ].map(value => offered(value)),
   ]) {
@@ -120,7 +121,7 @@ test('rejects on selected route, then sends undo for route zero and verifies the
     method: 'POST', signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
     headers: {
       'Content-Type': 'application/json',
-      Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json',
+      Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json',
     },
     body: JSON.stringify({ token, revision: 0, route: 1, action: 'reject', zone: 2 }),
   })
@@ -320,4 +321,40 @@ test('multiple accepted reserves retain their checked walks across edits and und
   const priced = await editReview(restored, 0, { ...opted, zone: 8 }, signal)
   reply(ranged([8, 3], 7, 0, false))
   expect((await editReview(priced, 0, undo, signal, { report: restored, route: 0 })).routeInfo).toEqual(next.routeInfo)
+})
+
+test('accept preserves checked distances on retained zones', async () => {
+  function measured<T extends { routeInfo: { map: { zones: object[] } }[] }>(data: T, metres: number) {
+    Object.assign(data.routeInfo[0]!.map.zones[0]!, { stop: origin, walk: {
+      outbound: [origin, via], return: [via, origin], outbound_metres: metres, return_metres: metres,
+    } })
+    return data
+  }
+  const start = parse(JSON.stringify(measured(body(), 50)), 'service', input)
+  reply(offered({ ...proposal, zone: walking }, measured(body([1, 3], 1, 2), 50)))
+  const pending = await editReview(start, 0, opted, signal)
+  reply(measured(ranged([1, 8, 3], 2), 60))
+  await expect(editReview(pending, 0, accept, signal)).rejects.toThrow()
+  reply(measured(ranged([1, 8, 3], 2), 50))
+  const accepted = await editReview(pending, 0, accept, signal)
+  expect(accepted.routeInfo![0]!.map!.zones[0]!.walk?.outbound_metres).toBe(50)
+})
+
+test('reject and Undo preserve checked distances for every unchanged zone', async () => {
+  function checked(ids: number[], revision: number, removed: number, metres: number) {
+    const data = body(ids, revision, removed)
+    Object.assign(data.routeInfo[0]!.map.zones[0]!, { stop: origin, walk: {
+      outbound: [origin, via], return: [via, origin], outbound_metres: metres, return_metres: metres,
+    } })
+    return data
+  }
+  const start = parse(JSON.stringify(checked([1, 2], 0, 0, 50)), 'service', input)
+  reply(checked([1], 1, 2, 60))
+  await expect(editReview(start, 0, reject, signal)).rejects.toThrow()
+  reply(checked([1], 1, 2, 50))
+  const next = await editReview(start, 0, reject, signal)
+  reply(checked([1, 2], 2, 0, 60))
+  await expect(editReview(next, 0, undo, signal, { report: start, route: 0 })).rejects.toThrow()
+  reply(checked([1, 2], 2, 0, 50))
+  await expect(editReview(next, 0, undo, signal, { report: start, route: 0 })).resolves.toMatchObject({ routes: start.routes })
 })

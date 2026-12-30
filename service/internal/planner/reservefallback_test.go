@@ -197,6 +197,25 @@ func TestReviewReserveFallbackErrors(t *testing.T) {
 	}
 }
 
+func TestReplaceAcceptedReserveAtCeiling(t *testing.T) {
+	a, _ := twoReserveOffer(t)
+	z, id := exhaustPriced(t, NewZoneReviewWithBound(a, reserveCheckBound(t, 42*time.Second)))
+	pending, _ := rejectZone(t, z, id)
+	first, _, err := pending.AcceptReserve(t.Context(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _ := rejectZone(t, first, 7)
+	p, err := next.ReserveProposal(t.Context())
+	if err != nil || p == nil || p.Zone.ID != 6 {
+		t.Fatal("missing replacement after releasing the outgoing bound", err)
+	}
+	_, report, err := next.AcceptReserve(t.Context(), 6)
+	if err != nil || report.JourneyUpper == nil || *report.JourneyUpper != 137*time.Second {
+		t.Fatal("replacement must consume exactly one bound", err)
+	}
+}
+
 func TestAcceptedReserveCumulativeCeiling(t *testing.T) {
 	for _, bound := range []time.Duration{36 * time.Second, 36*time.Second + 1} {
 		t.Run(bound.String(), func(t *testing.T) {

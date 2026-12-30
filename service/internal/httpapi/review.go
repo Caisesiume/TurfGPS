@@ -38,9 +38,9 @@ type wireReserve struct {
 
 // Validate every mapped route before retaining any of them. Unsupported
 // alternatives keep their indices but cannot be selected for editing.
-func startReview(out *bytes.Buffer, placed int, store *reviewStore, bound planner.ReserveBound) func(context.Context, []planner.PresentedAlternative, string) error {
+func startReview(out *bytes.Buffer, placed int, store *reviewStore, bound planner.ReserveBound, distances bool) func(context.Context, []planner.PresentedAlternative, string) error {
 	return func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
-		report, err := buildMappedReport(ctx, offers, notice, placed)
+		report, err := buildMappedReport(ctx, offers, notice, placed, distances)
 		if err != nil {
 			return err
 		}
@@ -79,10 +79,10 @@ func startReview(out *bytes.Buffer, placed int, store *reviewStore, bound planne
 }
 
 type reviewRequest struct {
-	token, action   string
-	revision, route int
-	zone            int32
-	reserve         bool
+	token, action      string
+	revision, route    int
+	zone               int32
+	reserve, distances bool
 }
 
 func parseReview(data []byte) (reviewRequest, error) {
@@ -129,7 +129,7 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 	if err != nil {
 		return reviewState{}, nil, err
 	}
-	report, err := buildMappedReport(ctx, []planner.PresentedAlternative{offer}, state.notice, state.placed)
+	report, err := buildMappedReport(ctx, []planner.PresentedAlternative{offer}, state.notice, state.placed, q.distances)
 	if err != nil {
 		return reviewState{}, nil, err
 	}
@@ -192,6 +192,7 @@ func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
 		}
 		q, err := parseReview(data)
 		// Existing map clients validate the exact review key set.
+		q.distances = explicitlyAccepts(r.Header, walkDistanceMedia)
 		q.reserve = explicitlyAccepts(r.Header, "application/vnd.turfgps.reserve+json")
 		var body []byte
 		if err == nil {
