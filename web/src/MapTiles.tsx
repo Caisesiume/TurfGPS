@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 
 type View = { centerX: number, centerY: number, scale: number, width: number, height: number }
 type Placement = { x: number, y: number, size: number }
 
 const previewMaxZoom = 16
-type ReportMissing = (path: string, missing: boolean) => void
+type Result = 'loaded' | 'failed'
+type Report = (path: string, result?: Result) => void
 
-function visibleTiles({ centerX, centerY, scale, width, height }: View, missing: Set<string>) {
+function visibleTiles({ centerX, centerY, scale, width, height }: View, results: Map<string, Result>) {
   const tiles = new Map<string, Placement[]>()
   if (![centerX, centerY, scale, width, height].every(Number.isFinite)
-    || scale <= 0 || width <= 0 || height <= 0 || centerY < 0 || centerY > 1) return tiles
+    || scale <= 0 || width <= 0 || height <= 0 || centerY < 0 || centerY > 1) return { tiles, notice: 'Map unavailable' }
 
   const left = (centerX % 1) * scale - width / 2
   const top = centerY * scale - height / 2
@@ -17,6 +18,9 @@ function visibleTiles({ centerX, centerY, scale, width, height }: View, missing:
   const zoom = Math.min(18, Math.max(0, Math.round(Math.log2(scale / 256))))
   for (let z = zoom; z >= 0; z--) {
     // Reserve room for all potential ancestors, but request only missing tiles' parents.
+    let pending = false
+    let covered = false
+    let gap = top < 0 || top + height > scale
     let budget = 32
     const parents = new Set<string>()
     for (let level = z; level >= Math.min(z, previewMaxZoom); level--) {
@@ -38,34 +42,41 @@ function visibleTiles({ centerX, centerY, scale, width, height }: View, missing:
           const copies = tiles.get(path) ?? []
           copies.push({ x: x * size - left, y: y * size - top, size })
           tiles.set(path, copies)
-          if (missing.has(path)) parents.add(`${level - 1}/${Math.floor(x / 2)}/${Math.floor(y / 2)}`)
+          // A failed child delegates its visible area to its parent.
+          const result = results.get(path)
+          if (!result) pending = true
+          else if (result === 'loaded') covered = true
+          else if (level <= previewMaxZoom) gap = true
+          else parents.add(`${level - 1}/${Math.floor(x / 2)}/${Math.floor(y / 2)}`)
         }
       }
     }
-    if (budget >= 0 && tiles.size) break
+    if (budget >= 0 && tiles.size) {
+      const notice = pending || !gap ? '' : covered ? 'Map incomplete' : 'Map unavailable'
+      return { tiles, notice }
+    }
     tiles.clear()
   }
-  return tiles
+  return { tiles, notice: 'Map unavailable' }
 }
 
-function Tile({ path, copies, report }: { path: string, copies: Placement[], report: ReportMissing }) {
+function Tile({ path, copies, report }: { path: string, copies: Placement[], report: Report }) {
   const [href, setHref] = useState<string>()
   useEffect(() => {
     const controller = new AbortController()
     let url: string | undefined
-    let missing = false
+
     function unavailable() {
       if (controller.signal.aborted) return
-      missing = true
-      report(path, true)
+      report(path, 'failed')
     }
     async function load() {
       const response = await fetch(path, {
         mode: 'same-origin', redirect: 'error', credentials: 'omit',
         referrerPolicy: 'no-referrer', signal: controller.signal,
       })
-      if (response.status === 404 || response.status === 410) return unavailable()
-      if (!response.ok || controller.signal.aborted) return
+      if (controller.signal.aborted) return
+      if (!response.ok) return unavailable()
       const blob = await response.blob()
       if (blob.type !== 'image/png') return unavailable()
       if (controller.signal.aborted) return
@@ -73,35 +84,39 @@ function Tile({ path, copies, report }: { path: string, copies: Placement[], rep
       setHref(url)
     }
     // Skip transient tiles during pan and pinch. Missing tiles leave the base visible.
-    const timer = setTimeout(() => { void load().catch(() => {}) }, 100)
+    const timer = setTimeout(() => { void load().catch(unavailable) }, 100)
     return () => {
       clearTimeout(timer)
       controller.abort()
-      if (missing) report(path, false)
+      report(path)
       if (url) URL.revokeObjectURL(url)
     }
   }, [path, report])
   return href && copies.map(({ x, y, size }, index) => (
     <image key={index} href={href} x={x} y={y} width={size} height={size}
-      onError={() => setHref(undefined)} />
+      onLoad={() => report(path, 'loaded')}
+      onError={() => { setHref(undefined); report(path, 'failed') }} />
   ))
 }
 
-export default function MapTiles(view: View) {
-  const [missing, setMissing] = useState(() => new Set<string>())
-  const report = useCallback<ReportMissing>((path, absent) => {
-    setMissing(previous => {
-      const next = new Set(previous)
-      if (absent) next.add(path)
+export default function MapTiles({ onNotice, ...view }: View & { onNotice: (notice: string) => void }) {
+  const [results, setResults] = useState(() => new Map<string, Result>())
+  const report = useCallback<Report>((path, result) => {
+    setResults(previous => {
+      if (previous.get(path) === result) return previous
+      const next = new Map(previous)
+      if (result) next.set(path, result)
       else next.delete(path)
       return next
     })
   }, [])
+  const enabled = import.meta.env.VITE_LOCAL_MAP_TILES === 'true'
+  const { tiles, notice } = enabled ? visibleTiles(view, results) : { tiles: null, notice: '' }
+  useLayoutEffect(() => { onNotice(notice) }, [notice, onNotice])
   return (
     <g aria-hidden="true" pointerEvents="none">
       <rect width={view.width} height={view.height} fill="#eef0ec" />
-      {import.meta.env.VITE_LOCAL_MAP_TILES === 'true' &&
-        Array.from(visibleTiles(view, missing))
+      {tiles && Array.from(tiles)
           .reverse() // Paint shared ancestors behind any higher-resolution siblings.
           .map(([path, copies]) => <Tile key={path} path={path} copies={copies} report={report} />)}
     </g>

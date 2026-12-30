@@ -1,11 +1,16 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import MapTiles from './MapTiles'
 import RouteMap from './RouteMap'
 
 const view = { centerX: 0, centerY: 0, scale: 1024, width: 320, height: 480 }
 function layer(props = view) {
-  return <svg><MapTiles {...props} /></svg>
+  return <Layer {...props} />
+}
+function Layer(props: typeof view) {
+  const [notice, setNotice] = useState('')
+  return <><svg><MapTiles {...props} onNotice={setNotice} /></svg><span>{notice}</span></>
 }
 
 afterEach(() => {
@@ -25,6 +30,7 @@ test.each([undefined, 'false', 'TRUE'])('only exact opt-in requests tiles (%s)',
   expect(container.querySelector('image')).toBeNull()
   vi.runAllTimers()
   expect(request).not.toHaveBeenCalled()
+  expect(screen.queryByText(/Map incomplete|Map unavailable/)).toBeNull()
 })
 
 test('wraps longitude, clips latitude and renders only local PNG blobs', async () => {
@@ -114,6 +120,9 @@ test.each([17, 18])('keeps the preview tile aligned with the selected zone and r
     expect(image).toBeTruthy()
     return image!
   })
+  for (const image of map.querySelectorAll('image')) fireEvent.load(image)
+  expect(screen.getByRole('status').textContent).toBe('')
+  expect(screen.getByRole('link', { name: /OpenStreetMap/ })).toBeTruthy()
   const paths = request.mock.calls.map(([url]) => url)
   expect(paths).toContainEqual(expect.stringMatching('^/tiles/' + zoom + '/'))
   expect(paths.length).toBeLessThanOrEqual(32)
@@ -158,4 +167,51 @@ test('bounds all fallback requests together and cancels them on unmount', async 
   expect(request.mock.calls.length).toBeLessThanOrEqual(32)
   unmount()
   for (const [, init] of request.mock.calls) expect(init.signal?.aborted).toBe(true)
+})
+
+test('reports a one-pixel gap only after load, then clears it on pan', async () => {
+  const request = localTiles(16)
+  request.mockResolvedValueOnce(new Response(null, { status: 404 }))
+  const edge = { centerX: 1 / 65536, centerY: 0.5 + 0.5 / 65536, scale: 256 * 65536, width: 2, height: 2 }
+  const { container, rerender } = render(layer(edge))
+  const tile = await waitFor(() => {
+    expect(container.querySelector('image')).toBeTruthy()
+    return container.querySelector('image')!
+  })
+  expect(screen.queryByText('Map incomplete')).toBeNull()
+  fireEvent.load(tile)
+  expect(screen.getByText('Map incomplete')).toBeTruthy()
+  rerender(layer({ ...edge, centerX: edge.centerX + 1 / edge.scale }))
+  expect(screen.queryByText('Map incomplete')).toBeNull()
+  fireEvent.error(tile)
+  expect(screen.getByText('Map unavailable')).toBeTruthy()
+})
+
+test('ignores a stale failure after panning away and back to the same tile', async () => {
+  const request = localTiles(16)
+  let rejectStale!: (error: Error) => void
+  request.mockImplementationOnce(() => new Promise<Response>((_, reject) => { rejectStale = reject }))
+  const first = { centerX: 0.5 + 0.5 / 65536, centerY: 0.5 + 0.5 / 65536, scale: 256 * 65536, width: 2, height: 2 }
+  const { container, rerender } = render(layer(first))
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+  rerender(layer({ ...first, centerX: 0.25 }))
+  rerender(layer(first))
+  await waitFor(() => expect(container.querySelector('image')).toBeTruthy())
+  fireEvent.load(container.querySelector('image')!)
+  await act(async () => { rejectStale(Error('offline')) })
+  expect(screen.queryByText(/Map incomplete|Map unavailable/)).toBeNull()
+})
+
+test('keeps credits and reports unavailable after failed requests and fallback', async () => {
+  vi.stubEnv('VITE_LOCAL_MAP_TILES', 'true')
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValue(new Response(null, { status: 503 })))
+  const locations = [quay(0.4, 0.55), quay(0.6, 0.45)]
+  const journey = { locations, legs: [{ shape: locations, warned: false }], zone_data_stale: false }
+  render(<RouteMap journey={journey} />)
+  const status = screen.getByRole('status')
+  expect(status.textContent).toBe('')
+  await waitFor(() => expect(status.textContent).toBe('Map unavailable'))
+  expect(screen.getByRole('link', { name: /OpenStreetMap/ })).toBeTruthy()
+  expect(screen.getByLabelText('Leg 1')).toBeTruthy()
 })

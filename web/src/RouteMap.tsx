@@ -203,6 +203,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
     restoreZone.current = null
     if (id !== null && document.activeElement === document.body) zoneButtons.current.get(id)?.focus()
   })
+  const [tileNotice, setTileNotice] = useState('')
   const [size, setSize] = useState({ width: 320, height: 280 })
   const { width, height } = size
   useLayoutEffect(() => {
@@ -477,7 +478,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
           }}
         >
           {crossings.length > 0 && <defs><PrivateRoadPaint id={paintId} /></defs>}
-          {tiled && <MapTiles centerX={base.x + view.x / world} centerY={base.y + view.y / world}
+          {tiled && <MapTiles onNotice={setTileNotice} centerX={base.x + view.x / world} centerY={base.y + view.y / world}
             scale={world * view.scale} width={width} height={height} />}
           <g fill="#475569" transform="translate(18,19)">
             <text textAnchor="middle" fontSize="12" fontWeight="bold">N</text>
@@ -591,7 +592,12 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
             <button type="button" className="block size-11" aria-label="Zoom out" onClick={() => zoom(0.5)}>−</button>
           </div>
         </div>
-        {tiled && <a className="absolute bottom-0 right-0 bg-white/90 px-1 text-[10px]" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>}
+        {import.meta.env.VITE_LOCAL_MAP_TILES === 'true' && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap-reverse justify-end text-[10px]">
+            <span role="status" className="mr-auto bg-white/90 px-1 font-semibold empty:hidden">{tiled ? tileNotice : 'Map unavailable'}</span>
+            {tiled && <a className="pointer-events-auto bg-white/90 px-1" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>}
+          </div>
+        )}
       </div>
       {markers.some(m => m.overflow) && (
         <div className="flex shrink-0 gap-2 overflow-x-auto bg-white px-2">

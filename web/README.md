@@ -42,4 +42,6 @@ For the [local Göteborg preview](../tools/map-preview/README.md), build the bac
 
 To enable street tiles, set `VITE_LOCAL_MAP_TILES=true` at build time and self-host XYZ tiles as `image/png` at `/tiles/{z}/{x}/{y}.png` on the app’s origin. Keep the [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) attribution visible and include any additional credits your tiles require.
 
-[MapTiles.tsx](src/MapTiles.tsx) rejects redirects and uses no live third-party tile service. With tiles disabled (the default) or missing, the supplied route and markers remain visible on a plain background.
+[MapTiles.tsx](src/MapTiles.tsx) rejects redirects and uses no live third-party tile service. The default plain map shows the route and markers without a coverage warning. With tiles enabled, the attribution row shows **Map incomplete** for visible gaps or **Map unavailable** if no background loaded. The route and markers remain usable.
+
+The notice waits for visible images and their fallbacks to settle. At zoom 17 or 18 a loaded parent down to zoom 16 counts as coverage. This checks only whether the visible tiles display. The zoom 13–16 city sample cannot establish regional coverage, feature completeness or route safety.
