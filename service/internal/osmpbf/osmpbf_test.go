@@ -3,11 +3,15 @@ package osmpbf
 import (
 	"bytes"
 	"compress/zlib"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"slices"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -271,6 +275,34 @@ func TestAFileThatCannotBeReadWholeIsRefused(t *testing.T) {
 		if err := Read(bytes.NewReader(file), &collect{}); err == nil {
 			t.Errorf("%s was read without an error", name)
 		}
+	}
+}
+
+func TestOnlyCleanEOFBetweenBlocksEndsTheRead(t *testing.T) {
+	t.Parallel()
+
+	// Göteborg's OSMHeader ends at byte offset 76. The next length ends
+	// at 80 and the BlobHeader at 93, just before the first Blob byte.
+	file, err := os.ReadFile("../valhalla/testdata/goteborg-inom-vallgraven.osm.pbf")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Read(bytes.NewReader(file[:76]), &collect{}); err != nil {
+		t.Fatalf("clean block boundary: %v", err)
+	}
+
+	for end := 77; end <= 94; end++ {
+		sum := sha256.New()
+		if err := Read(io.TeeReader(bytes.NewReader(file[:end]), sum), &collect{}); err == nil {
+			t.Errorf("accepted %d bytes with SHA-256 %x", end, sum.Sum(nil))
+		}
+	}
+
+	wrapped := fmt.Errorf("source failed: %w", io.EOF)
+	r := io.MultiReader(bytes.NewReader(file[:78]), iotest.ErrReader(wrapped))
+	if err := Read(r, &collect{}); !errors.Is(err, wrapped) {
+		t.Errorf("partial length: got %v, want the source error", err)
 	}
 }
 

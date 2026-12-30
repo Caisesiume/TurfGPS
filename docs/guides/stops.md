@@ -115,11 +115,10 @@ Retain the source references and completeness review for audit.
 
 ### Prepare an offline source inventory
 
-From the repository root, use a local, unchanged copy of the unfiltered
-extract and a fresh output path. With the Go toolchain installed, run
+Use a local, unchanged copy of the unfiltered extract and a fresh output
+path. Run the command in `service/` (see Architecture.md § D8).
 
 ```sh
-cd service
 GOPROXY=off go run ./cmd/obstacle-inventory ./map.osm.pbf > candidates.jsonl
 ```
 

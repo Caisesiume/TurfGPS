@@ -112,7 +112,8 @@ func Read(r io.Reader, h Handler) error {
 
 	for n := 0; ; n++ {
 		typ, data, err := readBlob(r)
-		if errors.Is(err, io.EOF) {
+		// A wrapped EOF means the block was truncated.
+		if err == io.EOF {
 			if !sawHeader {
 				return errors.New("the file holds no OSMHeader block")
 			}
@@ -159,7 +160,7 @@ func Read(r io.Reader, h Handler) error {
 func readBlob(r io.Reader) (string, []byte, error) {
 	var size [4]byte
 	if _, err := io.ReadFull(r, size[:]); err != nil {
-		if errors.Is(err, io.EOF) {
+		if err == io.EOF {
 			return "", nil, io.EOF
 		}
 

@@ -27,7 +27,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	out := bufio.NewWriter(os.Stdout)
 	if err := inventory(f, out, *limit); err != nil {
 		log.Fatal(err)
