@@ -209,17 +209,20 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
     const tap = screen(at)
     let nearest = Infinity
     let snapped: Point | undefined
-    for (const [i, { point, stop }] of pins.entries()) {
+    for (const [i, { stop }] of pins.entries()) {
       const centre = screen(stop)
       const dx = Math.abs(tap.x - centre.x), dy = Math.abs(tap.y - centre.y)
       const distance = Math.hypot(dx, dy)
-      const dot = (point.x !== stop.x || point.y !== stop.y) && distance <= 6.5
-      // Include the white outline and follow the badge's rounded corners.
-      const badge = i === active && Math.hypot(Math.max(0, dx - 15), Math.max(0, dy - 6)) <= 8
-      if ((dot || badge) && distance < nearest) {
+      if (distance <= 6.5 && distance < nearest) {
         nearest = distance
         snapped = zones[i]!.stop
       }
+    }
+    // The badge can move away from its dot. Its rounded outline still
+    // picks the checked stop, never the coordinates beneath the label.
+    if (!snapped && stopLabel && active !== undefined &&
+        Math.hypot(Math.max(0, Math.abs(tap.x - stopLabel.x) - 15), Math.max(0, Math.abs(tap.y - stopLabel.y) - 6)) <= 8) {
+      snapped = zones[active]!.stop
     }
     const point = snapped ?? unproject(at)
     if (Math.abs(point.latitude) <= 90) onPick?.(point)
@@ -256,17 +259,25 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   const gatePoints = gates.filter(g => g !== null)
   const occupied: XY[] = [...gatePoints]
   const privatePaths = crossings.filter(c => !c.gate).map(c => c.path)
-  const carStops = pins.flatMap(({ point, stop }) =>
-    point.x === stop.x && point.y === stop.y ? [] : [screen(stop)])
-  const stopLabel = focus && screen(focus.stop)
-  function clearOfStopSymbols(p: XY, halfWidth: number, halfHeight: number) {
-    return (!stopLabel || Math.abs(stopLabel.x - p.x) > halfWidth + 24 || Math.abs(stopLabel.y - p.y) > halfHeight + 15) &&
-      carStops.every(q => Math.abs(q.x - p.x) > halfWidth + 8 || Math.abs(q.y - p.y) > halfHeight + 8)
-  }
-  // The fit and zoom buttons occupy the upper right 52 × 153 pixels.
-  // Keep the entire hit target clear, including after a collision offset.
+  const anchors = pins.map(pin => screen(pin.point))
+  const carStops = pins.map(pin => screen(pin.stop))
+  const clearOfAnchors = (p: XY, halfWidth: number, halfHeight: number) =>
+    anchors.every(q => Math.abs(q.x - p.x) > halfWidth + 5 || Math.abs(q.y - p.y) > halfHeight + 5)
+  const stopPoint = focus && screen(focus.stop)
   const clearOfControls = (p: XY, halfWidth: number, halfHeight: number) =>
     p.x + halfWidth <= width - 52 || p.y - halfHeight >= 153
+  const offsets = [[0, -30], [0, 30], [-40, 0], [40, 0], [-40, -30], [40, 30], [-40, 30], [40, -30]] as const
+  const stopLabel = stopPoint && (clearOfAnchors(stopPoint, 23, 14) ? stopPoint :
+    offsets.map(([dx, dy]) => ({ x: stopPoint.x + dx, y: stopPoint.y + dy }))
+      .find(p => p.x >= 24 && p.x <= width - 24 && p.y >= 15 && p.y <= height - 15 &&
+        clearOfControls(p, 24, 15) && clearOfAnchors(p, 23, 14) &&
+        [...carStops, ...gatePoints].every(q => Math.abs(q.x - p.x) > 32 || Math.abs(q.y - p.y) > 23) &&
+        clearOfPaths(p, privatePaths, 27, 18)))
+  function clearOfStopSymbols(p: XY, halfWidth: number, halfHeight: number) {
+    return clearOfAnchors(p, halfWidth, halfHeight) &&
+      (!stopLabel || Math.abs(stopLabel.x - p.x) > halfWidth + 24 || Math.abs(stopLabel.y - p.y) > halfHeight + 15) &&
+      carStops.every(q => Math.abs(q.x - p.x) > halfWidth + 8 || Math.abs(q.y - p.y) > halfHeight + 8)
+  }
   // Keep labels outside the point symbols, even for a return to the start.
   const labels = stops.filter(stop => stop.ordinal === undefined).map(stop => {
     const { x, y } = screen(stop)
@@ -287,40 +298,37 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   // Keep the stop at its real position and offset nearby zone numbers.
   // A leader ties each displaced number back to its exact position.
   if (stopLabel) occupied.push(stopLabel)
-  const clearOfStops = (p: XY) => carStops.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29)
+  const clearOfStops = (p: XY) => carStops.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29) &&
+    anchors.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29)
   const bottomEdge = height - (tiled ? 38 : 22)
   const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= bottomEdge &&
     clearOfControls(p, 22, 22)
   const onScreen = (p: XY) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height
   const reserved = occupied.length
-  const markers = pins.map(({ point }) => {
-    const anchor = screen(point)
+  const markers = anchors.map(anchor => {
     const free = (p: XY) => visible(p) && clearOfStops(p) && occupied.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 44)
     let pos = anchor
     let crowded = false
     if (onScreen(anchor)) {
       // Try the closest ring first. The wider rings need more angles
       // to find gaps between numbers sharing the same stop.
-      for (let ring = 1; ring <= 4 && !free(pos); ring++) {
-        const samples = 8 * ring
+      for (let ring = 0; ring <= 4 && !free(pos); ring++) {
+        const samples = 8 * Math.max(1, ring)
+        const radius = ring === 0 ? 34 : 46 * ring
         for (let i = 0; i < samples; i++) {
           const angle = i * 2 * Math.PI / samples
-          pos = { x: anchor.x + 46 * ring * Math.cos(angle), y: anchor.y + 46 * ring * Math.sin(angle) }
+          pos = { x: anchor.x + radius * Math.cos(angle), y: anchor.y + radius * Math.sin(angle) }
           if (free(pos)) break
         }
       }
-      if (!free(pos)) {
-        pos = { x: Math.max(22, Math.min(width - 22, anchor.x)), y: Math.max(22, Math.min(bottomEdge, anchor.y)) }
-        if (!visible(pos)) pos.x = width - 74
-        crowded = true
-      }
+      crowded = !free(pos)
     }
-    occupied.push(pos)
-    return { anchor, pos, crowded }
+    if (!crowded && onScreen(anchor)) occupied.push(pos)
+    return { anchor, pos, overflow: crowded }
   })
   // When local offsets run out, place the visible set together. A 44px
   // grid preserves individual tap targets even for a shared stop.
-  const crowded = markers.some(m => m.crowded)
+  const crowded = markers.some(m => m.overflow)
   if (crowded) {
     const fixed = occupied.slice(0, reserved)
     const cells: (XY & { onDrive: boolean })[] = []
@@ -334,16 +342,16 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
     const shown = markers.filter(m => onScreen(m.anchor))
     if (cells.length >= shown.length) {
       for (const marker of shown) {
-        const distance = (p: XY) => Math.hypot(marker.anchor.x - p.x, marker.anchor.y - p.y)
-        const best = cells.reduce((a, b) => {
-          if (a.onDrive !== b.onDrive) return a.onDrive ? b : a
-          return distance(a) <= distance(b) ? a : b
-        })
+        // Prefer a clear cell within one grid step of the closest one.
+        const score = (p: typeof cells[number]) =>
+          Math.hypot(marker.anchor.x - p.x, marker.anchor.y - p.y) + (p.onDrive ? 44 : 0)
+        const best = cells.reduce((a, b) => score(a) <= score(b) ? a : b)
         marker.pos = best
+        marker.overflow = false
         cells.splice(cells.indexOf(best), 1)
       }
       occupied.length = reserved
-      for (const marker of markers) occupied.push(marker.pos)
+      for (const marker of shown) occupied.push(marker.pos)
     }
   }
   // Keep the planner's symbols in place. Only the callout moves when
@@ -364,7 +372,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
         const distance = Math.hypot(anchor.x - x, anchor.y - y)
         if (!clearOfControls(p, 48, 22)) continue
         const overlaps = (q: XY, dx: number, dy: number) => Math.abs(q.x - x) < dx && Math.abs(q.y - y) < dy
-        if (!clearOfStopSymbols(p, 48, 16) || markers.some(m => overlaps(m.pos, 70, 44)) ||
+        if (!clearOfStopSymbols(p, 48, 16) || markers.some(m => !m.overflow && overlaps(m.pos, 70, 44)) ||
             callouts.some(c => overlaps(c.pos, 96, 44))) continue
         const score = distance +
           (overlaps(anchor, 54, 25) || labels.some(l => l.label && overlaps(l.label, 74, 30)) ? 500 : 0)
@@ -385,7 +393,8 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   // Reserve the numbers first. Names may use the remaining clear space,
   // without moving the route, obscuring a stop or covering a bend.
   const captions: (XY & { half: number; index: number })[] = []
-  for (const [index, { pos }] of markers.entries()) {
+  for (const [index, { pos, overflow }] of markers.entries()) {
+    if (overflow) continue
     if (crowded && index !== active) continue
     if (active !== undefined && index !== active) continue
     if (pos.x < 0 || pos.x > width || pos.y < 0 || pos.y > height) continue
@@ -484,10 +493,8 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
             <polyline key={i} aria-label={'Private stretch ' + (i + 1)} points={points(path)}
               fill="none" stroke={privateColour} strokeWidth="6" strokeLinejoin="round" strokeLinecap="round" />
           ))}
-          {markers.map(({ anchor, pos }, i) => <g key={i}>
-            <line x1={anchor.x} x2={pos.x} y1={anchor.y} y2={pos.y} stroke="#112337" strokeOpacity={crowded ? 0.4 : 1} strokeWidth="1.5" />
-            <circle cx={anchor.x} cy={anchor.y} r="3" fill="#112337" />
-          </g>)}
+          {stopPoint && stopLabel && stopPoint !== stopLabel &&
+            <line x1={stopPoint.x} y1={stopPoint.y} x2={stopLabel.x} y2={stopLabel.y} stroke="#112337" strokeWidth="1.5" />}
           {carStops.map((at, i) => (
             <circle key={i} cx={at.x} cy={at.y} r="5" stroke="#112337" strokeWidth="3" fill="white" />
           ))}
@@ -513,6 +520,10 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
               <text fill="white" textAnchor="middle" y="4" fontSize="12" fontWeight="bold">Stop</text>
             </g>
           )}
+          {markers.map(({ anchor, pos, overflow }, i) => <g key={i}>
+            {!overflow && <line x1={anchor.x} x2={pos.x} y1={anchor.y} y2={pos.y} stroke="#112337" strokeOpacity={crowded && i !== active ? 0.5 : 1} strokeWidth="1.5" />}
+            <circle data-zone-id={zones[i]!.id} cx={anchor.x} cy={anchor.y} r="3" fill="#007664" stroke="white" strokeWidth="1.5" />
+          </g>)}
           {onPick && <path transform={'translate(' + width / 2 + ',' + height / 2 + ')'}
             className="hidden group-focus-visible:block" d="M-12 0H-4M4 0H12M0 -12V-4M0 4V12"
             stroke="#9a3412" strokeWidth="2" />}
@@ -527,11 +538,14 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
             : <span key={label} role="img" aria-label={ordinal === undefined ? 'Stop preview' : label}
                 style={style} className={classes + ' pointer-events-none'}>{badge}</span>
         })}
-        {markers.map(({ pos }, i) => (
+        {markers.map(({ anchor, pos, overflow }, i) => !overflow && (
           <button type="button" key={i} {...touch}
             onClick={() => onPick ? onPick(zones[i]!.stop) : onZone?.(i)} aria-pressed={active === i}
             aria-label={'Zone ' + (i + 1) + ', ' + zones[i]!.name}
-            style={{ left: pos.x, top: pos.y }}
+            onFocus={() => {
+              if (!onScreen(anchor)) move({ ...pins[i]!.point, scale: view.scale })
+            }}
+            style={{ left: onScreen(anchor) ? pos.x : -44, top: onScreen(anchor) ? pos.y : -44 }}
             className="group absolute grid size-11 touch-none -translate-1/2 place-items-center rounded-full aria-pressed:z-10">
             <span className={'grid place-items-center rounded-full bg-[#007664] font-bold text-white shadow-[0_2px_7px_#092b3c70] ring-white group-aria-pressed:size-10 group-aria-pressed:bg-[#112337] ' +
               (crowded ? 'size-7 text-sm ring-2' : 'size-9 text-[17px] ring-[3px]')}>
@@ -560,6 +574,17 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
         </div>
         {tiled && <a className="absolute bottom-0 right-0 bg-white/90 px-1 text-[10px]" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>}
       </div>
+      {markers.some(m => m.overflow) && (
+        <div className="flex shrink-0 gap-2 overflow-x-auto bg-white px-2">
+          {markers.map(({ overflow }, i) => overflow && (
+            <button type="button" key={i} aria-pressed={active === i}
+              className="min-h-11 shrink-0 px-2 font-semibold text-[#007664] underline aria-pressed:text-[#112337]"
+              onClick={() => onPick ? onPick(zones[i]!.stop) : onZone?.(i)}>
+              Zone {i + 1}, {zones[i]!.name}
+            </button>
+          ))}
+        </div>
+      )}
       {outside.length > 0 && onPlaced && !onPick && (
         <div className="flex shrink-0 gap-2 overflow-x-auto bg-white px-2">
           {outside.map(({ label, ordinal }) => (

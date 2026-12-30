@@ -255,6 +255,80 @@ test('a loop returning past the start keeps its car stop clear of endpoint label
   expect(Math.abs(left! - x!) > 31 || Math.abs(top! - y!) > 17).toBe(true)
 })
 
+test('shared targets stay above the car, clear of the Stop badge and individually selectable', () => {
+  const stop = { latitude: 0, longitude: 0.005 }
+  const shape = [{ ...stop, longitude: 0 }, stop, { ...stop, longitude: 0.01 }]
+  const drive = { locations: [shape[0]!, shape[2]!], zone_data_stale: false, legs: [{ shape, warned: false }] }
+  const zones = [stop, stop, { ...stop, latitude: 0.00001 }].map((point, id) => ({
+    ...point, id, name: 'Quay', stop,
+  }))
+  const review = vi.fn(), pick = vi.fn()
+  const props = { journey: drive, zones, active: 0, onZone: review }
+  const { rerender } = render(<RouteMap {...props} />)
+  fireEvent.click(screen.getByLabelText('Fit route'))
+  const map = screen.getByRole('img', { name: /Driving route/ })
+  const [x, y] = points('Leg 1')[1]!
+  const car = map.querySelector(`circle[r="5"][cx="${x}"][cy="${y}"]`)!
+  const badge = screen.getByText('Stop').parentElement!.getAttribute('transform')!
+  const [left, top] = badge.slice(10, -1).split(',').map(Number)
+  expect(Math.abs(left! - x!) >= 28 || Math.abs(top! - y!) >= 19).toBe(true)
+  const buttons = screen.getAllByRole('button', { name: /^Zone / })
+  expect(buttons).toHaveLength(3)
+  for (const [i, button] of buttons.entries()) {
+    const anchor = map.querySelector(`circle[data-zone-id="${i}"]`)!
+    expect(car.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(Number(anchor.getAttribute('cx'))).toBeCloseTo(x!)
+    expect(Number(anchor.getAttribute('cy'))).toBeCloseTo(y! - (i === 2 ? 0.196 : 0))
+    const leader = anchor.previousElementSibling!
+    expect(leader.getAttribute('x1')).toBe(anchor.getAttribute('cx'))
+    expect(leader.getAttribute('y1')).toBe(anchor.getAttribute('cy'))
+    expect(Number(leader.getAttribute('x2'))).toBe(parseFloat(button.style.left))
+    expect(Number(leader.getAttribute('y2'))).toBe(parseFloat(button.style.top))
+    const distance = Math.hypot(parseFloat(button.style.left) - x!, parseFloat(button.style.top) - y!)
+    expect(distance).toBeGreaterThanOrEqual(29)
+    expect(distance).toBeLessThan(47)
+    fireEvent.click(button)
+    expect(review).toHaveBeenLastCalledWith(i)
+  }
+  rerender(<RouteMap {...props} onPick={pick} />)
+  for (const button of buttons) fireEvent.click(button)
+  expect(pick.mock.calls).toEqual([[stop], [stop], [stop]])
+  const tap = { pointerId: 1, clientX: left!, clientY: top! }
+  fireEvent.pointerDown(map, tap)
+  fireEvent.pointerUp(map, tap)
+  expect(pick).toHaveBeenNthCalledWith(4, stop)
+})
+
+test('a full map keeps every coincident target selectable without stacking buttons', () => {
+  const stop = { latitude: 0, longitude: 0.005 }
+  const shape = [{ ...stop, longitude: 0 }, { ...stop, longitude: 0.01 }]
+  const drive = { locations: shape, zone_data_stale: false, legs: [{ shape, warned: false }] }
+  const zones = Array.from({ length: 60 }, (_, id) => ({
+    id, name: 'Pier', ...stop, stop: { ...stop, latitude: id * 0.000001 },
+  }))
+  const review = vi.fn(), pick = vi.fn()
+  const props = { journey: drive, zones, onZone: review }
+  const { rerender } = render(<RouteMap {...props} />)
+  const buttons = screen.getAllByRole('button', { name: /^Zone / })
+  expect(buttons).toHaveLength(zones.length)
+  const placed = buttons.filter(button => button.style.left)
+  expect(placed.length).toBeGreaterThan(0)
+  expect(placed.length).toBeLessThan(zones.length)
+  for (const [i, button] of placed.entries()) {
+    const x = parseFloat(button.style.left), y = parseFloat(button.style.top)
+    expect(Math.hypot(x - 160, y - 140)).toBeGreaterThanOrEqual(29)
+    for (const other of placed.slice(0, i)) {
+      expect(Math.hypot(x - parseFloat(other.style.left), y - parseFloat(other.style.top))).toBeGreaterThanOrEqual(44)
+    }
+  }
+  const last = screen.getByRole('button', { name: 'Zone 60, Pier' })
+  fireEvent.click(last)
+  expect(review).toHaveBeenCalledWith(59)
+  rerender(<RouteMap {...props} onPick={pick} />)
+  fireEvent.click(last)
+  expect(pick).toHaveBeenCalledWith(zones[59]!.stop)
+})
+
 test('a nearby zone cannot cover its separate car stop on the overview', () => {
   const stop = { latitude: 0, longitude: 0.005 }
   const shape = [{ ...stop, longitude: 0 }, stop, { ...stop, longitude: 0.01 }]
@@ -453,6 +527,13 @@ test('Fit route follows panel and rotation resizes until manual movement or a ne
     press('Fit route')
     rerender(<RouteMap journey={drive} zones={zones} active={1} />)
     expect(points('Leg 1')[0]![1]).toBeGreaterThan(224)
+    const first = screen.getByRole('button', { name: 'Zone 1, 0' })
+    act(() => first.focus())
+    expect(document.activeElement).toBe(first)
+    const anchor = screen.getByRole('img', { name: /Driving route/ }).querySelector('circle[data-zone-id="0"]')!
+    expect(Number(anchor.getAttribute('cy'))).toBeCloseTo(112)
+    expect(parseFloat(first.style.top)).toBeGreaterThanOrEqual(22)
+    expect(parseFloat(first.style.top)).toBeLessThanOrEqual(202)
   } finally {
     vi.unstubAllGlobals()
   }
