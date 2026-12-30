@@ -154,6 +154,42 @@ Check the original extract for these, clipping, ring closure, holes and
 actual connectivity. The inventory never establishes coverage, clearance
 or a crossing decision. Keep it separate from reviewed publication files.
 
+#### Trace regional gaps
+
+Add `-regional-gaps` to either inventory or linked audit commands. For example,
+from `service/` run
+
+```sh
+GOPROXY=off go run ./cmd/turfgps obstacle-inventory -regional-gaps -expected-sha256 "$PBF_SHA256" ./map.osm.pbf > regional.jsonl
+```
+
+A fourth digest-checked pass emits one `regional_gap` per observed path
+before the usual `missing` rows. Read `target_kind` and `target_id` with
+the candidate `parent`, relation member `role` and optional `via_way`.
+For example, a missing inner way points directly to its multipolygon.
+A missing node on that way points to the same parent via the way ID.
+Shared ways retain each parent. A present nested relation remains
+`nested_relation_unresolved`, while an absent one is `missing`. Other
+reasons include `too_few_nodes`, `no_members` and `conflicting_tags`.
+
+The summary counts path occurrences in `regional_gaps`, including repeats.
+`distinct_missing` counts absent typed IDs once, using `shared` for IDs
+with parents in several classes. Sum these buckets to reconcile with
+the usual missing rows. Parent classes describe tag evidence only.
+Water-related candidates take precedence over other obstacle tags
+(barriers, railways, cliffs and selected man-made features), then
+`context` (level, crossing or ford). The first matching key alphabetically
+within that class supplies the example. Conflicting relations use
+`conflict` without choosing a tag. Inspect the value and relation type,
+including negative tags and routes. A tag cannot prove a physical obstacle
+or establish whether the gap affects a particular reviewed span.
+
+The report retains one class per missing ID and independently limits
+direct relation-to-way memberships, counting repeats, to `-max-refs`.
+Clipping can explain missing references but cannot be inferred from them.
+Check ring geometry, omitted features and nested dependencies separately.
+Even zero gaps or matching links leave regional `coverage` at `unknown`.
+
 ### Write obstacles-v1
 
 This synthetic TSV uses literal tabs. Way 73 crosses the stream on the
