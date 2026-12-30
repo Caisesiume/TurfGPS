@@ -297,6 +297,8 @@ test('shared targets stay above the car, clear of the Stop badge and individuall
     expect(distance).toBeLessThan(47)
     fireEvent.click(button)
     expect(review).toHaveBeenLastCalledWith(i)
+    // Reselecting the active pin refocuses the map. Keep measuring the fitted route.
+    fireEvent.click(screen.getByLabelText('Fit route'))
   }
   rerender(<RouteMap {...props} onPick={pick} />)
   for (const button of buttons) fireEvent.click(button)
@@ -348,6 +350,14 @@ test('a full map keeps every coincident target selectable without stacking butto
   const { rerender } = render(<RouteMap {...props} />)
   const buttons = screen.getAllByRole('button', { name: /^Zone / })
   expect(buttons).toHaveLength(zones.length)
+  // jsdom has no layout. Check the 44px Tailwind targets in both placements.
+  for (const button of buttons) {
+    if (button.style.left) expect(button.classList.contains('size-11')).toBe(true)
+    else {
+      expect(button.classList.contains('min-h-11')).toBe(true)
+      expect(button.classList.contains('shrink-0')).toBe(true)
+    }
+  }
   const placed = buttons.filter(button => button.style.left)
   expect(placed.length).toBeGreaterThan(0)
   expect(placed.length).toBeLessThan(zones.length)

@@ -253,6 +253,14 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
   const automatic = detail && detail.scale > overview.scale ? detail : overview
   const view = current?.view === 'overview' ? overview : current?.view ?? automatic
   const move = (next: View | 'overview') => setCamera({ journey, view: next, zone: active })
+  function selectZone(index: number) {
+    if (onPick) return onPick(zones[index]!.stop)
+    if (!onZone) return
+    // Reselecting the current zone leaves the active index unchanged.
+    if (index === active) setCamera(undefined)
+    onZone(index)
+  }
+
   function screen(p: XY) {
     return { x: width / 2 + (p.x - view.x) * view.scale, y: height / 2 + (p.y - view.y) * view.scale }
   }
@@ -604,7 +612,7 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
         })}
         {markers.map(({ anchor, pos, overflow }, i) => !overflow && (
           <button type="button" key={zones[i]!.id} ref={zoneButton(zones[i]!.id)} {...touch}
-            onClick={() => onPick ? onPick(zones[i]!.stop) : onZone?.(i)} aria-pressed={active === i}
+            onClick={() => selectZone(i)} aria-pressed={active === i}
             aria-label={'Zone ' + (i + 1) + ', ' + zones[i]!.name}
             onFocus={() => {
               if (!onScreen(anchor)) move({ ...pins[i]!.point, scale: view.scale })
@@ -649,7 +657,7 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
           {markers.map(({ overflow }, i) => overflow && (
             <button type="button" key={zones[i]!.id} ref={zoneButton(zones[i]!.id)} aria-pressed={active === i}
               className="min-h-11 shrink-0 px-2 font-semibold text-[#007664] underline aria-pressed:text-[#112337]"
-              onClick={() => onPick ? onPick(zones[i]!.stop) : onZone?.(i)}>
+              onClick={() => selectZone(i)}>
               Zone {i + 1}, {zones[i]!.name}
             </button>
           ))}

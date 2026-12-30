@@ -415,3 +415,88 @@ test('selecting either shared zone highlights the same complete walk and preserv
       ['cx', 'cy'].map(attr => container.querySelector(selector)!.getAttribute(attr)).join(',')))
   }
 })
+
+function renderAdjacentWalks() {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+  function pair(id: number, direction: number) {
+    const near = { ...quay, latitude: quay.latitude + direction * 0.0004 }
+    const far = { ...quay, latitude: quay.latitude + direction * 0.0008 }
+    return [[quay, near], [quay, near, far]].map((outbound, i) => ({
+      id: id + i, name: 'Point ' + (id + i), ...outbound.at(-1)!, stop: quay,
+      walk: { outbound, return: [...outbound].reverse() },
+    }))
+  }
+  const legs = [{ shape: [start, quay] }, { shape: [quay, end] }]
+  const info = { stretch: false, zoneDataStale: false, additionalTimeSeconds: '120' }
+  const report = parse(JSON.stringify({
+    candidateLimitNotice: '',
+    routes: [
+      [{ zone: 1, additionalZones: [2], notices: [shared] }, { zone: 3, additionalZones: [4], notices: [second] }],
+      [{ zone: 5, additionalZones: [6], notices: [alternative] }],
+    ],
+    routeInfo: [
+      { ...info, map: { legs, zones: [...pair(1, 1), ...pair(3, -1)] } },
+      { ...info, map: { legs, zones: pair(5, 1) } },
+    ],
+  }), 'service')
+  render(<RecommendedRoute report={report} onEdit={vi.fn()} />)
+  const trace = (range: string) => screen.getByLabelText('Walk to zones ' + range + ' and back')
+  return trace
+}
+
+test.each([2, 1])('after Fit route, tapping member %i restores the shared walk and warning', member => {
+  const trace = renderAdjacentWalks()
+  const points = () => trace('1–2').getAttribute('points')
+  const overview = points()
+  click('Zone 2, Point 2')
+  const detail = points()
+  expect(detail).not.toBe(overview)
+  click('Fit route')
+  expect(points()).toBe(overview)
+  expectSelection('Point 2', shared)
+  click('Zone ' + member + ', Point ' + member)
+  expectSelection('Point ' + member, shared)
+  expect(trace('1–2').getAttribute('stroke-width')).toBe('4')
+  expect(points()).toBe(detail)
+})
+
+test('adjacent shared walks at one car keep separate focus and notices through Fit and route changes', () => {
+  const trace = renderAdjacentWalks()
+  const firstOverview = trace('1–2').getAttribute('points')
+  function select(index: number, id: number, notice: string) {
+    const overview = trace('1–2').getAttribute('points')
+    const pin = screen.getByLabelText('Zone ' + index + ', Point ' + id)
+    pin.focus()
+    fireEvent.click(pin)
+    expect(document.activeElement).toBe(pin)
+    const range = index <= 2 ? '1–2' : '3–4'
+    const check = () => {
+      expectSelection('Point ' + id, notice)
+      expect(screen.getByRole('img', { name: /Driving route/ }).getAttribute('aria-label')).toContain('Walk to zones ' + range)
+      expect(screen.getAllByLabelText(/^Walk to zones/).at(-1)).toBe(trace(range))
+      expect(trace(range).getAttribute('stroke-width')).toBe('4')
+      if (id <= 4) expect(trace(index <= 2 ? '3–4' : '1–2').getAttribute('stroke-width')).toBe('3')
+    }
+    check()
+    const ys = trace(range).getAttribute('points')!.split(' ').map(p => Number(p.split(',')[1]))
+    expect(ys).toHaveLength(3)
+    expect((ys[0]! - ys[2]!) * (index <= 2 ? 1 : -1)).toBeGreaterThan(150)
+    const fit = screen.getByLabelText('Fit route')
+    fit.focus()
+    fireEvent.click(fit)
+    expect(document.activeElement).toBe(fit)
+    expect(trace('1–2').getAttribute('points')).toBe(overview)
+    check()
+  }
+  select(2, 2, shared)
+  select(3, 3, second)
+  choose(2)
+  expect(screen.getAllByLabelText(/^Walk to zones/)).toHaveLength(1)
+  expect(screen.queryByRole('button', { pressed: true })).toBeNull()
+  select(2, 6, alternative)
+  choose(1)
+  expect(screen.queryByRole('button', { pressed: true })).toBeNull()
+  expect(trace('1–2').getAttribute('points')).toBe(firstOverview)
+  select(4, 4, second)
+  select(1, 1, shared)
+})

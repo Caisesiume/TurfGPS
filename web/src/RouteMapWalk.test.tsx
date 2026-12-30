@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import RouteMap from './RouteMap'
+import { fetchJourney } from './journey'
+import { parse } from './StopReview'
 
 afterEach(() => {
   cleanup()
@@ -72,6 +74,31 @@ test('selecting a short walk leaves visible dashes between the car and zone dots
   expect(path()).toEqual(line)
 })
 
+test('only enabled zone selection restores walk detail from overflow after Fit route', () => {
+  const zones = [...Array.from({ length: 60 }, (_, i) => ({ ...zone, id: i + 2 })), checked]
+  const props = { journey, zones, active: 60 }
+  const onZone = vi.fn()
+  const onPick = vi.fn()
+  const { rerender } = render(<RouteMap {...props} />)
+  const points = () => screen.getByLabelText('Walk to zone 61 and back').getAttribute('points')
+  const detail = points()
+  fireEvent.click(screen.getByLabelText('Fit route'))
+  const overview = points()
+  expect(overview).not.toBe(detail)
+  const select = () => fireEvent.click(screen.getByText('Zone 61, East'))
+  select()
+  expect(points()).toBe(overview)
+  rerender(<RouteMap {...props} onPick={onPick} onZone={onZone} />)
+  select()
+  expect(onPick).toHaveBeenCalledWith(stop)
+  expect(onZone).not.toHaveBeenCalled()
+  expect(points()).toBe(overview)
+  rerender(<RouteMap {...props} onZone={onZone} />)
+  select()
+  expect(onZone).toHaveBeenCalledWith(60)
+  expect(points()).toBe(detail)
+})
+
 test('keeps walks separate and drops geometry when the next route has no walk', () => {
   const second = { ...checked, id: 2, name: 'West', ...stop, stop: target,
     walk: { outbound: checked.walk.return, return: outbound } }
@@ -100,4 +127,36 @@ test('paints the selected overlapping walk above other walks and below private m
     ])
     expect(layers[1]!.getAttribute('stroke-width')).toBe('4')
   }
+})
+
+test('the private stripe paints over a selected walk crossing the interior of a marked drive', async () => {
+  const car = { latitude: 0, longitude: 0 }
+  const north = { ...car, latitude: 0.002 }
+  const west = { latitude: 0.001, longitude: -0.001 }
+  const east = { ...west, longitude: 0.001 }
+  const shape = [car, west, east]
+  const leg = { shape, warned: true, marked: [{ kind: 'way', osm_type: 'w', osm_id: 7, from: 1, to: 2 }] }
+  const zones = [{ id: 1, name: 'North', stop: car, ...north, walk: { outbound: [car, north], return: [north, car] } }]
+  const report = (drive: unknown) => parse(JSON.stringify({
+    routes: [[{ zone: 1, notices: [] }]], candidateLimitNotice: '',
+    routeInfo: [{ stretch: false, zoneDataStale: false, map: { legs: [drive], zones } }],
+  }), 'service')
+  // Only journeys can carry markings. Validate the two inputs separately.
+  expect(() => report(leg)).toThrow()
+  const map = report({ shape }).routeInfo![0]!.map!
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    locations: [car, east], legs: [leg], zone_data_stale: false,
+  })))
+  const drive = await fetchJourney({ origin: car, destination: east }, new AbortController().signal, '1')
+  const { container } = render(<RouteMap journey={drive} zones={map.zones} active={0} />)
+  const stripe = screen.getByLabelText('Private stretch 1')
+  const walk = screen.getByLabelText('Walk to zone 1 and back')
+  const [[x, bottom], [topX, top]] = path() as [[number, number], [number, number]]
+  const [[left, y], [right, endY]] = stripe.getAttribute('points')!.split(' ').map(pair =>
+    pair.split(',').map(Number)) as [[number, number], [number, number]]
+  expect(topX).toBe(x)
+  expect(endY).toBe(y)
+  expect(left < x && x < right && top < y && y < bottom).toBe(true)
+  expect(walk.compareDocumentPosition(stripe) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(stripe.getAttribute('stroke')).toBe('url(#' + container.querySelector('pattern')!.id + ')')
 })
