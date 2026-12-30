@@ -65,6 +65,9 @@ func TestBridgePlan(t *testing.T) {
 func TestBridgeTopology(t *testing.T) {
 	for _, tc := range []struct{ name, want string }{
 		{"connected", ""},
+		{"explicit no", ""},
+		{"empty entry", "unsupported bridge tag"},
+		{"empty exit", "unsupported bridge tag"},
 		{"coincident", "disconnected nodes"},
 		{"missing node", "missing node"},
 		{"negative bridge", "missing complete"},
@@ -84,6 +87,12 @@ func TestBridgeTopology(t *testing.T) {
 				a.nodes[id] = &geom.XY{X: float64(id)}
 			}
 			switch tc.name {
+			case "explicit no":
+				b.tags[10] = map[string]string{"bridge": "no"}
+			case "empty entry":
+				b.tags[10] = map[string]string{"bridge": ""}
+			case "empty exit":
+				b.tags[30] = map[string]string{"bridge": ""}
 			case "coincident":
 				a.nodes[6] = a.nodes[2]
 				a.ways[10][1] = 6

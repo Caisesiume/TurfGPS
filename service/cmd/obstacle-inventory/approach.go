@@ -103,9 +103,9 @@ func (b *bridgeWalk) report(a *audit, out *json.Encoder) error {
 			return fmt.Errorf("span %d: disconnected nodes %d and %d", i+1, previous, refs[from])
 		}
 		previous = refs[to]
-		tag := b.tags[way]["bridge"]
-		switch tag {
-		case "yes":
+		tag, tagged := b.tags[way]["bridge"]
+		switch {
+		case tag == "yes":
 			if i == 0 || i == len(b.spans)-1 {
 				return fmt.Errorf("missing bridge approach")
 			}
@@ -116,7 +116,7 @@ func (b *bridgeWalk) report(a *audit, out *json.Encoder) error {
 			}
 			count++
 			exit = to
-		case "", "no":
+		case !tagged || tag == "no":
 		default:
 			return fmt.Errorf("unsupported bridge tag on way %d", way)
 		}
