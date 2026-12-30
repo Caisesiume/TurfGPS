@@ -16,14 +16,17 @@ import (
 )
 
 const (
-	turnFrom        = 1298044815
-	turnLeft        = 220168920
-	turnStraight    = 28638795
-	turnVia         = 314759192
-	turnMid         = 504394601
-	turnOrigin      = 11268027481
-	turnLeftEnd     = 25599379
-	turnStraightEnd = 1759742085
+	turnFrom         = 1298044815
+	turnLeft         = 220168920
+	turnStraight     = 28638795
+	turnVia          = 314759192
+	turnMid          = 504394601
+	turnOrigin       = 11268027481
+	turnLeftEnd      = 25599379
+	turnContinuation = 1250113268
+	turnExitMid      = 1759742089
+	turnExitEnd      = 314759122
+	turnStraightEnd  = 1759742085
 )
 
 type turnFixture struct {
@@ -36,7 +39,7 @@ func (*turnFixture) Header(osmpbf.Header) error { return nil }
 
 func (f *turnFixture) Node(n osmpbf.Node) error {
 	switch n.ID {
-	case turnOrigin, turnMid, turnVia, turnLeftEnd, turnStraightEnd:
+	case turnOrigin, turnMid, turnVia, turnLeftEnd, turnStraightEnd, turnExitMid, turnExitEnd:
 		f.points[n.ID] = planner.Point{Latitude: n.Latitude, Longitude: n.Longitude}
 	}
 	return nil
@@ -44,7 +47,7 @@ func (f *turnFixture) Node(n osmpbf.Node) error {
 
 func (f *turnFixture) Way(w osmpbf.Way) error {
 	switch w.ID {
-	case turnFrom, turnLeft, turnStraight:
+	case turnFrom, turnLeft, turnStraight, turnContinuation:
 		f.ways[w.ID] = w
 	}
 	return nil
@@ -78,16 +81,17 @@ func readParkingTurn(t *testing.T) map[int64]planner.Point {
 		t.Fatalf("expected unconditional no_left_turn in relation 2911511, got %+v", r)
 	}
 	for id, nodes := range map[int64][]int64{
-		turnFrom:     {turnOrigin, turnMid, turnVia},
-		turnLeft:     {turnVia, turnLeftEnd},
-		turnStraight: {turnVia, turnStraightEnd},
+		turnFrom:         {turnOrigin, turnMid, turnVia},
+		turnLeft:         {turnVia, turnLeftEnd},
+		turnContinuation: {turnLeftEnd, turnExitMid, turnExitEnd},
+		turnStraight:     {turnVia, turnStraightEnd},
 	} {
 		w := f.ways[id]
 		if w.Tags["oneway"] != "yes" || !slices.Equal(w.Nodes, nodes) {
 			t.Fatalf("expected one-way %d along %v, got %+v", id, nodes, w)
 		}
 	}
-	if len(f.points) != 5 {
+	if len(f.points) != 7 {
 		t.Fatalf("missing turn endpoints: %v", f.points)
 	}
 	return f.points
@@ -156,9 +160,16 @@ func TestParkingTurnAcrossIndependentLegs(t *testing.T) {
 	if !matches(in, turnOrigin, turnMid, turnVia) {
 		t.Fatalf("unexpected approach: %v", in)
 	}
-	for _, end := range []int64{turnStraightEnd, turnLeftEnd} {
+	// The first left arm is just 4.9 m long. Valhalla can snap its
+	// endpoint back onto the junction and return a stationary leg.
+	// Drive the full one-way continuation and require the short arm too.
+	for _, end := range []int64{turnStraightEnd, turnExitEnd} {
 		out := drive(turnVia, end)
-		if !matches(out, turnVia, end) {
+		arm := []int64{turnVia, end}
+		if end == turnExitEnd {
+			arm = []int64{turnVia, turnLeftEnd, turnExitMid, end}
+		}
+		if !matches(out, arm...) {
 			t.Fatalf("unexpected independent departure: %v", out)
 		}
 		whole := drive(turnOrigin, end)
@@ -172,7 +183,7 @@ func TestParkingTurnAcrossIndependentLegs(t *testing.T) {
 		// The no-left-turn must displace the drive from the split path.
 		// Check every visit in case the uninterrupted drive loops back.
 		for i := 3; i < len(whole); i++ {
-			if matches(whole[i-3:i+1], turnOrigin, turnMid, turnVia, end) {
+			if matches(whole[i-3:i+1], turnOrigin, turnMid, turnVia, turnLeftEnd) {
 				t.Fatal("uninterrupted drive took the prohibited turn")
 			}
 		}
