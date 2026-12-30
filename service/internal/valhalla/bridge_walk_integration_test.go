@@ -199,18 +199,79 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 			}
 			checkBridgeTrace(t, c, encoded, trace, ways)
 
-			// Start each direction independently: the first refusal ends TraceWalk.
-			trip, err := planner.TraceWalk(t.Context(), c, store, load, from, to)
-			expected := fmt.Sprintf("%v: walking route: %v: the trace shape differs from the route", planner.ErrAccessUnchecked, ErrWaysUnnamed)
-			if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, ErrWaysUnnamed) || err.Error() != expected || !reflect.DeepEqual(trip, planner.WalkTrace{}) {
-				t.Fatalf("want empty walk and %q, got %+v, %v", expected, trip, err)
+			if len(request) == len(mapped) {
+				probeInsetEndpoint(t, c, points[:2])
+				probeInsetEndpoint(t, c, points[len(points)-2:])
 			}
 		})
 		from, to = to, from
 		slices.Reverse(vertices)
 		slices.Reverse(ids)
 	}
-	return spans
+	if t.Failed() {
+		return nil
+	}
+	trip, err := planner.TraceWalk(t.Context(), c, store, load, from, to)
+	if len(request) != len(mapped) {
+		// The outbound route still stops short. Its exact recovery must
+		// preserve that gap. The divergent return invalidates the trip.
+		out, outErr := c.PedestrianPath(t.Context(), from, to)
+		if outErr != nil || out.RequestedTo != to || !sameWalk(joined(out.Edges), bridgeVertices(spans[:len(mapped)])) || spans[len(mapped)-1].To == to {
+			t.Fatalf("snapped outbound %+v: %v", out, outErr)
+		}
+		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, ErrWaysUnnamed) || !reflect.DeepEqual(trip, planner.WalkTrace{}) {
+			t.Fatalf("full crossing should be refused: %+v, %v", trip, err)
+		}
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []planner.WalkSpan
+	way := 0
+	for _, path := range []planner.PedestrianPath{trip.Outbound, trip.Return} {
+		if path.RequestedFrom != from || path.RequestedTo != to {
+			t.Fatalf("lost original request: %+v", path)
+		}
+		for _, edge := range path.Edges {
+			if way >= len(trip.Ways) || trip.Ways[way].WayID != edge.WayID || !trip.Ways[way].Checked {
+				t.Fatalf("missing published way for %+v: %+v", edge, trip.Ways)
+			}
+			way++
+			for j, end := range edge.Shape[1:] {
+				if start := edge.Shape[j]; start != end {
+					got = append(got, planner.WalkSpan{WayID: edge.WayID, From: start, To: end})
+				}
+			}
+		}
+		from, to = to, from
+	}
+	if way != len(trip.Ways) || !slices.Equal(got, spans) {
+		t.Fatalf("directed spans %v, want %v; ways %v", got, spans, trip.Ways)
+	}
+	t.Logf("TraceWalk directed spans %v; published ways %+v", got, trip.Ways)
+	return got
+}
+
+// Initial pinned-engine diagnostics only. Neither result feeds TraceWalk.
+func probeInsetEndpoint(t *testing.T, c *Client, points []planner.Point) {
+	t.Helper()
+	raw, err := c.post(t.Context(), c.traceURL, walkTraceRequest(points))
+	if err != nil {
+		t.Logf("endpoint probe %v: %v", points, err)
+		return
+	}
+	var trace traceResponse
+	if err := json.Unmarshal(raw, &trace); err != nil || trace.Shape.value == nil {
+		t.Logf("endpoint probe %v: %s (%v)", points, raw, err)
+		return
+	}
+	shape, err := decodeShape(*trace.Shape.value)
+	var ids []int64
+	for _, e := range trace.Edges.value {
+		ids = append(ids, e.WayID.value)
+	}
+	t.Logf("endpoint probe %v: shape %v ways %v (%v)", points, shape, ids, err)
 }
 
 func bridgeVertex(a, b planner.Point) bool {

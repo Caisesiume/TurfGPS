@@ -292,7 +292,8 @@ type traceFilters struct {
 }
 
 type traceRequest struct {
-	EncodedPolyline string       `json:"encoded_polyline"`
+	EncodedPolyline string       `json:"encoded_polyline,omitempty"`
+	Shape           []walkVertex `json:"shape,omitempty"`
 	Costing         string       `json:"costing"`
 	ShapeMatch      string       `json:"shape_match"`
 	Filters         traceFilters `json:"filters"`
@@ -441,6 +442,10 @@ func (c *Client) traceShape(ctx context.Context, shape string, points []planner.
 	}
 
 	edges, err := tracedEdges(raw, points)
+	var mismatch *traceMismatch
+	if costing == costingPedestrian && errors.As(err, &mismatch) && ctx.Err() == nil && mismatch.missingLast(points) {
+		edges, err = c.matchWalkEndpoints(ctx, points, mismatch.edges)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
 	}
@@ -677,10 +682,6 @@ func tracedEdges(raw []byte, routeShape []planner.Point) ([]planner.Edge, error)
 		return nil, fmt.Errorf("the trace answer's shape has %d points", len(shape))
 	}
 
-	if len(routeShape) < 2 || !sameWalk(routeShape, shape) {
-		return nil, errors.New("the trace shape differs from the route")
-	}
-
 	if len(r.Edges.value) == 0 {
 		return nil, errors.New("the trace answer holds no edges")
 	}
@@ -716,5 +717,8 @@ func tracedEdges(raw []byte, routeShape []planner.Point) ([]planner.Edge, error)
 		return nil, fmt.Errorf("the edges end at point %d of %d, want the shape covered to its last", next, len(shape))
 	}
 
+	if len(routeShape) < 2 || !sameWalk(routeShape, shape) {
+		return nil, &traceMismatch{shape, edges}
+	}
 	return edges, nil
 }

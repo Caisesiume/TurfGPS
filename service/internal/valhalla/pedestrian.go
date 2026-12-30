@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
@@ -78,4 +79,79 @@ func (c *Client) PedestrianPath(ctx context.Context, from, to planner.Point) (pl
 		return empty, err
 	}
 	return planner.PedestrianPath{RequestedFrom: from, RequestedTo: to, Edges: edges}, nil
+}
+
+// Only a structurally complete trace can supply evidence of a mismatch.
+type traceMismatch struct {
+	shape []planner.Point
+	edges []planner.Edge
+}
+
+// Ignore only consecutive copies, just as sameWalk does. A stationary
+// prefix supplies no directed identity to corroborate.
+func (m *traceMismatch) missingLast(route []planner.Point) bool {
+	last := len(route) - 1
+	for last > 0 && route[last-1] == route[last] {
+		last--
+	}
+	if last < 2 || !sameWalk(route[:last], m.shape) {
+		return false
+	}
+	for _, p := range route[1:last] {
+		if p != route[0] {
+			return true
+		}
+	}
+	return false
+}
+
+func (*traceMismatch) Error() string { return "the trace shape differs from the route" }
+
+type walkVertex struct {
+	Lat          float64 `json:"lat"`
+	Lon          float64 `json:"lon"`
+	SearchCutoff int     `json:"search_cutoff,omitempty"`
+}
+
+func walkTraceRequest(points []planner.Point) traceRequest {
+	vertices := make([]walkVertex, len(points))
+	for i, p := range points {
+		vertices[i] = walkVertex{Lat: p.Latitude, Lon: p.Longitude}
+	}
+	// Valhalla 3.9.1 worker.cc and loki/trace_route_action.cc: minimum
+	// positive integer candidate search, never a tolerance for agreement.
+	vertices[0].SearchCutoff = 1
+	vertices[len(vertices)-1].SearchCutoff = 1
+	return traceRequest{Shape: vertices, Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
+		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}}
+}
+
+func (c *Client) matchWalkEndpoints(ctx context.Context, points []planner.Point, prior []planner.Edge) ([]planner.Edge, error) {
+	raw, err := c.post(ctx, c.traceURL, walkTraceRequest(points))
+	if err != nil {
+		return nil, err
+	}
+	edges, err := tracedEdges(raw, points)
+	if err != nil {
+		return nil, err
+	}
+	// Both shapes are now exact, so compare way IDs in traversal order,
+	// including repeated visits, independent of edge boundaries.
+	old, full := directedWays(prior), directedWays(edges)
+	if len(full) != len(old)+1 || !slices.Equal(old, full[:len(old)]) {
+		return nil, errors.New("walking traces disagree on a shared segment's way")
+	}
+	return edges, nil
+}
+
+func directedWays(edges []planner.Edge) []int64 {
+	var ways []int64
+	for _, edge := range edges {
+		for i, to := range edge.Shape[1:] {
+			if edge.Shape[i] != to {
+				ways = append(ways, edge.WayID)
+			}
+		}
+	}
+	return ways
 }
