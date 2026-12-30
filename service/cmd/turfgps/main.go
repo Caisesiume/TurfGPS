@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Caisesiume/TurfGPS/service/cmd/coverage-preflight"
 	"github.com/Caisesiume/TurfGPS/service/cmd/obstacle-inventory"
 	"github.com/Caisesiume/TurfGPS/service/internal/accessstore"
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
@@ -153,6 +154,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "obstacle-inventory" {
 		if err := obstacleinventory.Run(os.Args[2:], os.Stdout); err != nil {
 			slog.Error("writing obstacle inventory", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "coverage-preflight" {
+		if err := coveragepreflight.Run(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
