@@ -228,7 +228,11 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   const [camera, setCamera] = useState<{ journey: Journey; view: View | 'overview'; selected?: number; zone?: number }>()
   const current = camera?.journey === journey && camera.zone === active ? camera : undefined
   const focus = active === undefined ? undefined : pins[active]
-  const detail = focus && fit(focus.walk ?? [focus.stop, focus.point], 145, size)
+  // Leave room for visible dashes on short walks. The wider driving context
+  // would fit an 11 m walk almost entirely under its two endpoint symbols.
+  const detail = focus && (focus.walk
+    ? fit(focus.walk, 24, size)
+    : fit([focus.stop, focus.point], 145, size))
   const automatic = detail && detail.scale > overview.scale ? detail : overview
   const view = current?.view === 'overview' ? overview : current?.view ?? automatic
   const move = (next: View | 'overview') => setCamera({ journey, view: next, zone: active })

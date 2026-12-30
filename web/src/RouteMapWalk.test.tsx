@@ -55,6 +55,20 @@ test.each([false, true])('fits the entire retrace across the dateline and preser
   expect(path()).toEqual(overview)
 })
 
+test('selecting a short walk leaves visible dashes between the car and zone dots', () => {
+  const end = { ...stop, latitude: 0.0001 }
+  const walk = { outbound: [stop, end], return: [end, stop] }
+  const zones = [{ ...zone, ...end, walk }]
+  const { rerender } = render(<RouteMap journey={journey} zones={zones} />)
+  const overview = path()
+  rerender(<RouteMap journey={journey} zones={zones} active={0} />)
+  const line = path()
+  // Two dash periods plus the endpoint radii must fit on this 11 m walk.
+  expect(line[0]![1] - line[1]![1]).toBeGreaterThan(40)
+  fireEvent.click(screen.getByLabelText('Fit route'))
+  expect(path()).toEqual(overview)
+})
+
 test('keeps walks separate and drops geometry when the next route has no walk', () => {
   const second = { ...checked, id: 2, name: 'West', ...stop, stop: target,
     walk: { outbound: checked.walk.return, return: outbound } }
