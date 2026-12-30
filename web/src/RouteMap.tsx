@@ -182,6 +182,7 @@ const empty: MapZone[] = []
 type Props = {
   journey: Journey
   zones?: MapZone[]
+  visits?: { first: number; count: number }[]
   active?: number
   onZone?: (index: number) => void
   onPick?: (point: Point) => void
@@ -189,7 +190,7 @@ type Props = {
   onPlaced?: (index: number) => void
 }
 
-export default function RouteMap({ journey, zones = empty, active, onZone, onPick, preview, onPlaced }: Props) {
+export default function RouteMap({ journey, zones = empty, visits, active, onZone, onPick, preview, onPlaced }: Props) {
   const paintId = useId()
   const privateColour = 'url(#' + paintId + ')'
   const map = useRef<SVGSVGElement>(null)
@@ -231,38 +232,27 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   // A prior Fit route or pan should not override a fresh selection.
   if (camera && !current) setCamera(undefined)
   const focus = active === undefined ? undefined : pins[active]
+  // Each earlier walk is a strict prefix of the last walk in this visit.
+  const groups = visits ?? pins.map((_, first) => ({ first, count: 1 }))
+  const walkOrder = groups.flatMap(({ first, count }) => {
+    const last = first + count - 1
+    const walk = pins[last]?.walk
+    if (!walk) return []
+    const selected = active !== undefined && active >= first && active <= last
+    const label = count === 1 ? 'zone ' + (first + 1) : `zones ${first + 1}–${last + 1}`
+    return [{ walk, first, selected, label }]
+  })
+  // Paint the selected walk last, still beneath the private markings.
+  walkOrder.sort((a, b) => Number(a.selected) - Number(b.selected))
+  const selectedWalk = walkOrder.find(item => item.selected)
   // Leave room for visible dashes on short walks. The wider driving context
   // would fit an 11 m walk almost entirely under its two endpoint symbols.
-  const detail = focus && (focus.walk
-    ? fit(focus.walk, 24, size)
+  const detail = focus && (selectedWalk
+    ? fit(selectedWalk.walk, 24, size)
     : fit([focus.stop, focus.point], 145, size))
   const automatic = detail && detail.scale > overview.scale ? detail : overview
   const view = current?.view === 'overview' ? overview : current?.view ?? automatic
   const move = (next: View | 'overview') => setCamera({ journey, view: next, zone: active })
-  function pick(at: XY) {
-    // Pixel rounding must not change the identity of an uncertain stop.
-    const tap = screen(at)
-    // The rounded badge paints over car dots, including other stops.
-    if (stopLabel && active !== undefined &&
-        Math.hypot(Math.max(0, Math.abs(tap.x - stopLabel.x) - 15), Math.max(0, Math.abs(tap.y - stopLabel.y) - 6)) <= 8) {
-      onPick?.(zones[active]!.stop)
-      return
-    }
-    let nearest = Infinity
-    let snapped: Point | undefined
-    for (const [i, { stop }] of pins.entries()) {
-      const centre = screen(stop)
-      const dx = Math.abs(tap.x - centre.x), dy = Math.abs(tap.y - centre.y)
-      const distance = Math.hypot(dx, dy)
-      if (distance <= 6.5 && distance < nearest) {
-        nearest = distance
-        snapped = zones[i]!.stop
-      }
-    }
-    const point = snapped ?? unproject(at)
-    if (Math.abs(point.latitude) <= 90) onPick?.(point)
-  }
-  const touch = useMapTouch(view, size, overview.scale, move, onPick ? pick : undefined)
   function screen(p: XY) {
     return { x: width / 2 + (p.x - view.x) * view.scale, y: height / 2 + (p.y - view.y) * view.scale }
   }
@@ -293,8 +283,6 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   const gates = crossings.map(({ gate, path }) => gate ? screen(path[0]!) : null)
   const gatePoints = gates.filter(g => g !== null)
   const occupied: XY[] = [...gatePoints]
-  const walkOrder = pins.flatMap(({ walk }, i) => walk && i !== active ? [{ walk, i }] : [])
-  if (active !== undefined && focus?.walk) walkOrder.push({ walk: focus.walk, i: active })
   const walks = walkOrder.map(({ walk }) => walk)
   const protectedPaths = [...crossings.filter(c => !c.gate).map(c => c.path), ...walks]
   const anchors = pins.map(pin => screen(pin.point))
@@ -311,6 +299,30 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
         clearOfControls(p, 24, 15) && clearOfAnchors(p, 23, 14) &&
         [...carStops, ...gatePoints].every(q => Math.abs(q.x - p.x) > 32 || Math.abs(q.y - p.y) > 23) &&
         clearOfPaths(p, protectedPaths, 27, 18)))
+  function pick(at: XY) {
+    // Pixel rounding must not change the identity of an uncertain stop.
+    const tap = screen(at)
+    // The rounded badge paints over car dots, including other stops.
+    if (stopLabel && active !== undefined &&
+        Math.hypot(Math.max(0, Math.abs(tap.x - stopLabel.x) - 15), Math.max(0, Math.abs(tap.y - stopLabel.y) - 6)) <= 8) {
+      onPick?.(zones[active]!.stop)
+      return
+    }
+    let nearest = Infinity
+    let snapped: Point | undefined
+    for (const [i, { stop }] of pins.entries()) {
+      const centre = screen(stop)
+      const dx = Math.abs(tap.x - centre.x), dy = Math.abs(tap.y - centre.y)
+      const distance = Math.hypot(dx, dy)
+      if (distance <= 6.5 && distance < nearest) {
+        nearest = distance
+        snapped = zones[i]!.stop
+      }
+    }
+    const point = snapped ?? unproject(at)
+    if (Math.abs(point.latitude) <= 90) onPick?.(point)
+  }
+  const touch = useMapTouch(view, size, overview.scale, move, onPick ? pick : undefined)
   function clearOfStopSymbols(p: XY, halfWidth: number, halfHeight: number) {
     return clearOfAnchors(p, halfWidth, halfHeight) &&
       (!stopLabel || Math.abs(stopLabel.x - p.x) > halfWidth + 24 || Math.abs(stopLabel.y - p.y) > halfHeight + 15) &&
@@ -478,6 +490,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
       <div className="relative min-h-40 flex-1 overflow-hidden">
         <svg ref={map} role="img" aria-label={'Driving route. Drag or use arrow keys to pan.' +
           (walks.length ? ' Dashed lines show walks to zones and back.' : '') +
+          (selectedWalk ? ' Walk to ' + selectedWalk.label + ' and back.' : '') +
           (onPick ? ' Tap to preview a stop or press Enter to pick the centre.' : '')} tabIndex={0}
           className="group absolute inset-0 block h-full w-full touch-none cursor-grab select-none focus-visible:outline-offset-[-3px] active:cursor-grabbing"
           viewBox={'0 0 ' + width + ' ' + height}
@@ -513,15 +526,15 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
             <path key={i} transform={'translate(' + x + ',' + y + ') rotate(' + angle + ')'}
               d="M-5 -4L1 0L-5 4" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
           ))}
-          {walkOrder.map(({ walk, i }) => {
+          {walkOrder.map(({ walk, first, label, selected }) => {
             // Keep offscreen bends in the polyline. SVG clips each segment
             // without joining the visible fragments across the viewport.
             const trace = points(walk)
             return (
-              <g key={i} strokeLinecap="round" strokeLinejoin="round">
+              <g key={first} strokeLinecap="round" strokeLinejoin="round">
                 <polyline aria-hidden="true" points={trace} fill="none" stroke="white" strokeWidth="6" strokeDasharray="6 9" />
-                <polyline aria-label={'Walk to zone ' + (i + 1) + ' and back'} points={trace}
-                  fill="none" stroke="#006451" strokeWidth={active === i ? 4 : 3} strokeDasharray="6 9" />
+                <polyline aria-label={'Walk to ' + label + ' and back'} points={trace}
+                  fill="none" stroke="#006451" strokeWidth={selected ? 4 : 3} strokeDasharray="6 9" />
               </g>
             )
           })}
