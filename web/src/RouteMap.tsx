@@ -184,6 +184,25 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   const paintId = useId()
   const privateColour = 'url(#' + paintId + ')'
   const map = useRef<SVGSVGElement>(null)
+  const zoneButtons = useRef(new Map<number, HTMLButtonElement>())
+  const restoreZone = useRef<number | null>(null)
+  function zoneButton(id: number) {
+    return (button: HTMLButtonElement | null) => {
+      if (!button) return
+      zoneButtons.current.set(id, button)
+      return () => {
+        if (document.activeElement === button) restoreZone.current = id
+        zoneButtons.current.delete(id)
+      }
+    }
+  }
+  // The marker and overflow row have different parents. Transfer focus
+  // only during the commit that removed the focused button.
+  useLayoutEffect(() => {
+    const id = restoreZone.current
+    restoreZone.current = null
+    if (id !== null && document.activeElement === document.body) zoneButtons.current.get(id)?.focus()
+  })
   const [size, setSize] = useState({ width: 320, height: 280 })
   const { width, height } = size
   useLayoutEffect(() => {
@@ -207,6 +226,12 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
   function pick(at: XY) {
     // Pixel rounding must not change the identity of an uncertain stop.
     const tap = screen(at)
+    // The rounded badge paints over car dots, including other stops.
+    if (stopLabel && active !== undefined &&
+        Math.hypot(Math.max(0, Math.abs(tap.x - stopLabel.x) - 15), Math.max(0, Math.abs(tap.y - stopLabel.y) - 6)) <= 8) {
+      onPick?.(zones[active]!.stop)
+      return
+    }
     let nearest = Infinity
     let snapped: Point | undefined
     for (const [i, { stop }] of pins.entries()) {
@@ -217,12 +242,6 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
         nearest = distance
         snapped = zones[i]!.stop
       }
-    }
-    // The badge can move away from its dot. Its rounded outline still
-    // picks the checked stop, never the coordinates beneath the label.
-    if (!snapped && stopLabel && active !== undefined &&
-        Math.hypot(Math.max(0, Math.abs(tap.x - stopLabel.x) - 15), Math.max(0, Math.abs(tap.y - stopLabel.y) - 6)) <= 8) {
-      snapped = zones[active]!.stop
     }
     const point = snapped ?? unproject(at)
     if (Math.abs(point.latitude) <= 90) onPick?.(point)
@@ -539,7 +558,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
                 style={style} className={classes + ' pointer-events-none'}>{badge}</span>
         })}
         {markers.map(({ anchor, pos, overflow }, i) => !overflow && (
-          <button type="button" key={i} {...touch}
+          <button type="button" key={zones[i]!.id} ref={zoneButton(zones[i]!.id)} {...touch}
             onClick={() => onPick ? onPick(zones[i]!.stop) : onZone?.(i)} aria-pressed={active === i}
             aria-label={'Zone ' + (i + 1) + ', ' + zones[i]!.name}
             onFocus={() => {
@@ -577,7 +596,7 @@ export default function RouteMap({ journey, zones = empty, active, onZone, onPic
       {markers.some(m => m.overflow) && (
         <div className="flex shrink-0 gap-2 overflow-x-auto bg-white px-2">
           {markers.map(({ overflow }, i) => overflow && (
-            <button type="button" key={i} aria-pressed={active === i}
+            <button type="button" key={zones[i]!.id} ref={zoneButton(zones[i]!.id)} aria-pressed={active === i}
               className="min-h-11 shrink-0 px-2 font-semibold text-[#007664] underline aria-pressed:text-[#112337]"
               onClick={() => onPick ? onPick(zones[i]!.stop) : onZone?.(i)}>
               Zone {i + 1}, {zones[i]!.name}

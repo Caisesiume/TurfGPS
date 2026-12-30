@@ -64,6 +64,14 @@ test('picks the nearest exact car stop on overlapping dots and across the active
   const [left, top] = badge.slice(10, -1).split(',').map(Number)
   tap(left! + 19, top! + 8)
   expect(pick).toHaveBeenLastCalledWith(zones[1]!.stop)
+  // One zoom step from Fit puts the other car 9.8px underneath the badge.
+  fireEvent.click(screen.getByLabelText('Fit route'))
+  fireEvent.click(screen.getByLabelText('Zoom in'))
+  const hidden = map.querySelector('circle[r="5"]')!
+  const centre = Number(map.querySelectorAll('circle[r="5"]')[1]!.getAttribute('cx'))
+  expect(centre - Number(hidden.getAttribute('cx'))).toBeCloseTo(9.8)
+  tap(centre - 10, y)
+  expect(pick).toHaveBeenNthCalledWith(4, zones[1]!.stop)
 })
 
 test('crowded private switchbacks leave diamonds and selectable stops outside the map', () => {
@@ -297,6 +305,35 @@ test('shared targets stay above the car, clear of the Stop badge and individuall
   fireEvent.pointerDown(map, tap)
   fireEvent.pointerUp(map, tap)
   expect(pick).toHaveBeenNthCalledWith(4, stop)
+})
+
+test('focus follows a recentered zone into overflow and back without activating a stale index', () => {
+  const start = { latitude: 0, longitude: 0 }
+  const pier = { latitude: 0, longitude: 0.01 }
+  const shape = [start, pier]
+  const drive = { ...journey, locations: shape, legs: [{ shape, warned: false }] }
+  const zones = Array.from({ length: 61 }, (_, id) => ({
+    id, name: String(id), ...(id ? pier : start), stop: id ? pier : start,
+  }))
+  const review = vi.fn()
+  const props = { journey: drive, active: 0, onZone: review }
+  const { rerender } = render(<RouteMap {...props} zones={zones} />)
+  const target = () => screen.getByRole('button', { name: /, 60$/ })
+  const offscreen = target()
+  expect(offscreen.style.left).toBe('-44px')
+  act(() => offscreen.focus())
+  expect(target().style.left).toBe('')
+  expect(document.activeElement === target()).toBe(true)
+  rerender(<RouteMap {...props} zones={[zones[0]!, zones[60]!]} />)
+  expect(parseFloat(target().style.left)).toBeGreaterThanOrEqual(22)
+  expect(document.activeElement === target()).toBe(true)
+  expect(review).not.toHaveBeenCalled()
+  fireEvent.click(target())
+  expect(review.mock.calls).toEqual([[1]])
+  rerender(<RouteMap {...props} zones={[zones[0]!, zones[1]!]} />)
+  expect(document.activeElement).toBe(document.body)
+  rerender(<RouteMap {...props} zones={zones} />)
+  expect(document.activeElement).toBe(document.body)
 })
 
 test('a full map keeps every coincident target selectable without stacking buttons', () => {
