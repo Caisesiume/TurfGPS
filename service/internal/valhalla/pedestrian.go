@@ -124,26 +124,48 @@ func walkTraceRequest(points []planner.Point) traceRequest {
 		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}}
 }
 
-// Discard the divergent trace in full. The two independent edge walks
-// share only the penultimate route vertex, never a directed span.
-func (c *Client) retraceWalk(ctx context.Context, points []planner.Point) ([]planner.Edge, error) {
-	join := len(points) - 2
-	prefix, err := c.exactWalkPart(ctx, points[:join+1])
-	if err != nil {
+// Discard the divergent answer. Split two spans before the end so the
+// encoded prefix and tight suffix share only their join vertex.
+func (c *Client) retraceWalk(ctx context.Context, shape string, points []planner.Point) ([]planner.Edge, error) {
+	join := len(points) - 3
+	prefix := points[:join+1]
+	// Keep the original polyline through the join (two deltas per vertex).
+	end := 0
+	for range 2 * len(prefix) {
+		_, next, err := decodeValue(shape, end)
+		if err != nil {
+			return nil, err
+		}
+		end = next
+	}
+	req := traceRequest{EncodedPolyline: shape[:end], Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
+		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}}
+	edges, err := c.exactWalkPart(ctx, req, prefix)
+	var mismatch *traceMismatch
+	if errors.As(err, &mismatch) && mismatch.missingLast(prefix) {
+		// Only a literal missing-last prefix can be completed. Never split again.
+		pair := prefix[len(prefix)-2:]
+		terminal, pairErr := c.exactWalkPart(ctx, walkTraceRequest(pair), pair)
+		if pairErr != nil {
+			return nil, fmt.Errorf("walking prefix final segment: %w", pairErr)
+		}
+		edges = append(mismatch.edges, terminal...)
+	} else if err != nil {
 		return nil, fmt.Errorf("walking prefix: %w", err)
 	}
-	final, err := c.exactWalkPart(ctx, points[join:])
+	suffix := points[join:]
+	final, err := c.exactWalkPart(ctx, walkTraceRequest(suffix), suffix)
 	if err != nil {
-		return nil, fmt.Errorf("final walking segment: %w", err)
+		return nil, fmt.Errorf("walking suffix: %w", err)
 	}
-	return append(prefix, final...), nil
+	return append(edges, final...), nil
 }
 
-func (c *Client) exactWalkPart(ctx context.Context, points []planner.Point) ([]planner.Edge, error) {
+func (c *Client) exactWalkPart(ctx context.Context, req traceRequest, points []planner.Point) ([]planner.Edge, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	raw, err := c.post(ctx, c.traceURL, walkTraceRequest(points))
+	raw, err := c.post(ctx, c.traceURL, req)
 	if err != nil {
 		return nil, err
 	}

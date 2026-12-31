@@ -273,7 +273,13 @@ covers the exact routed prefix through the penultimate point. Under the
 same deadline, one additional `edge_walk` request checks the final directed
 pair of routed points. It must identify one way, including any repeated endpoints.
 Neither trace fills a gap between a routed endpoint and a requested point.
-A divergent trace still fails. Car matching is unchanged.
+If only the last vertex diverges on a walk of at least four points,
+discard all of that answer. Under the original deadline, trace the encoded
+prefix through the third-last vertex without a cutoff. Only a literal
+missing-last prefix may use one independent exact pair check. Trace the
+last three vertices separately with tight endpoint cutoffs. Require exact
+indexed coverage from the fresh answers, sharing only the join vertex.
+No further retries are allowed. Car matching is unchanged.
 
 **Pedestrian way checks (#417).** `planner.PedestrianPath.CheckWays`
 requests each distinct way once per direction on the same publication.

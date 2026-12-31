@@ -210,30 +210,15 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 			// opposite direction would abort TraceWalk first.
 			path, err := c.PedestrianPath(t.Context(), from, to)
 			if len(request) != len(mapped) && i == 1 {
-				// Run both probes even when production stops at the prefix.
-				for _, part := range []struct {
-					name       string
-					start, end int
-				}{
-					{"prefix", 0, last},
-					{"final", last, len(ids)},
-				} {
-					t.Run(part.name, func(t *testing.T) {
-						want := points[part.start : part.end+1]
-						raw, err := probeBridgePart(t, c, want)
-						if err != nil {
-							t.Fatal(err)
-						}
-						checkBridgeAnswer(t, raw, want, ids[part.start:part.end])
-					})
-				}
-				if t.Failed() {
-					// Diagnose correlation at the preceding vertex without
-					// counting any diagnostic as crossing evidence.
-					probeBridgePart(t, c, points[:last])
-					probeBridgePart(t, c, points[last-1:last+1])
-					probeBridgePart(t, c, points[last-1:])
-				}
+				// The inset return independently pins the encoded prefix:
+				// it stops one span short. Check both tight requests here.
+				join := len(points) - 3
+				t.Run("prefix final pair", func(t *testing.T) {
+					checkTightBridgeTrace(t, c, points[join-1:join+1], ids[join-1:join])
+				})
+				t.Run("suffix", func(t *testing.T) {
+					checkTightBridgeTrace(t, c, points[join:], ids[join:])
+				})
 			}
 			if err != nil || path.RequestedFrom != from || path.RequestedTo != to || !slices.Equal(joined(path.Edges), points) {
 				t.Fatalf("walking route %+v, want %v: %v", path, points, err)
@@ -329,7 +314,7 @@ func bridgeRoute(t *testing.T, c *Client, from, to planner.Point) ([]planner.Poi
 }
 
 // Build the raw fixture request independently of walkTraceRequest.
-func probeBridgePart(t *testing.T, c *Client, points []planner.Point) ([]byte, error) {
+func checkTightBridgeTrace(t *testing.T, c *Client, points []planner.Point, ids []int64) {
 	t.Helper()
 	shape := make([]map[string]any, len(points))
 	for i, p := range points {
@@ -342,8 +327,10 @@ func probeBridgePart(t *testing.T, c *Client, points []planner.Point) ([]byte, e
 		"filters": traceFilters{Attributes: traceAttributes, Action: "include"},
 	}
 	raw, err := c.post(t.Context(), c.traceURL, req)
-	t.Logf("return probe %+v, response %s, error %v", req, raw, err)
-	return raw, err
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkBridgeAnswer(t, raw, points, ids)
 }
 
 func checkBridgeTrace(t *testing.T, c *Client, encoded string, want []planner.Point, ids []int64) {

@@ -449,10 +449,10 @@ func (c *Client) traceShape(ctx context.Context, shape string, points []planner.
 		switch {
 		case mismatch.missingLast(points):
 			edges, err = c.matchWalkEndpoints(ctx, points, mismatch.edges)
-		case last >= 2 && points[last-1] != points[last] &&
+		case last >= 3 && points[last-1] != points[last] &&
 			len(mismatch.shape) == len(points) && slices.Equal(mismatch.shape[:last], points[:last]) &&
 			slices.ContainsFunc(points[:last], func(p planner.Point) bool { return p != points[0] }):
-			edges, err = c.retraceWalk(ctx, points)
+			edges, err = c.retraceWalk(ctx, shape, points)
 		}
 	}
 	if err != nil {
