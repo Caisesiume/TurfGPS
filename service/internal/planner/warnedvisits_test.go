@@ -66,9 +66,33 @@ func TestWarnedVisitDriveIdentity(t *testing.T) {
 	build := func(stops []Stop) ([]Alternative, error) {
 		return b.planner.buildAlternatives(t.Context(), b.load, []Journey{route}, func(context.Context, int, Journey) ([]Stop, error) { return stops, nil })
 	}
-	if alts, err := build(ordered); err != nil || len(alts) != 1 || len(alts[0].Stops) != 2 || !alts[0].Journey.unchangedWarning(0) {
+	alts, err := build(ordered)
+	if err != nil || len(alts) != 1 || len(alts[0].Stops) != 2 || !alts[0].Journey.unchangedWarning(0) {
 		t.Fatal("outside first", err)
 	}
+	t.Run("budget recheck", func(t *testing.T) {
+		budget, err := newTimeBudget(testLimit(t, "180"), testMultiplier(t, "1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := budget.assess(t.Context(), alts); err != nil {
+			t.Fatal(err)
+		}
+		for name, change := range map[string]func(*Alternative){
+			"changed gate": func(a *Alternative) {
+				a.Journey = selectionCopy(a.Journey)
+				a.Journey.Legs[0].Marked[0].OSMID++
+			},
+			"another baseline": func(a *Alternative) { a.Base.ordinary = new(*a.Base.ordinary) },
+			"reordered stops":  func(a *Alternative) { a.Stops = []Stop{last, first} },
+		} {
+			a := alts[0]
+			change(&a)
+			if got, err := budget.assess(t.Context(), []Alternative{a}); !errors.Is(err, ErrStopNotOnRoute) || len(got) != 0 {
+				t.Errorf("%s: got %d assessments, error %v", name, len(got), err)
+			}
+		}
+	})
 	if alts, err := build([]Stop{last, first}); !errors.Is(err, ErrStopNotOnRoute) || len(alts) != 0 {
 		t.Fatal("re-entered gate", err)
 	}

@@ -184,6 +184,16 @@ func (a Alternative) AdditionalTime() (time.Duration, error) {
 		return 0, nil
 	}
 
+	// A verified warning belongs to one ordered visit on the no-stop
+	// drive. Recheck both sides when a built alternative is repriced.
+	if slices.ContainsFunc(a.Stops, func(s Stop) bool { return s.verified != nil }) {
+		if err := checkOnRoute(a.Base, a.Stops); err != nil {
+			return 0, err
+		}
+		if err := checkOnRoute(a.Journey, a.Stops); err != nil {
+			return 0, err
+		}
+	}
 	total, err := a.Journey.checkedDrivingTime()
 	if err != nil {
 		return 0, err
