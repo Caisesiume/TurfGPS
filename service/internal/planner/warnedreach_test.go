@@ -31,6 +31,7 @@ func TestWarnedReach(t *testing.T) {
 			t.Errorf("%s: seeds %v, want site %t", name, seeds, want)
 		}
 	}
+	g.published = publishedParkingTurns{load, []publishedParkingTurn{{marked, site}, {public, marked}}}
 	g.origins = warnedOrigins{load, false, []parkingTurnState{public}}
 	check("partial inventory", false)
 	g.origins.complete = true
@@ -38,6 +39,22 @@ func TestWarnedReach(t *testing.T) {
 	check("stale inventory", false)
 	g.origins.load = load
 	check("marked road blocks clear travel", true)
+	published := g.published
+	g.published = publishedParkingTurns{load: load}
+	check("missing published turns despite complete flags", false)
+	g.published = published
+	g.published.load.ID++
+	check("stale turn publication", false)
+	g.published = published
+	g.published.load.SHA256 = "other"
+	check("wrong turn publication digest", false)
+	g.published = published
+	g.published.turns = published.turns[:1]
+	check("extra comparison turn", false)
+	g.published = published
+	g.published.turns = append(published.turns, published.turns[0])
+	check("duplicate publication turn", false)
+	g.published = published
 	g.markedBarriers = nil
 	check("missing barrier inventory", false)
 	g.markedBarriers = map[int64]bool{}
@@ -53,15 +70,28 @@ func TestWarnedReach(t *testing.T) {
 	g.markedBarriers = map[int64]bool{2: true}
 	check("verified gate", true)
 	delete(g.legalTurns, public)
+	g.published.turns = []publishedParkingTurn{{marked, site}}
+	requirePublishedTurns(t, g, "unreachable")
+	if reached := g.reachable(false); !reached[public] || reached[site] {
+		t.Errorf("expected a valid search from public with no route to site, got %v", reached)
+	}
 	check("unreachable", false)
 	g.legalTurns[public] = []parkingTurnState{marked}
+	g.published = published
 	other := atom(4, 5, 4, 0, 1)
 	last, first := atom(3, 4, 3, 0, 2), atom(3, 4, 3, 1, 2)
 	connect(other, last)
+	g.published.turns = append(g.published.turns, publishedParkingTurn{other, last})
 	g.origins.states = append(g.origins.states, other)
 	check("clear reverse only on adjacent cut", true)
 	connect(last, first)
+	g.published.turns = append(g.published.turns, publishedParkingTurn{last, first})
 	check("reverse reaches same physical cut", false)
+	delete(g.legalTurns, last)
+	delete(g.clearTurns, last)
+	check("omitted reverse continuation in both maps", false)
+	g.legalTurns[last] = []parkingTurnState{first}
+	g.clearTurns[last] = []parkingTurnState{first}
 	g.origins.states = g.origins.states[:1]
 	check("no inferred boundary origins", true)
 	third := atom(3, 4, 3, 2, 3)
@@ -74,10 +104,29 @@ func TestWarnedReach(t *testing.T) {
 	alternate := site
 	alternate.history++
 	connect(history, alternate)
+	g.published.turns = append(g.published.turns, publishedParkingTurn{history, alternate})
 	g.origins.states = append(g.origins.states, branch)
 	check("turn prohibited in reachable history", true)
+	// Same physical turn and edge count, different outgoing restriction state.
+	g.legalTurns[history] = []parkingTurnState{site}
+	g.clearTurns[history] = []parkingTurnState{site}
+	check("substituted outgoing history on unreachable branch", false)
+	g.legalTurns[history] = []parkingTurnState{alternate}
+	g.clearTurns[history] = []parkingTurnState{alternate}
 	g.origins.states = append(g.origins.states, history)
 	check("clear alternate history", false)
+	delete(g.legalTurns, history)
+	delete(g.clearTurns, history)
+	check("omitted via history in both maps", false)
+	g.legalTurns[branch] = []parkingTurnState{alternate}
+	g.clearTurns[branch] = []parkingTurnState{alternate}
+	g.origins.states = []parkingTurnState{public, history}
+	check("substituted incoming history", false)
+	g.origins.states = []parkingTurnState{public, branch, history}
+	delete(g.legalTurns, branch)
+	delete(g.clearTurns, branch)
+	g.legalTurns[history] = []parkingTurnState{alternate}
+	g.clearTurns[history] = []parkingTurnState{alternate}
 	g.origins.states[2].history = 0
 	check("invalid alternate origin", false)
 
@@ -90,8 +139,18 @@ func TestWarnedReach(t *testing.T) {
 	g.legalTurns[other], g.clearTurns[other] = nil, nil
 	connect(other, last)
 	connect(last, first)
+	g.published.turns = []publishedParkingTurn{
+		{public, marked}, {marked, site}, {other, last}, {last, first}, {history, alternate},
+	}
 	g.origins.states = []parkingTurnState{public, other}
 	check("same occurrence with conflicting reverse endpoints", false)
 	g.origins.states = g.origins.states[:1]
 	check("conflict outside reachable branch", false)
+}
+
+func requirePublishedTurns(t *testing.T, g warnedParkingGraph, name string) {
+	t.Helper()
+	if !g.matchesPublishedTurns() {
+		t.Errorf("%s: legal turns disagree with publication", name)
+	}
 }

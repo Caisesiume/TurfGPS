@@ -2,10 +2,45 @@ package planner
 
 import "slices"
 
-// Independent evidence from the graph publisher. complete certifies all
-// relevant public approaches and their initial histories, and exhaustive
-// legal transitions in both directions for this partition. Neither a trip
-// endpoint nor a graph boundary supplies this evidence.
+// The publisher must enumerate every legal transition on the same partition
+// independently of the comparison graph. Never derive this inventory from
+// legalTurns or clearTurns. No production publisher supplies it yet.
+type publishedParkingTurns struct {
+	load  AccessLoad
+	turns []publishedParkingTurn
+}
+
+type publishedParkingTurn struct {
+	from, to parkingTurnState
+}
+
+// Compare sets across the whole graph, including unreachable histories.
+// Removing the first edge of a branch can itself change reachability.
+func (g warnedParkingGraph) matchesPublishedTurns() bool {
+	if g.published.load != g.load || g.published.turns == nil {
+		return false
+	}
+	remaining := make(map[publishedParkingTurn]bool, len(g.published.turns))
+	for _, turn := range g.published.turns {
+		if remaining[turn] || turn.from.history <= 0 || turn.to.history <= 0 ||
+			!g.atom(turn.from.part) || !g.atom(turn.to.part) || !g.adjacent(turn.from.part, turn.to.part) {
+			return false
+		}
+		remaining[turn] = true
+	}
+	for from, successors := range g.legalTurns {
+		for _, to := range successors {
+			turn := publishedParkingTurn{from, to}
+			if !remaining[turn] {
+				return false
+			}
+			delete(remaining, turn)
+		}
+	}
+	return len(remaining) == 0
+}
+
+// complete covers only public approaches and their initial histories.
 type warnedOrigins struct {
 	load     AccessLoad
 	complete bool
@@ -164,7 +199,8 @@ func (g warnedParkingGraph) comparisonSeeds(base warnedTraversal) []parkingTurnS
 			seeds = append(seeds, at)
 		}
 	}
-	if !g.origins.complete || g.origins.load != g.load || len(g.origins.states) == 0 {
+	if !g.origins.complete || g.origins.load != g.load || len(g.origins.states) == 0 ||
+		!g.matchesPublishedTurns() {
 		return seeds
 	}
 	normal := g.reachable(false)

@@ -20,6 +20,7 @@ type warnedParkingGraph struct {
 	// barriers. Only the clear subset can establish parking reachability.
 	legalTurns map[parkingTurnState][]parkingTurnState
 	origins    warnedOrigins
+	published  publishedParkingTurns
 	// A non-nil inventory lists every marked node in the graph.
 	markedBarriers map[int64]bool
 }
