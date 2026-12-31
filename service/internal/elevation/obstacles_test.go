@@ -200,3 +200,58 @@ func TestObstaclesRejectInvalidPublication(t *testing.T) {
 		}
 	}
 }
+
+// Synthetic water fixtures. Each crossing intersects the mapped feature,
+// but one endpoint lies outside the open coordinate domain of obstacles-v1.
+func TestObstaclesRejectCrossingAtGeographicLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, shore, endpoints string
+	}{
+		{"east seam", "179.99995 64.9999,179.99995 65.0001", "65\t179.9999\t65\t180"},
+		{"west seam", "-179.99995 64.9999,-179.99995 65.0001", "65\t-180\t65\t-179.9999"},
+		{"north pole", "10 89.99995,12 89.99995", "90\t11\t89.9999\t11"},
+		{"south pole", "10 -89.99995,12 -89.99995", "-89.9999\t11\t-90\t11"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shore := "barrier\tshore\tLINESTRING(" + tc.shore + ")"
+			const review = "crossing\tvisit\tshore\t42\t"
+			// Move only the boundary endpoint just inside the domain.
+			// The span must still intersect the shore and load successfully.
+			inside := strings.NewReplacer("180", "179.99999", "90", "89.99999").Replace(tc.endpoints)
+			openObstacles(t, coverage, shore, review+inside)
+			data := obstacleData(coverage, shore, review+tc.endpoints)
+			path, digest := obstacleFile(t, data)
+			if _, err := elevation.OpenObstacles(path, digest, obstacleSite().Load); err == nil {
+				t.Fatal("accepted crossing at excluded geographic limit")
+			}
+		})
+	}
+}
+
+// A synthetic lake just west of the antimeridian. The island is a hole
+// in the water polygon, not a gap in the reviewed coverage.
+func TestObstaclesIslandNearAntimeridian(t *testing.T) {
+	const area = "coverage\tsheet\tPOLYGON((179.998 64.999,179.99999 64.999,179.99999 65.001,179.998 65.001,179.998 64.999))"
+	const lake = "barrier\tlake\tPOLYGON((179.999 64.9998,179.9998 64.9998,179.9998 65.0002,179.999 65.0002,179.999 64.9998)," +
+		"(179.9993 64.9999,179.9993 65.0001,179.9996 65.0001,179.9996 64.9999,179.9993 64.9999))"
+	o := openObstacles(t, area, lake)
+	for _, tc := range []struct {
+		name     string
+		from, to float64
+		want     planner.BarrierResult
+	}{
+		{"same island", 179.99935, 179.99955, planner.BarriersClear},
+		{"island to shore", 179.99955, 179.9999, planner.BarrierBetween},
+		{"opposite banks", 179.9989, 179.9999, planner.BarrierBetween},
+		{"wrapped link", 179.9999, -179.9999, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site := obstacleSite()
+			site.Stop.At = planner.Point{Latitude: 65, Longitude: tc.from}
+			site.Target = planner.Point{Latitude: 65, Longitude: tc.to}
+			checkObstacles(t, o, site, 42, tc.want, tc.want)
+			site.Stop.At, site.Target = site.Target, site.Stop.At
+			checkObstacles(t, o, site, 42, tc.want, tc.want)
+		})
+	}
+}
