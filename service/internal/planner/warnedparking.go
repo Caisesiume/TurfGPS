@@ -11,6 +11,8 @@ import (
 // Sharing a node alone proves neither permission nor absence of a barrier.
 // lastCut identifies the downstream node of each directed arc.
 type warnedParkingGraph struct {
+	// From the source cut builder, independent of any imported inventories.
+	partition  string
 	load       AccessLoad
 	complete   bool
 	lastCut    map[warnedArc]int
