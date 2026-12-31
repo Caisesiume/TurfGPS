@@ -241,8 +241,8 @@ Thirteen records at first filing, which makes this the corpus's second-largest c
 | `FR-088` | State the material uncertainty in an access estimate | Recommendation disclosure | SHOULD | to-build | test | #102 |
 | `FR-131` | Identify every marked stretch of a warned leg | Recommendation disclosure | MUST | to-build | test | #271 |
 | `FR-132` | Show each marked stretch of a warned leg on the map | Recommendation disclosure | MUST | to-build | test | #273 |
-| `FR-133` | Warn that a warned route includes private property and should be reconsidered | Recommendation disclosure | MUST | to-build | test | #273 |
-| `FR-135` | Owner judgement — a warned route's private stretches and warning are unmistakable | Recommendation disclosure | MUST | to-build | human-judgement | #273 |
+| `FR-133` | Warn that a warned route includes private property and should be reconsidered | Recommendation disclosure | MUST | to-build | test | #273, #276 |
+| `FR-135` | Owner judgement — a warned route's private stretches and warning are unmistakable | Recommendation disclosure | MUST | to-build | human-judgement | #273, #276 |
 | `FR-141` | Keep the stopping notice visible on placement and moves | Recommendation disclosure | SHOULD | to-build | test | #278 |
 
 `FR-047`, `FR-048` and `FR-054` were authored proposing `Recommendation set composition` and filed here on `@requirements-engineer`'s assignment of 6 August 2026, the register entry being added in the same pass. That category disclaims presentation in its own scope line, so the three could not have filed there; the reasoning is on the register in `README.md`, not here.

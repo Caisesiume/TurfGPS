@@ -5562,3 +5562,24 @@ Rung:           n/a — RD-077 and RD-099 keep the notice after placement but
                 leave its extent off the marker open. The Owner settled it.
 Affects:        FR-141 and #278 AC5.
 ```
+
+## RD-109 — Which suggested stops need a private road notice?
+
+```
+Date:           2026-12-31
+Decided-by:     The Owner on #288 (R3, PR #274 finding N17),
+                https://github.com/Caisesiume/TurfGPS/issues/288#issuecomment-8260099442
+Question:       Does the route warning alone identify a suggested stop
+                that requires a private stretch of a warned leg?
+Interpretation: “Add ‘Requires private road’ beside each affected stop in
+                review and the confirmed plan.” Use the exact verified
+                visit, including replacements and accepted reserves under
+                FR-136. A shared location or a warning elsewhere on the
+                route does not establish that a visit needs the crossing.
+                Retain the subtle route stripes and one explicit route
+                confirmation under FR-134. The notice grants no access,
+                changes no eligibility under RD-079 and RD-080 and adds
+                no detour. The Owner still judges the built mobile views.
+Rung:           n/a — the Owner decided the disclosure.
+Affects:        FR-133 and FR-135, carried by #276 AC14 alongside #273.
+```

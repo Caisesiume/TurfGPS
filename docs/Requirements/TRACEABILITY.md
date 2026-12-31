@@ -169,9 +169,9 @@ One row per non-retired requirement. Every requirement in the corpus appears her
 | `FR-130` — Keep every avoidable marking off a warned leg | Drivable legs and journey cost | #271 |
 | `FR-131` — Identify every marked stretch of a warned leg | Drivable legs and journey cost | #271 |
 | `FR-132` — Show each marked stretch of a warned leg on the map | Drivable legs and journey cost | #273 |
-| `FR-133` — Warn that a warned route includes private property and should be reconsidered | Drivable legs and journey cost | #273 |
+| `FR-133` — Warn that a warned route includes private property and should be reconsidered | Drivable legs and journey cost | #273, #276 |
 | `FR-134` — Confirm no journey holding a warned leg until the user confirms its warning | Drivable legs and journey cost | #273 |
-| `FR-135` — Owner judgement — a warned route's private stretches and warning are unmistakable | Drivable legs and journey cost | #273 |
+| `FR-135` — Owner judgement — a warned route's private stretches and warning are unmistakable | Drivable legs and journey cost | #273, #276 |
 | `FR-136` — Hold a stopping position the system offered as the system's once the user accepts it | Drivable legs and journey cost | #275 |
 | `FR-137` — Offer no zone taken from a stop behind a marking that no warned leg FR-129 admits reaches | Drivable legs and journey cost | #275 |
 | `FR-138` — Offer no stopping position the system chose behind a private or access-restricted way or barrier | Drivable legs and journey cost | #276 |
@@ -314,7 +314,7 @@ One row per story, transcribed from the issue's `Resolves:` line.
 | #271 | Drivable legs and journey cost | `FR-125`, `FR-129`, `FR-130`, `FR-131` |
 | #273 | Drivable legs and journey cost | `FR-132`, `FR-133`, `FR-134`, `FR-135` |
 | #275 | Drivable legs and journey cost | `FR-136`, `FR-137` |
-| #276 | Drivable legs and journey cost | `FR-138`, `FR-140`, `FR-143` |
+| #276 | Drivable legs and journey cost | `FR-133`, `FR-135`, `FR-138`, `FR-140`, `FR-143` |
 | #277 | The stopping position, and the roads a stop may be proposed on | `FR-139` |
 | #278 | The stopping position, and the roads a stop may be proposed on | `FR-139`, `FR-141` |
 | #292 | Drivable legs and journey cost | `FR-128` |
