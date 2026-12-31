@@ -110,13 +110,13 @@ func TestBrunnsparksbronFixture(t *testing.T) {
 	}
 }
 
-// Replay only the outbound response to ensure TraceWalk requires a second route.
-type outboundOnlyBridge struct {
+// Replay only one response to ensure TraceWalk requires a second route.
+type oneWayBridge struct {
 	path    planner.PedestrianPath
 	missing error
 }
 
-func (r outboundOnlyBridge) PedestrianPath(_ context.Context, from, to planner.Point) (planner.PedestrianPath, error) {
+func (r oneWayBridge) PedestrianPath(_ context.Context, from, to planner.Point) (planner.PedestrianPath, error) {
 	if from == r.path.RequestedFrom && to == r.path.RequestedTo {
 		return r.path, nil
 	}
@@ -154,7 +154,20 @@ func TestBrunnsparksbronRoundTrip(t *testing.T) {
 	// Both full routes omit 565429964 at the north end, stopping or
 	// starting at 1916846205. The inset requests that vertex directly.
 	t.Run("full approaches", func(t *testing.T) {
-		checkCrossing(t, c, store, load, want, want[:5])
+		trip, spans := checkCrossing(t, c, store, load, want, want[:5])
+		if !t.Failed() {
+			checkBridgeProfile(t, load, trip, store, spans[:5])
+		}
+	})
+	t.Run("six spans each way", func(t *testing.T) {
+		// Request the synthetic stop at the polyline6 vertex itself.
+		// Never change an endpoint on a response after routing.
+		request := slices.Clone(want)
+		request[0].From = planner.Point{Latitude: 57.706747, Longitude: 11.968826}
+		trip, spans := checkCrossing(t, c, store, load, request, want[:5])
+		if !t.Failed() {
+			checkBridgeProfile(t, load, trip, store, spans[:5])
+		}
 	})
 	t.Run("one span on each approach", func(t *testing.T) {
 		inset := want[2:5]
@@ -171,7 +184,7 @@ func TestBrunnsparksbronRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		missing := errors.New("no return route")
-		trip, err := planner.TraceWalk(t.Context(), outboundOnlyBridge{out, missing}, store, load, westEnd, eastEnd)
+		trip, err := planner.TraceWalk(t.Context(), oneWayBridge{out, missing}, store, load, westEnd, eastEnd)
 		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, missing) || !reflect.DeepEqual(trip, planner.WalkTrace{}) {
 			t.Fatalf("missing return: got %+v, %v, want empty unchecked walk", trip, err)
 		}
