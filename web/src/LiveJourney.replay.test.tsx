@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import LiveJourney from './LiveJourney'
 import { apiBaseUrl } from './api'
+import verifiedReport from './testdata/private-visits.json?raw'
 
 afterEach(() => {
   cleanup()
@@ -39,18 +40,19 @@ const plan = 'Plan journey'
 const drive = 'Review driving route'
 const edit = (name: string, value: number) => fireEvent.change(screen.getByLabelText(name), { target: { value: String(value) } })
 
-function setup() {
+function setup(direct = false) {
   const post = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
   vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
     url.startsWith('/tiles/') ? Promise.resolve(new Response(null, { status: 404 })) : post(url, init))
   render(<LiveJourney />)
-  for (const [i, location] of [origin, second, first, origin].entries()) {
-    const label = i === 0 ? 'Origin' : i === 3 ? 'Destination' : 'Intermediate ' + i
-    if (i === 1 || i === 2) click('Add intermediate destination')
+  const points = direct ? [origin, point(11.004)] : [origin, second, first, origin]
+  for (const [i, location] of points.entries()) {
+    const label = i === 0 ? 'Origin' : i === points.length - 1 ? 'Destination' : 'Intermediate ' + i
+    if (i && i < points.length - 1) click('Add intermediate destination')
     edit(label + ' latitude', location.latitude)
     edit(label + ' longitude', location.longitude)
   }
-  click('Move intermediate 2 up')
+  if (!direct) click('Move intermediate 2 up')
   edit('Extra time in minutes', 3)
   fireEvent.click(screen.getByLabelText('Use my attribute order'))
   return post
@@ -62,6 +64,58 @@ function request(post: ReturnType<typeof setup>, index: number, path: string) {
   expect(init.method).toBe('POST')
   return JSON.parse(String(init.body))
 }
+
+test('only an initial live plan negotiates a verified private visit and preserves its notice after confirmation', async () => {
+  const post = setup().mockResolvedValueOnce(Response.json({
+    routes: [[{ zone: pier.id, notices: ['Check signs.'] }]],
+    candidateLimitNotice: '',
+    routeInfo: [{
+      stretch: false, zoneDataStale: false, additionalTimeSeconds: '120',
+      map: {
+        legs: [{ shape: [origin, pier.stop, first] }, { shape: [first, second] }, { shape: [second, origin] }],
+        zones: [{ ...pier, ...pier.stop }],
+        private_access: {
+          warnings: [{ leg: 0, marked: [{ kind: 'way', osm_type: 'w', osm_id: '9100000000000000001', from: 0, to: 2 }] }],
+          visits: [{ zone: pier.id, leg: 0, vertex: 1, mark: 0 }],
+        },
+      },
+    }],
+  }, { headers: { 'Content-Type': 'application/vnd.turfgps.private-visits+json' } }))
+  click(plan)
+  expect(new Headers(post.mock.calls[0]![1].headers).get('Accept')).toContain('application/vnd.turfgps.private-visits+json')
+  await screen.findByText('Requires private road')
+  screen.getByLabelText('Private stretch 1')
+  click('Use this route')
+  click(/I confirm taking/)
+  screen.getByText('Route confirmed')
+  screen.getByText('Check signs.')
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
+test('replays the verified planner response only under its matching media type', async () => {
+  const post = setup(true)
+  const type = 'application/vnd.turfgps.private-visits+json'
+  const response = (body: string, media: string) => new Response(body, { headers: { 'Content-Type': media } })
+  post.mockResolvedValueOnce(response(verifiedReport, 'application/json'))
+    .mockResolvedValueOnce(response(await proposal().text(), type))
+    .mockResolvedValueOnce(response(verifiedReport, type))
+  for (let i = 0; i < 2; i++) {
+    click(plan)
+    await screen.findByText('The service returned an invalid report.')
+    expect(screen.queryByText('Use this route')).toBeNull()
+  }
+  click(plan)
+  const list = await screen.findByRole('list', { name: 'Route stops' })
+  expect(list.textContent).toContain('VisitPark')
+  screen.getByText('Requires private road')
+  screen.getByText(/Zone data is stale/)
+  click('Use this route')
+  click(/I confirm taking/)
+  screen.getByText('Route confirmed')
+  click('Back to edit')
+  expect(screen.queryByText('Route confirmed')).toBeNull()
+})
 
 async function reviewSecondZone() {
   click(plan)

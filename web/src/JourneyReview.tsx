@@ -38,6 +38,9 @@ type ConfirmationProps = {
   journey: Journey
   editing?: boolean
   verifiedVisits?: readonly VerifiedVisit[]
+  activeVisit?: number
+  visitList?: React.Ref<HTMLOListElement>
+  children?: React.ReactNode
 }
 
 const caution = 'This route includes private property. Please reconsider this route.'
@@ -78,7 +81,7 @@ export function RouteConfirmation(props: ConfirmationProps) {
   return <PrivateReview key={route} {...props} />
 }
 
-function PrivateReview({ journey, editing, verifiedVisits }: ConfirmationProps) {
+function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, children }: ConfirmationProps) {
   const warningId = useId()
   const current = crossings(journey)
   const [previous, setPrevious] = useState(current)
@@ -92,21 +95,26 @@ function PrivateReview({ journey, editing, verifiedVisits }: ConfirmationProps) 
   }
 
   return (
-    <div className={`mx-auto max-h-[50dvh] w-full max-w-xl shrink-0 overflow-y-auto overscroll-contain px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] ${verifiedVisits?.length
-      ? 'flex flex-col gap-2 wrap-anywhere [@media(max-height:40rem)]:max-h-[46dvh]! [&>*:not(ol)]:shrink-0'
-      : 'space-y-2'}`}>
+    <div className={verifiedVisits?.length
+      ? 'flex min-h-0 flex-1 flex-col gap-2 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] wrap-anywhere [&>*:not(:first-child)]:shrink-0'
+      : 'mx-auto max-h-[50dvh] w-full max-w-xl shrink-0 space-y-2 overflow-y-auto overscroll-contain px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]'}>
       {verifiedVisits?.length ? (
-        <ol aria-label="Route stops" tabIndex={0} className="min-h-10 space-y-2 overflow-y-auto overscroll-contain text-sm wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#2256dd]">
-          {verifiedVisits.map(({ visitId, zones, privateRoadAssociation, notices }, index) => (
-            <li key={visitId}>
-              <p>
-                Stop {index + 1} · <span className="font-medium">{zones.map(zone => zone.name).join(', ')}</span>
-                {privateRoadAssociation !== null && <span className="ms-2 text-sm text-slate-600">Requires private road</span>}
-              </p>
-              {notices.map((notice, i) => <p key={i} className="whitespace-pre-line">{notice}</p>)}
-            </li>
-          ))}
-        </ol>
+        <div role="region" aria-label="Stops and route details" tabIndex={0}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#2256dd]">
+          <ol ref={visitList} aria-label="Route stops" className="space-y-2">
+            {verifiedVisits.map(({ visitId, zones, privateRoadAssociation, notices }, index) => (
+              <li key={visitId} aria-current={activeVisit === index}
+                className="rounded-lg px-2 py-1 aria-current:bg-blue-50 aria-current:inset-ring-2 aria-current:inset-ring-[#2256dd]">
+                <p>
+                  Stop {index + 1} · <span className="font-medium">{zones.map(zone => zone.name).join(', ')}</span>{' '}
+                  {privateRoadAssociation !== null && <span className="text-sm text-slate-600">Requires private road</span>}
+                </p>
+                {notices.map((notice, i) => <p key={i} className="whitespace-pre-line">{notice}</p>)}
+              </li>
+            ))}
+          </ol>
+          {children}
+        </div>
       ) : null}
       <p role="alert" id={warningId} className="bg-white text-sm font-medium leading-snug text-slate-800">
         {caution}
@@ -114,7 +122,7 @@ function PrivateReview({ journey, editing, verifiedVisits }: ConfirmationProps) 
       {editing ? null : step === 'confirmed' ? (
         <p role="status" className="py-2 text-center font-semibold">Route confirmed</p>
       ) : step === 'warning' ? (
-        <div className="grid gap-2 sm:grid-cols-[1fr_2fr]" role="group" aria-label="Confirm route" aria-describedby={warningId}>
+        <div className={verifiedVisits?.length ? 'grid grid-cols-[1fr_2fr] gap-2 [&>button]:px-2' : 'grid gap-2 sm:grid-cols-[1fr_2fr]'} role="group" aria-label="Confirm route" aria-describedby={warningId}>
           <button type="button" autoFocus className={primary} onClick={() => setStep('returned')}>
             Back to review
           </button>

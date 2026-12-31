@@ -67,11 +67,12 @@ func (p recommendationPreferences) apply(req *planner.Request) error {
 // RecommendationSession binds server-owned evidence and weights for a
 // single search. The HTTP client supplies neither eligibility nor prices.
 type RecommendationSession struct {
-	Planner  *planner.Planner
-	Choose   planner.SelectCandidates
-	Evaluate planner.EvaluatePromoted
-	Ranking  planner.AttributeRanking
-	Notices  planner.RecommendationView
+	Planner       *planner.Planner
+	Choose        planner.SelectCandidates
+	Evaluate      planner.EvaluatePromoted
+	Ranking       planner.AttributeRanking
+	Notices       planner.RecommendationView
+	PrivateVisits bool // Enable verified, read-only private visit reports.
 }
 
 type OpenRecommendations func(context.Context, planner.Request) (RecommendationSession, error)
@@ -87,18 +88,31 @@ var ErrOrderRequired = errors.New("attribute_order is required")
 
 var errWarning = errors.New("stop reports cannot convey private route warnings")
 
-func (s RecommendationSession) report(ctx context.Context, req planner.Request, header http.Header, reviews *reviewStore, bound planner.ReserveBound) ([]byte, error) {
+func (s RecommendationSession) report(ctx context.Context, req planner.Request, header http.Header, reviews *reviewStore, bound planner.ReserveBound) ([]byte, string, error) {
 	var out bytes.Buffer
+	media := "application/json"
 	view := s.Notices
 	placed := len(req.PlacedStops)
 	view.Show = recommendationReport(&out, header, placed)
 	if acceptsReview(header) {
 		view.Show = startReview(&out, placed, reviews, bound, explicitlyAccepts(header, walkDistanceMedia))
 	}
-	if err := s.Planner.PresentRankedRecommendations(ctx, req, s.Choose, s.Evaluate, s.Ranking, view); err != nil {
-		return nil, err
+	if s.allowsPrivateVisits(header, placed) {
+		ordinary := view.Show
+		view.Show = func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
+			// Both ordinary writers reject warnings before writing or storing a review.
+			err := ordinary(ctx, offers, notice)
+			if !errors.Is(err, errWarning) {
+				return err
+			}
+			media = privateVisitsMedia
+			return writePrivateReport(ctx, &out, offers, notice, explicitlyAccepts(header, walkDistanceMedia))
+		}
 	}
-	return out.Bytes(), nil
+	if err := s.Planner.PresentRankedRecommendations(ctx, req, s.Choose, s.Evaluate, s.Ranking, view); err != nil {
+		return nil, "", err
+	}
+	return out.Bytes(), media, nil
 }
 
 func safeReport(out *bytes.Buffer) func(context.Context, []planner.PresentedAlternative, string) error {
@@ -166,6 +180,7 @@ type recommendationMap struct {
 	PlacedStopIndices []int                `json:"placed_stop_indices,omitempty"`
 	Legs              []recommendationLeg  `json:"legs"`
 	Zones             []recommendationZone `json:"zones"`
+	PrivateAccess     *privateAccess       `json:"private_access,omitempty"`
 }
 
 var errRouteMap = errors.New("incomplete recommendation map")
@@ -246,8 +261,12 @@ func buildMappedReport(ctx context.Context, offers []planner.PresentedAlternativ
 	if err := safeReport(&plain)(ctx, offers, notice); err != nil {
 		return nil, err
 	}
+	return attachMaps(ctx, &plain, offers, placed, distances, nil)
+}
+
+func attachMaps(ctx context.Context, plain *bytes.Buffer, offers []planner.PresentedAlternative, placed int, distances bool, access *privateAccess) (map[string]any, error) {
 	var report map[string]any
-	dec := json.NewDecoder(&plain)
+	dec := json.NewDecoder(plain)
 	dec.UseNumber()
 	if err := dec.Decode(&report); err != nil {
 		return nil, err
@@ -265,10 +284,12 @@ func buildMappedReport(ctx context.Context, offers []planner.PresentedAlternativ
 		if !ok {
 			return nil, errRouteMap
 		}
-		route["map"], err = encodeRecommendationMap(offer.Journey, zones, placed, distances)
+		m, err := encodeRecommendationMap(offer.Journey, zones, placed, distances)
 		if err != nil {
 			return nil, err
 		}
+		m.PrivateAccess = access
+		route["map"] = m
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -315,7 +336,7 @@ func recommendations(open OpenRecommendations, timeout time.Duration, reviews *r
 		var body []byte
 		ready := err == nil && session.Planner != nil && session.Evaluate != nil && session.Ranking.Valid()
 		if ready && ctx.Err() == nil {
-			body, err = session.report(ctx, req, r.Header, reviews, bound)
+			body, media, err = session.report(ctx, req, r.Header, reviews, bound)
 		}
 		switch {
 		case ctx.Err() != nil:
@@ -329,7 +350,7 @@ func recommendations(open OpenRecommendations, timeout time.Duration, reviews *r
 		case err != nil || len(body) == 0:
 			http.Error(w, "could not prepare recommendations", http.StatusBadGateway)
 		default:
-			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Type", media)
 			_, _ = w.Write(body)
 		}
 	}

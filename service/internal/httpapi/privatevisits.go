@@ -1,0 +1,149 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/planner"
+)
+
+const privateVisitsMedia = "application/vnd.turfgps.private-visits+json"
+
+func (s RecommendationSession) allowsPrivateVisits(h http.Header, placed int) bool {
+	return s.PrivateVisits && placed == 0 && explicitlyAccepts(h, routeMedia) && explicitlyAccepts(h, privateVisitsMedia)
+}
+
+type privateAccess struct {
+	Warnings []privateWarning `json:"warnings"`
+	Visits   []privateVisit   `json:"visits"`
+}
+
+type privateWarning struct {
+	Leg    int           `json:"leg"`
+	Marked []privateMark `json:"marked"`
+}
+
+type privateMark struct {
+	Kind    string     `json:"kind"`
+	OSMType string     `json:"osm_type"`
+	OSMID   int64      `json:"osm_id,string"`
+	From    int        `json:"from"`
+	To      int        `json:"to"`
+	At      *wirePoint `json:"at,omitempty"`
+}
+
+type privateVisit struct {
+	Zone   int32 `json:"zone"`
+	Leg    int   `json:"leg"`
+	Vertex int   `json:"vertex"`
+	Mark   int   `json:"mark"`
+}
+
+// Match journey.ts feature order and merged spans. Keep original indices,
+// including barriers and marks unrelated to any suggested stop.
+func privateMarks(l planner.Leg) ([]privateMark, error) {
+	if !l.Warned || len(l.Marked) == 0 {
+		return nil, errWarning
+	}
+	type feature struct {
+		kind string
+		id   int64
+	}
+	ends := make(map[feature]int)
+	marks := make([]privateMark, len(l.Marked))
+	previous := 0
+	for i, m := range l.Marked {
+		f := feature{m.OSMType, m.OSMID}
+		end, seen := ends[f]
+		if m.OSMID <= 0 || m.From < previous || m.From >= m.To || m.To >= len(l.Shape) || (seen && m.From <= end) {
+			return nil, errWarning
+		}
+		previous, ends[f] = m.From, m.To
+		w := privateMark{Kind: m.Kind, OSMType: m.OSMType, OSMID: m.OSMID, From: m.From, To: m.To}
+		switch {
+		case m.Kind == "way" && m.OSMType == "w" && m.At == (planner.Point{}):
+			j := m.From
+			for j < m.To && l.Shape[j] == l.Shape[j+1] {
+				j++
+			}
+			if j == m.To {
+				return nil, errWarning
+			}
+		case m.Kind == "barrier" && m.OSMType == "n" && validMapPoint(m.At):
+			at := wirePoint(m.At)
+			w.At = &at
+		default:
+			return nil, errWarning
+		}
+		marks[i] = w
+	}
+	return marks, nil
+}
+
+func writePrivateReport(ctx context.Context, out *bytes.Buffer, offers []planner.PresentedAlternative, notice string, distances bool) error {
+	if len(offers) != 1 {
+		return errWarning
+	}
+	a := offers[0]
+	visits, ok := a.PrivateVisits()
+	if !ok {
+		return errWarning
+	}
+	access, err := encodePrivateAccess(a, visits)
+	if err != nil {
+		return err
+	}
+	var plain bytes.Buffer
+	if err := planner.WriteStopNotices(&plain)(ctx, offers, notice); err != nil {
+		return err
+	}
+	report, err := attachMaps(ctx, &plain, offers, 0, distances, access)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errWarning
+	}
+	return json.NewEncoder(out).Encode(report)
+}
+
+func encodePrivateAccess(a planner.PresentedAlternative, visits []planner.PrivateVisit) (*privateAccess, error) {
+	if a.JourneyUpper != nil || len(visits) == 0 || len(visits) != len(a.Stops) {
+		return nil, errWarning
+	}
+	access := &privateAccess{}
+	for i, l := range a.Journey.Legs {
+		if !l.Warned && len(l.Marked) == 0 {
+			continue
+		}
+		marks, err := privateMarks(l)
+		if err != nil {
+			return nil, err
+		}
+		access.Warnings = append(access.Warnings, privateWarning{Leg: i, Marked: marks})
+	}
+	for i, v := range visits {
+		if i > 0 {
+			prev := visits[i-1]
+			if v.Leg < prev.Leg || (v.Leg == prev.Leg && v.Vertex <= prev.Vertex) {
+				return nil, errWarning
+			}
+		}
+		s := a.Stops[i]
+		if s.Zone <= 0 || len(s.ZoneIDs()) != 1 || s.ReserveUpperBound != 0 || v.Leg < 0 || v.Leg >= len(a.Journey.Legs) {
+			return nil, errWarning
+		}
+		l := a.Journey.Legs[v.Leg]
+		if v.Mark < 0 || v.Mark >= len(l.Marked) {
+			return nil, errWarning
+		}
+		m := l.Marked[v.Mark]
+		if m.Kind != "way" || v.Vertex <= m.From || v.Vertex >= m.To || l.Shape[v.Vertex] != s.At {
+			return nil, errWarning
+		}
+		access.Visits = append(access.Visits, privateVisit{Zone: s.Zone, Leg: v.Leg, Vertex: v.Vertex, Mark: v.Mark})
+	}
+	return access, nil
+}

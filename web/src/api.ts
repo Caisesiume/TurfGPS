@@ -8,6 +8,7 @@ import { journeyRequest, type Input, type Point } from './journey'
 // fails a Vercel build and otherwise falls back to the local service. So the
 // output stays static files and nothing is looked up at runtime.
 export const apiBaseUrl: string = import.meta.env.VITE_API_BASE_URL
+const privateVisitMedia = 'application/vnd.turfgps.private-visits+json'
 export const recommendationHeaders = {
   'Content-Type': 'application/json',
   Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json',
@@ -46,7 +47,7 @@ export async function fetchStoppingNotice({ latitude, longitude }: Point, signal
     || !('uncertain' in data) || data.uncertain !== false
 }
 
-export async function fetchRecommendations(journey: RecommendationJourney, minutes: string, signal: AbortSignal) {
+export async function fetchRecommendations(journey: RecommendationJourney, minutes: string, signal: AbortSignal, privateVisits = false) {
   const { attribute_order, max_walk_metres, max_gain_metres, max_gradient } = journey
   if (attribute_order !== undefined && !completeOrder(attribute_order)) {
     return { error: 'Rank all eleven attributes exactly once.' }
@@ -61,9 +62,12 @@ export async function fetchRecommendations(journey: RecommendationJourney, minut
     ...journeyRequest(journey).request,
     attribute_order, max_walk_metres, max_gain_metres, max_gradient,
   })
+  const canReviewPrivate = privateVisits && !journey.placements?.length
   const response = await fetch(`${apiBaseUrl}/recommendations`, {
     method: 'POST',
-    headers: recommendationHeaders,
+    headers: canReviewPrivate
+      ? { ...recommendationHeaders, Accept: recommendationHeaders.Accept + ', ' + privateVisitMedia }
+      : recommendationHeaders,
     body: `${fields.slice(0, -1)},"additional_time_seconds":${budget}}`,
     signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
   })
@@ -71,7 +75,11 @@ export async function fetchRecommendations(journey: RecommendationJourney, minut
   if (response.status === 503) return { error: 'Recommendations are unavailable. Please try again later.' }
   if (response.status === 504 || response.status === 408) return { error: 'The request timed out. Try again.' }
   if (!response.ok) return { error: 'Could not get recommendations. Check your input and try again.' }
-  if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/json') {
+  const media = response.headers.get('Content-Type')?.split(';')[0]
+  if (canReviewPrivate && media === privateVisitMedia && response.status === 200) {
+    return { text: await response.text(), privateVisits: true as const }
+  }
+  if (media !== 'application/json') {
     return { error: 'The service returned an invalid report.' }
   }
   return { text: await response.text() }

@@ -3,6 +3,7 @@ import { stoppingNotice, type StopEditor } from './useStopEditor'
 import useZoneReview from './useZoneReview'
 import { addedTime, ReserveChoice, ReserveRange, ReserveWarning } from './ReserveChoice'
 import RouteMap from './RouteMap'
+import { RouteConfirmation, type VerifiedVisit } from './JourneyReview'
 import type { parse, RouteGeometry } from './StopReview'
 
 type Report = ReturnType<typeof parse>
@@ -165,6 +166,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
   session: Session; geometry: RouteGeometry; info: Info
 }) {
   const { report, route, active, setActive, editable, edit, pending, error, revision } = session
+  const visitList = useRef<HTMLOListElement>(null)
   const details = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const review = useRef<HTMLButtonElement>(null)
@@ -256,12 +258,56 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const visit = at === undefined ? undefined : stops[at]
   // Use only the selected alternative's original checked legs, never the
   // general route or a line connecting the centres of the zones.
-  const journey = useMemo(() => ({
-    placed_stop_indices: geometry.placed_stop_indices,
-    locations: geometry.locations ?? [geometry.legs[0]!.shape[0]!, geometry.legs.at(-1)!.shape.at(-1)!],
-    legs: geometry.legs.map(({ shape }) => ({ shape, warned: false })),
-    zone_data_stale: !!info.zoneDataStale,
-  }), [geometry, info])
+  const access = geometry.private_access
+  const journey = useMemo(() => {
+    const warnings = new Map(access?.warnings.map(({ leg, marked }) => [leg, marked] as const))
+    return {
+      placed_stop_indices: geometry.placed_stop_indices,
+      locations: geometry.locations ?? [geometry.legs[0]!.shape[0]!, geometry.legs.at(-1)!.shape.at(-1)!],
+      legs: geometry.legs.map(({ shape }, index) => {
+        const marked = warnings.get(index)
+        return marked ? { shape, warned: true, marked } : { shape, warned: false }
+      }),
+      zone_data_stale: !!info.zoneDataStale,
+    }
+  }, [access, geometry, info])
+  const warnings = (
+    <>
+      {info.stretch && <p className="font-medium text-amber-900">Stretch route exceeds your additional-time limit. {report.reasons?.[route]}</p>}
+      {info.zoneDataStale && <p>Zone data is stale. Details may have changed.</p>}
+      {report.candidateLimitNotice && <p>{report.candidateLimitNotice}</p>}
+    </>
+  )
+  const estimate = <p className="text-center text-xs text-slate-600">Manoeuvre times are estimates. Allow time to rejoin traffic.</p>
+  if (access) {
+    // The decoder verifies the ordered, single-zone visits and their exact marks.
+    const visits = access.visits.map(({ zone, leg, vertex, mark }, index): VerifiedVisit => ({
+      visitId: String(zone),
+      stop: zones[index]!.stop,
+      zones: [zones[index]!],
+      privateRoadAssociation: JSON.stringify([leg, vertex, mark, journey.legs[leg]!.marked![mark]]),
+      notices: stops[index]!.notices,
+    }))
+    return (
+      <>
+        <RouteMap journey={journey} zones={zones} visits={numbered} active={active} onZone={index => {
+          setActive(index)
+          visitList.current?.children[index]?.scrollIntoView?.({ block: 'start' })
+        }} />
+        <div className="review-panel mx-auto flex! min-h-0 w-full max-w-xl basis-[50dvh] flex-col overflow-hidden!">
+          <RouteConfirmation journey={journey} verifiedVisits={visits} activeVisit={active} visitList={visitList}>
+            <section aria-label="Route details" className="space-y-1 py-2 text-sm wrap-anywhere">
+              {range ? <ReserveRange range={range} /> : (
+                <p><strong>Extra time · {addedTime(info.additionalTimeSeconds)}</strong> · {info.stretch ? 'Over time limit' : 'Within time limit'}</p>
+              )}
+              {warnings}
+              {estimate}
+            </section>
+          </RouteConfirmation>
+        </div>
+      </>
+    )
+  }
   return (
     <>
       <RouteMap journey={journey} zones={zones} visits={numbered} active={active}
@@ -328,9 +374,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
                   : `zone ${active! + 1}`}, then return to the car.</span>
               </p>
             )}
-            {info.stretch && <p className="font-medium text-amber-900">Stretch route exceeds your additional-time limit. {report.reasons?.[route]}</p>}
-            {info.zoneDataStale && <p>Zone data is stale. Details may have changed.</p>}
-            {report.candidateLimitNotice && <p>{report.candidateLimitNotice}</p>}
+            {warnings}
             {visit?.notices.map((text, i) => <p key={i} className="flex items-center gap-2 font-medium wrap-anywhere whitespace-pre-line text-amber-950">
               <svg width="20" height="20" className="shrink-0 text-amber-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 4h.01" />
@@ -383,7 +427,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
                 <button type="button" className={action + ' flex-[2]'} onClick={returnToRoute}>Back to route</button>}
             </div>
           )}
-          {stops.length > 0 && <p className="text-center text-xs text-slate-600">Manoeuvre times are estimates. Allow time to rejoin traffic.</p>}
+          {stops.length > 0 && estimate}
         </section>}
       </div>
     </>
@@ -398,6 +442,9 @@ export default function RecommendedRoute(props: Props) {
   const token = props.report.review?.token
   const [solve, setSolve] = useState({ token, index: 0 })
   if (solve.token !== token) setSolve({ token, index: solve.index + 1 })
+  if (props.report.routeInfo?.[0]?.map?.private_access) {
+    return <RouteSession key="private" report={props.report} onEdit={props.onEdit} />
+  }
   return <RouteSession key={solve.index} {...props} />
 }
 
@@ -407,7 +454,8 @@ function RouteSession({ report: initial, onEdit, editor }: Props) {
   const info = report.routeInfo![route]!
   const hasWalk = info.map!.zones.some(zone => zone.walk)
   return (
-    <section aria-label="Route with zones" className="route-review fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
+    <section aria-label="Route with zones" className={'route-review fixed inset-0 z-50 flex flex-col bg-white text-[#112337] ' +
+      (info.map!.private_access ? 'overflow-hidden' : 'overflow-y-auto')}>
       <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
         <button type="button" autoFocus aria-label={editor?.editing ? 'Cancel placement' : 'Back to edit'} className={secondary} onClick={editor?.editing ? editor.cancel : onEdit}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -417,7 +465,7 @@ function RouteSession({ report: initial, onEdit, editor }: Props) {
         <h2 className={info.map!.zones.length ? 'sr-only' : 'mr-auto text-lg font-semibold tracking-tight'}>Your route</h2>
         {info.map!.zones.length > 0 && (
           <div className={'flex min-w-0 flex-wrap items-center justify-evenly gap-1 text-[12px] font-medium min-[430px]:text-sm ' +
-            (hasWalk || report.routes.length > 1 ? 'order-last w-full pb-1' : 'order-last w-full pb-1 min-[370px]:order-none min-[370px]:w-auto min-[370px]:flex-1 min-[370px]:pb-0')} aria-label="Map key" role="group">
+            (info.map!.private_access ? 'flex-1' : hasWalk || report.routes.length > 1 ? 'order-last w-full pb-1' : 'order-last w-full pb-1 min-[370px]:order-none min-[370px]:w-auto min-[370px]:flex-1 min-[370px]:pb-0')} aria-label="Map key" role="group">
             <span className="flex items-center gap-1.5">
               <svg width="26" height="14" viewBox="0 0 26 14" fill="none" aria-hidden="true">
                 <path d="M3 7H23" stroke="#2256dd" strokeWidth="6" strokeLinecap="round" />
