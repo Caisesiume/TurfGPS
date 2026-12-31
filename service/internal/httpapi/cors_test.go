@@ -62,6 +62,10 @@ func TestRecommendationPreflight(t *testing.T) {
 		want                  int
 	}{
 		{"/recommendations", clientOrigin, "content-type", 204},
+		{"/recommendations", clientOrigin, "accept,content-type", 204},
+		{"/recommendations", clientOrigin, "accept,content-type,x-other", 403},
+		{"/recommendations", "https://elsewhere.example", "accept,content-type", 403},
+		{"/stopping-notice", clientOrigin, "accept,content-type", 403},
 		{"/journeys", clientOrigin, "Content-Type", 403},
 		{"/recommendations", clientOrigin, "Content-Type, X-Other", 403},
 		{"/recommendations", "https://elsewhere.example", "Content-Type", 403},
@@ -71,7 +75,7 @@ func TestRecommendationPreflight(t *testing.T) {
 			t.Errorf("%+v: status %d", tc, rec.Code)
 		}
 		if tc.want == 204 {
-			if rec.Header().Get("Access-Control-Allow-Methods") != "POST" || rec.Header().Get("Access-Control-Allow-Headers") != "Content-Type" || rec.Header().Get("Access-Control-Allow-Origin") != clientOrigin {
+			if rec.Header().Get("Access-Control-Allow-Methods") != "POST" || rec.Header().Get("Access-Control-Allow-Headers") != "Content-Type, Accept" || rec.Header().Get("Access-Control-Allow-Origin") != clientOrigin {
 				t.Error(rec.Header())
 			}
 		} else if len(grants(rec)) != 0 {

@@ -23,6 +23,8 @@ func TestZoneEditPreflight(t *testing.T) {
 		want                    int
 	}{
 		{origin, "POST", "content-type", 204},
+		{origin, "POST", "accept,content-type", 204},
+		{origin, "POST", "Accept, Content-Type, X-Token", 403},
 		{origin, "GET", "", 403},
 		{origin, "POST", "Content-Type, X-Token", 403},
 		{"https://other.example", "POST", "Content-Type", 403},
@@ -34,7 +36,7 @@ func TestZoneEditPreflight(t *testing.T) {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		h := w.Header()
-		if w.Code != tc.want || (tc.want == 204 && (h.Get("Access-Control-Allow-Origin") != origin || h.Get("Access-Control-Allow-Methods") != "POST" || h.Get("Access-Control-Allow-Headers") != "Content-Type")) ||
+		if w.Code != tc.want || (tc.want == 204 && (h.Get("Access-Control-Allow-Origin") != origin || h.Get("Access-Control-Allow-Methods") != "POST" || h.Get("Access-Control-Allow-Headers") != "Content-Type, Accept")) ||
 			(tc.want == 403 && (h.Get("Access-Control-Allow-Origin") != "" || h.Get("Access-Control-Allow-Methods") != "" || h.Get("Access-Control-Allow-Headers") != "")) {
 			t.Errorf("%+v: %d %v", tc, w.Code, h)
 		}

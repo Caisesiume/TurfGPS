@@ -103,7 +103,12 @@ func (c *cors) preflight(w http.ResponseWriter, r *http.Request, origin string, 
 	h.Add("Vary", "Access-Control-Request-Headers")
 
 	methods, headers := corsMethods, corsRequestHeaders
-	if r.URL.Path == "/recommendations" || r.URL.Path == "/recommendations/review" || r.URL.Path == "/stopping-notice" {
+	switch r.URL.Path {
+	case "/recommendations", "/recommendations/review":
+		// Negotiating multiple report formats can take Accept over the
+		// Fetch CORS safelist's 128-byte value limit.
+		methods, headers = []string{http.MethodPost}, []string{"Content-Type", "Accept"}
+	case "/stopping-notice":
 		methods, headers = []string{http.MethodPost}, []string{"Content-Type"}
 	}
 	if !granted || len(r.Header.Values("Access-Control-Request-Method")) != 1 ||
