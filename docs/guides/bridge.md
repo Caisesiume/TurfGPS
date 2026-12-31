@@ -24,3 +24,27 @@ deck 44500665 from node 565429970 to 1552927795, then two spans on
 supplies mapped topology. The simulated site IDs and checked-in test
 fixture provide no field verification. Check access, stop suitability,
 terrain, barriers, direction restrictions and cost independently.
+
+## What the pinned replay checks
+
+`TestBrunnsparksbronRoundTrip` uses the Göteborg test extract, Valhalla
+tiles and PostGIS load with the same digest. The full routes cover five
+movements each way. Both end or begin at the polyline6 representation
+of 1916846205. Separate outbound and return fixture records supply
+1916846205 → 565429964 and 565429964 → 1916846205 on 139212861.
+The planner checks the complete paths before pricing. No straight-line
+estimate fills the gap.
+
+The six-span control requests the synthetic stop at the polyline6
+position of 10959273407 (57.706747, 11.968826). The original request
+uses the PBF latitude 57.7067467. Its fixture explicitly covers the
+extra south precision join each way, giving seven measured segments
+per direction. The shorter 10959273409 to 1916846205 control retains
+its three routed movements and two precision joins each way.
+
+PostGIS measures the ordered segments in both directions. The parking
+site, road connection, clearances, uniform surfaces, one-metre deck
+rise, walking speeds and base price are synthetic. None establishes
+field access, clearance, elevation or travel time. The offline
+`TestBrunnsparksbronProfileFixture` also substitutes constructed
+responses and invented distances. It cannot verify the engine or PostGIS.
