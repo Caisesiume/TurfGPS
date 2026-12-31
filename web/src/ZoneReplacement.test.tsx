@@ -80,6 +80,17 @@ function pins(...names: string[]) {
   expect(screen.getAllByLabelText(/^Leg \d+$/)).toHaveLength(2)
 }
 
+function keyboardFocus(button: HTMLElement) {
+  // jsdom does not apply the browser's keyboard focus ring heuristic.
+  const matches = button.matches.bind(button)
+  const selector = vi.spyOn(button, 'matches').mockImplementation(query => query === ':focus-visible' || matches(query))
+  try {
+    button.focus()
+  } finally {
+    selector.mockRestore()
+  }
+}
+
 test('Keep moves focus to each new zone so repeated Enter cannot keep it too', () => {
   network()
   render(view(report([pier, oak, hill, lake])))
@@ -100,17 +111,58 @@ test('Keep moves focus to each new zone so repeated Enter cannot keep it too', (
 
   click('Zone 2, Oak')
   keepTo('Hill')
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  for (const name of ['Previous', 'Suggest another', 'Keep zone']) {
+    panel.scrollTop = 106
+    keyboardFocus(button(name))
+    expectPinnedNavigation(button(name), 'Hill')
+  }
   button('Previous').focus()
   enter()
   expect(document.activeElement).toBe(button('Previous'))
+  expectPinnedNavigation(button('Previous'), 'Oak')
   enter()
-  screen.getByRole('heading', { name: 'Pier' })
+  const pierHeading = screen.getByRole('heading', { name: 'Pier' })
+  expect(document.activeElement).toBe(pierHeading)
   keepTo('Hill') // Skip the already kept Oak.
   keepTo('Lake')
   button('Keep zone').focus()
   enter()
   expect(document.activeElement).toBe(button('Review zones'))
   screen.getByText('4 of 4 kept · 0 to review')
+})
+
+// jsdom has no layout. Check that the retained control's row pins to the
+// panel edge for keyboard focus while the new zone stays at the top.
+function expectPinnedNavigation(button: HTMLElement, name: string) {
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  expect(panel.scrollTop).toBe(0)
+  expect(panel.contains(screen.getByRole('heading', { name }))).toBe(true)
+  expect(document.activeElement).toBe(button)
+  expect(button.parentElement?.classList.contains('has-[:focus-visible]:sticky')).toBe(true)
+  expect(button.parentElement?.classList.contains('bottom-0')).toBe(true)
+}
+
+test('read-only review retains Next and Previous between endpoints and returns focus at both ends', () => {
+  network()
+  render(view({ ...report([pier, oak, hill, lake]), review: undefined }))
+  click('Review zones')
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  function traverse(direction: string, middle: string[], end: string) {
+    const button = screen.getByRole('button', { name: direction })
+    panel.scrollTop = 70
+    keyboardFocus(button)
+    expect(panel.scrollTop).toBe(0)
+    for (const zone of middle) {
+      panel.scrollTop = 90
+      fireEvent.click(button)
+      expectPinnedNavigation(button, zone)
+    }
+    fireEvent.click(button)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: end }))
+  }
+  traverse('Next zone', ['Oak', 'Hill'], 'Lake')
+  traverse('Previous', ['Hill', 'Oak'], 'Pier')
 })
 
 test('only Keep records a zone at a shared stop and Review resumes the first outstanding choice', () => {
@@ -542,6 +594,7 @@ test('skip keeps the dropped route and its undo without accepting or placing a s
   click('Review zones')
   click(/Suggest another/)
   fireEvent.click(await screen.findByRole('button', { name: 'Skip' }))
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Review zones' }))
   pins('Lake')
   expect(screen.queryByRole('button', { name: /Accept reserve/ })).toBeNull()
   expect(post).toHaveBeenCalledTimes(1)

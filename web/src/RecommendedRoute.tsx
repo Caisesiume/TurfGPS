@@ -9,6 +9,9 @@ type Report = ReturnType<typeof parse>
 type Info = NonNullable<Report['routeInfo']>[number]
 const action = 'min-h-12 rounded-full bg-[#2256dd] px-5 font-semibold text-white active:bg-blue-800'
 const secondary = 'grid min-h-11 min-w-11 place-items-center rounded-full bg-[#f1f4f8] font-semibold'
+// Intermediate steps retain focus while the panel resets to show the zone.
+// Pin keyboard actions inside that panel without changing short-screen touch scrolling.
+const navigation = 'flex bottom-0 has-[:focus-visible]:sticky bg-white py-1'
 
 function walkDistance(metres: number) {
   if (metres < 1) return '<1 m'
@@ -168,6 +171,11 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const notice = useRef<{ first: number; scrollTop: number } | undefined>(undefined)
   const moveFocus = useRef(false)
   const lastRevision = useRef(0)
+
+  function showZoneForKeyboard(event: React.FocusEvent<HTMLDivElement>) {
+    // Tab can scroll the zone name away before the action row becomes sticky.
+    if (details.current && event.target.matches(':focus-visible')) details.current.scrollTop = 0
+  }
 
   function openDetails(first?: number) {
     notice.current = first === undefined ? undefined : { first, scrollTop: details.current?.scrollTop ?? 0 }
@@ -354,7 +362,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
             </>
           )}
           {active !== undefined && selected && editable && (
-            <div className="[@media(min-height:40rem)]:sticky bottom-0 flex items-stretch gap-2 bg-white py-1 text-sm">
+            <div onFocus={showZoneForKeyboard} className={navigation + ' [@media(min-height:40rem)]:sticky items-stretch gap-2 text-sm'}>
               <button type="button" aria-label="Previous" className={secondary + ' disabled:opacity-40'}
                 disabled={!!pending || active === 0} onClick={() => stepTo(active - 1)}>
                 <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -368,7 +376,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
             </div>
           )}
           {active !== undefined && !editable && (
-            <div className="flex gap-3">
+            <div onFocus={showZoneForKeyboard} className={navigation + ' gap-3'}>
               <button type="button" className={secondary + ' flex-1 disabled:opacity-40'} disabled={active === 0} onClick={() => stepTo(active - 1)}>Previous</button>
               {active + 1 < zones.length ?
                 <button type="button" className={action + ' flex-[2]'} onClick={() => stepTo(active + 1)}>Next zone</button> :
