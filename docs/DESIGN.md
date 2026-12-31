@@ -149,6 +149,8 @@ For a point-only crossing, follow the drive line for up to six screen pixels eac
 
 > This route includes private property. Please reconsider this route.
 
+**Suggested stops (FR-133, FR-135).** In review and the confirmed plan, show **Requires private road** once beside each system-suggested stop whose verified visit requires a private stretch of the warned route. Check each visit separately, even at the same location. Keep stopping notices separate. The Owner checks on mobile that both views make the affected stops clear (#276 AC14).
+
 **Confirmation (FR-134).** At `Ready`, when the review would otherwise make this the confirmed route, ask once per alternative for all its warned legs together (`DECISIONS.md § RD-068`). Accepting the alternative, accepting its zones or confirming access to a stop never confirms the warning. Until the required confirmation, the route remains unconfirmed, no portion can be dispatched and the route cannot be stored.
 
 **Controls.** In `Warning`, keep the marked map and warning visible and offer **Back to review** and **I confirm taking this route across private property**. Only the latter confirms the warning.

@@ -326,40 +326,44 @@ Resolved-by:  #273
 ```
 Statement:    The system shall tell the user, with every journey alternative
               it presents holding a warned leg, that the route includes
-              private property and should be reconsidered.
+              private property and should be reconsidered, identifying
+              in review and the confirmed plan each system-suggested stop
+              that requires a private stretch of that route.
 Category:     Recommendation disclosure
 Source:       SPECIFICATION.md § Enforceable exclusions;
-              DESIGN.md § Reviewing the recommended route
+              DESIGN.md § Reviewing a route across private property;
+              DECISIONS.md § RD-109
 Priority:     MUST
-Verification: test — a presented alternative holding a warned leg carries the
-              warning in `DESIGN.md`'s wording, saying both things, before the
-              user is asked to confirm it, and an alternative holding no
-              warned leg carries none
+Verification: test — check the exact route warning in DESIGN.md before the
+              confirmation prompt and the notice beside each affected visit
+              in review and the confirmed plan
 Acceptance:   given a journey alternative holding a warned leg, when it is
               presented, then the user is told, before being asked to confirm
               it, that the route includes private property and that it should
               be reconsidered
               given a journey alternative holding no warned leg, when it is
               presented, then no such warning is shown
+              given system-suggested stops on a warned route, when the
+              user reviews it or views the confirmed plan, then “Requires
+              private road” appears once beside each visit verified to
+              require the private stretch and nowhere else, even for
+              separate visits at the same location
+              given a replacement, reserve acceptance, edit or Undo, when
+              the route changes, then the notice reflects the verified
+              crossings for each resulting visit
 Status:       to-build
-Depends-on:   FR-129
-Volatility:   open-question — the wording is owed by `DESIGN.md`, to which
-              the Owner delegated it (`DECISIONS.md § RD-067`); what it must
-              say is the Owner's and is settled
+Depends-on:   FR-129;
+              FR-136
+Volatility:   settled
 Risk:         A warning that says only that the route is private reads as a
               note on a route the system stands behind: the user drives it
               because the plan offered it. Without the warning the
               highlighted stretch is a colour with no meaning.
-Rationale:    The Owner's words name both halves: the route is "displayed
-              with warnings that the route should be reconsidered and that
-              this route includes private property"
-              (`DECISIONS.md § RD-067`). They are one record and not two,
-              because they are one warning the Owner stated whole and a test
-              finds both in it or fails; what each says in words is
-              `DESIGN.md`'s, delegated by the Owner, and is not authored
-              here. Shown before the confirmation is asked, so FR-134
-              confirms a warning the user has seen.
-Resolved-by:  #273
+Rationale:    A route warning alone can leave the user unsure which
+              suggested stop requires the crossing. The notice identifies
+              the visit within the same warning. FR-134 still governs
+              confirmation of the route.
+Resolved-by:  #273, #276
 ```
 
 ## FR-135 — Owner judgement — a warned route's private stretches and warning are unmistakable
@@ -368,10 +372,12 @@ Resolved-by:  #273
 Statement:    The system shall present a journey alternative holding a warned
               leg so that a user sees, before being asked to confirm it,
               which part of the route is private and that the route should be
-              reconsidered.
+              reconsidered, with the affected system-suggested stops clear
+              in both review and the confirmed plan.
 Category:     Recommendation disclosure
 Source:       SPECIFICATION.md § Enforceable exclusions;
-              DESIGN.md § Reviewing the recommended route
+              DESIGN.md § Reviewing a route across private property;
+              DECISIONS.md § RD-109
 Priority:     MUST
 Verification: human-judgement — the Owner, on the built client at a mobile
               width, against the standard in the acceptance below, the
@@ -384,23 +390,24 @@ Acceptance:   the Owner examines the client presenting a journey alternative
               who reads nothing but that screen can tell which parts of the
               route are private and that the route should be reconsidered,
               before the confirmation is asked
+              the Owner examines the built mobile review before confirmation
+              and the confirmed plan with affected and unaffected stops
+              together and judges whether a user reading each screen alone
+              can tell exactly which suggested visits require a private road
 Status:       to-build
-Depends-on:   FR-132; FR-133
-Volatility:   settled — the standard is the Owner's ruling in
-              `DECISIONS.md § RD-067`
+Depends-on:   FR-132;
+              FR-133
+Volatility:   settled
 Risk:         A stretch drawn in a form a phone screen in daylight does not
               tell from the route, or a warning below the fold, passes every
               test FR-132 and FR-133 carry and leaves the user confirming a
               crossing they did not see.
-Rationale:    FR-132 and FR-133 test that the stretch is distinguished and
-              the warning shown; whether either is clear is what the Owner's
-              "clearly" asks, and no test answers it. Looked for first:
-              `CalculationSpecification.md` holds no threshold for the
-              legibility or contrast of anything presented, and none can be
-              derived from one there, and `DESIGN.md § Still owed by this document`
-              still owes the graphic profile and the page layouts, so no
-              standard short of the Owner's own words exists to test against.
-Resolved-by:  #273
+Rationale:    FR-132 and FR-133 test the markings and wording. Only the
+              Owner can judge whether the warning clearly connects the
+              private stretches to the affected stops on a phone.
+              CalculationSpecification.md supplies no legibility or contrast
+              threshold and none can be derived from its models.
+Resolved-by:  #273, #276
 ```
 
 ## FR-141 — Keep the stopping notice visible on placement and moves
