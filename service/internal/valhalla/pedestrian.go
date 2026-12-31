@@ -108,22 +108,114 @@ func (*traceMismatch) Error() string { return "the trace shape differs from the 
 type walkVertex struct {
 	Lat          float64 `json:"lat"`
 	Lon          float64 `json:"lon"`
-	SearchCutoff int     `json:"search_cutoff"`
+	SearchCutoff int     `json:"search_cutoff,omitempty"`
+}
+
+// Valhalla 3.9.1 parses search_cutoff in whole metres (src/worker.cc).
+// Constrain correlation at the routed endpoints, never the requested sites.
+func walkTraceRequest(points []planner.Point) traceRequest {
+	vertices := make([]walkVertex, len(points))
+	for i, p := range points {
+		vertices[i] = walkVertex{Lat: p.Latitude, Lon: p.Longitude}
+	}
+	vertices[0].SearchCutoff = 1
+	vertices[len(vertices)-1].SearchCutoff = 1
+	return traceRequest{Shape: vertices, Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
+		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}}
+}
+
+// Split two spans before the end so the encoded prefix and tight suffix
+// share only their join vertex.
+func (c *Client) retraceWalk(ctx context.Context, shape string, points []planner.Point, divergent []planner.Edge) ([]planner.Edge, error) {
+	join := len(points) - 3
+	prefix := points[:join+1]
+	// Keep the original polyline through the join (two deltas per vertex).
+	end := 0
+	for range 2 * len(prefix) {
+		_, next, err := decodeValue(shape, end)
+		if err != nil {
+			return nil, err
+		}
+		end = next
+	}
+	req := traceRequest{EncodedPolyline: shape[:end], Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
+		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}}
+	edges, err := c.exactWalkPart(ctx, req, prefix)
+	var mismatch *traceMismatch
+	if errors.As(err, &mismatch) && mismatch.missingLast(prefix) {
+		if slices.ContainsFunc(mismatch.edges, stationaryEdge) {
+			return nil, errors.New("walking prefix contains a stationary edge")
+		}
+		// Only a literal missing-last prefix can be completed. Never split again.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		edges, err = c.matchWalkEndpoints(ctx, prefix, mismatch.edges)
+		if err != nil {
+			return nil, fmt.Errorf("walking prefix final segment: %w", err)
+		}
+	} else if err != nil {
+		return nil, fmt.Errorf("walking prefix: %w", err)
+	}
+	suffix := points[join:]
+	final, err := c.exactWalkPart(ctx, walkTraceRequest(suffix), suffix)
+	if err != nil {
+		return nil, fmt.Errorf("walking suffix: %w", err)
+	}
+	edges = append(edges, final...)
+	// Geometry agrees through the penultimate vertex. Compare only those
+	// movements, independent of edge boundaries. The last routed pair moves
+	// and is never shared. The divergent answer can only veto a recovery.
+	fresh := movingWays(edges)
+	shared := len(fresh) - 1
+	original := movingWays(divergent)
+	if len(original) < shared || !slices.Equal(original[:shared], fresh[:shared]) {
+		return nil, errors.New("conflicting ways on shared walking segments")
+	}
+	return edges, nil
+}
+
+func movingWays(edges []planner.Edge) []int64 {
+	var ids []int64
+	for _, edge := range edges {
+		for i, p := range edge.Shape[1:] {
+			if p != edge.Shape[i] {
+				ids = append(ids, edge.WayID)
+			}
+		}
+	}
+	return ids
+}
+
+func stationaryEdge(edge planner.Edge) bool {
+	return !slices.ContainsFunc(edge.Shape, func(p planner.Point) bool { return p != edge.Shape[0] })
+}
+
+func (c *Client) exactWalkPart(ctx context.Context, req traceRequest, points []planner.Point) ([]planner.Edge, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	raw, err := c.post(ctx, c.traceURL, req)
+	if err != nil {
+		return nil, err
+	}
+	edges, err := indexedEdges(raw, points, slices.Equal[[]planner.Point])
+	if err != nil {
+		return nil, err
+	}
+	// Includes zero-index spans expanded to two copies of a vertex.
+	if slices.ContainsFunc(edges, stationaryEdge) {
+		return nil, errors.New("walking trace contains a stationary edge")
+	}
+	return edges, nil
 }
 
 // The first trace already identified every edge through the penultimate
 // vertex. A second request ending there can snap to a different incident
 // footway. Ask only for the remaining directed segment, without recursion.
 func (c *Client) matchWalkEndpoints(ctx context.Context, points []planner.Point, prior []planner.Edge) ([]planner.Edge, error) {
-	// Restrict both ends of the isolated approach to the smallest
-	// positive whole metre (Valhalla 3.9.1 src/worker.cc).
 	pair := points[len(points)-2:]
-	vertices := make([]walkVertex, len(pair))
-	for i, p := range pair {
-		vertices[i] = walkVertex{Lat: p.Latitude, Lon: p.Longitude, SearchCutoff: 1}
-	}
-	raw, err := c.post(ctx, c.traceURL, traceRequest{Shape: vertices, Costing: costingPedestrian, ShapeMatch: shapeMatchEdgeWalk,
-		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}})
+	raw, err := c.post(ctx, c.traceURL, walkTraceRequest(pair))
 	if err != nil {
 		return nil, fmt.Errorf("requesting final walking segment: %w", err)
 	}

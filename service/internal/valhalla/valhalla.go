@@ -137,6 +137,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
@@ -443,8 +444,16 @@ func (c *Client) traceShape(ctx context.Context, shape string, points []planner.
 
 	edges, err := tracedEdges(raw, points)
 	var mismatch *traceMismatch
-	if costing == costingPedestrian && errors.As(err, &mismatch) && ctx.Err() == nil && mismatch.missingLast(points) {
-		edges, err = c.matchWalkEndpoints(ctx, points, mismatch.edges)
+	if costing == costingPedestrian && errors.As(err, &mismatch) && ctx.Err() == nil {
+		last := len(points) - 1
+		switch {
+		case mismatch.missingLast(points):
+			edges, err = c.matchWalkEndpoints(ctx, points, mismatch.edges)
+		case last >= 3 && points[last-1] != points[last] &&
+			len(mismatch.shape) == len(points) && slices.Equal(mismatch.shape[:last], points[:last]) &&
+			slices.ContainsFunc(points[:last], func(p planner.Point) bool { return p != points[0] }):
+			edges, err = c.retraceWalk(ctx, shape, points, mismatch.edges)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
@@ -664,6 +673,10 @@ func sameWalk(route, trace []planner.Point) bool {
 // Even a complete walk can leave the route, including on the last
 // approach. Coverage of the trace alone cannot establish agreement.
 func tracedEdges(raw []byte, routeShape []planner.Point) ([]planner.Edge, error) {
+	return indexedEdges(raw, routeShape, sameWalk)
+}
+
+func indexedEdges(raw []byte, routeShape []planner.Point, matches func([]planner.Point, []planner.Point) bool) ([]planner.Edge, error) {
 	var r traceResponse
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, fmt.Errorf("the trace answer is not one: %w", err)
@@ -717,7 +730,7 @@ func tracedEdges(raw []byte, routeShape []planner.Point) ([]planner.Edge, error)
 		return nil, fmt.Errorf("the edges end at point %d of %d, want the shape covered to its last", next, len(shape))
 	}
 
-	if len(routeShape) < 2 || !sameWalk(routeShape, shape) {
+	if len(routeShape) < 2 || !matches(routeShape, shape) {
 		return nil, &traceMismatch{shape, edges}
 	}
 	return edges, nil
