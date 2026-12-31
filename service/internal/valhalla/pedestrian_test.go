@@ -106,6 +106,7 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 	stop := traceEdge{WayID: 93, BeginShapeIndex: 1, EndShapeIndex: 2}
 	tail := encodeShape([]planner.Point{traceC, traceD, traceD})
 	last := traceAnswer(tail, move, stop)
+	pair := traceAnswer(encodeShape(points[3:]), move)
 	wrongEnd := traceAnswer(encodeShape(append(slices.Clone(points[:4]), traceA)), traceEdge{WayID: 99, EndShapeIndex: 4})
 	for _, tc := range []struct {
 		name    string
@@ -113,15 +114,22 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 		want    []int64
 	}{
 		{"exact", []string{exact}, []int64{91, 92}},
-		{"replace whole trace", []string{wrongEnd, exact}, []int64{91, 92}},
+		{"fresh prefix and final segment", []string{wrongEnd, first, pair}, []int64{91, 92, 93}},
+		{"whole answer to prefix", []string{wrongEnd, exact}, nil},
 		{"still divergent", []string{wrongEnd, wrongEnd}, nil},
-		{"retry truncated", []string{wrongEnd, first}, nil},
-		{"retry dropped duplicate", []string{wrongEnd, traceAnswer(encodeShape([]planner.Point{traceA, traceB, traceC, traceD}), traceEdge{WayID: 91, EndShapeIndex: 3})}, nil},
-		{"retry extra stationary edge", []string{wrongEnd, traceAnswer(shape, traceEdge{WayID: 94}, traceEdge{WayID: 91, EndShapeIndex: 4})}, nil},
-		{"retry terminal only", []string{wrongEnd, last}, nil},
-		{"retry unnamed", []string{wrongEnd, strings.Replace(exact, "91", "0", 1)}, nil},
-		{"retry uncovered", []string{wrongEnd, traceAnswer(shape, move)}, nil},
-		{"retry refused", []string{wrongEnd, ""}, nil},
+		{"prefix truncated", []string{wrongEnd, traceAnswer(encodeShape(points[:3]), traceEdge{WayID: 91, EndShapeIndex: 2})}, nil},
+		{"prefix dropped duplicate", []string{wrongEnd, traceAnswer(encodeShape([]planner.Point{traceA, traceB, traceC}), traceEdge{WayID: 91, EndShapeIndex: 2})}, nil},
+		{"prefix extra stationary edge", []string{wrongEnd, traceAnswer(short, traceEdge{WayID: 94}, traceEdge{WayID: 91, EndShapeIndex: 3})}, nil},
+		{"prefix terminal only", []string{wrongEnd, last}, nil},
+		{"prefix unnamed", []string{wrongEnd, strings.Replace(first, "91", "0", 1)}, nil},
+		{"prefix uncovered", []string{wrongEnd, traceAnswer(short, move)}, nil},
+		{"prefix refused", []string{wrongEnd, ""}, nil},
+		{"fresh final refused", []string{wrongEnd, first, ""}, nil},
+		{"fresh final reversed", []string{wrongEnd, first, traceAnswer(encodeShape([]planner.Point{traceD, traceC}), move)}, nil},
+		{"fresh final wrong join", []string{wrongEnd, first, traceAnswer(encodeShape([]planner.Point{traceB, traceD}), move)}, nil},
+		{"fresh final extra copy", []string{wrongEnd, first, last}, nil},
+		{"fresh final missing index", []string{wrongEnd, first, strings.Replace(pair, "end_shape_index", "unused", 1)}, nil},
+		{"fresh final wrong endpoint", []string{wrongEnd, first, traceAnswer(encodeShape([]planner.Point{traceC, traceA}), move)}, nil},
 		{"two missing", []string{traceAnswer(encodeShape(points[:2]), move)}, nil},
 		{"divergent end", []string{traceAnswer(encodeShape([]planner.Point{traceA, traceB, traceD}), traceEdge{WayID: 93, EndShapeIndex: 2})}, nil},
 		{"unrelated", []string{traceAnswer(encodeShape(points[3:]), move)}, nil},
@@ -165,8 +173,8 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 
 					var want []any
 					probe := points[3:]
-					if tc.replies[0] == wrongEnd {
-						probe = points
+					if i == 1 && tc.replies[0] == wrongEnd {
+						probe = points[:4]
 					}
 					for j, p := range probe {
 						vertex := map[string]any{"lat": p.Latitude, "lon": p.Longitude}
@@ -206,6 +214,58 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 				t.Fatalf("path %+v, err %v", path, err)
 			}
 		})
+	}
+}
+
+// Polyline vertices from the pinned PBF. Only the initial divergence is
+// recorded engine evidence. The two successful answers are test doubles.
+func TestPedestrianBridgeReturn(t *testing.T) {
+	points := []planner.Point{
+		{Latitude: 57.707050, Longitude: 11.968892},
+		{Latitude: 57.707034, Longitude: 11.968900},
+		{Latitude: 57.706924, Longitude: 11.968963},
+		{Latitude: 57.706915, Longitude: 11.968966},
+		{Latitude: 57.706848, Longitude: 11.968910},
+		{Latitude: 57.706747, Longitude: 11.968826},
+	}
+	north := planner.Point{Latitude: 57.7070653, Longitude: 11.9688825}
+	ids := []int64{139212861, 44500665, 1179958576, 1179958576, 1179958576}
+	reply := func(vertices []planner.Point, ways []int64) string {
+		var edges []traceEdge
+		for i, id := range ways {
+			edges = append(edges, traceEdge{WayID: id, BeginShapeIndex: i, EndShapeIndex: i + 1})
+		}
+		return traceAnswer(encodeShape(vertices), edges...)
+	}
+	divergent := slices.Clone(points)
+	divergent[5] = planner.Point{Latitude: 57.706828, Longitude: 11.968781}
+	var calls atomic.Int32
+	c := startFake(t, &fakeEngine{respond: func(map[string]any) (int, string) {
+		return 200, answer(leg{Shape: encodeShape(points), Maneuvers: []maneuver{{TravelMode: "pedestrian", TravelType: "foot"}}})
+	}, trace: func(req map[string]any) (int, string) {
+		switch calls.Add(1) {
+		case 1:
+			return 200, reply(divergent, append(slices.Clone(ids[:4]), 1179958583))
+		case 2:
+			if vertices, ok := req["shape"].([]any); ok && len(vertices) == len(points) {
+				return 400, `{"error_code":443}`
+			}
+			return 200, reply(points[:5], ids[:4])
+		case 3:
+			return 200, reply(points[4:], ids[4:])
+		default:
+			return 500, ""
+		}
+	}})
+	path, err := c.PedestrianPath(t.Context(), north, points[5])
+	if err != nil || calls.Load() != 3 || path.RequestedFrom != north || path.RequestedTo != points[5] ||
+		!slices.Equal(joined(path.Edges), points) || len(path.Edges) != len(ids) {
+		t.Fatalf("%d traces, path %+v, error %v", calls.Load(), path, err)
+	}
+	for i, edge := range path.Edges {
+		if edge.WayID != ids[i] || !slices.Equal(edge.Shape, points[i:i+2]) {
+			t.Fatalf("span %d: %+v", i, edge)
+		}
 	}
 }
 

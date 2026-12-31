@@ -124,28 +124,40 @@ func walkTraceRequest(points []planner.Point) traceRequest {
 		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}}
 }
 
-// A different final vertex invalidates the entire trace, even its prefix.
-// Retry once without reusing any way IDs or attempting segment recovery.
+// Discard the divergent trace in full. The two independent edge walks
+// share only the penultimate route vertex, never a directed span.
 func (c *Client) retraceWalk(ctx context.Context, points []planner.Point) ([]planner.Edge, error) {
+	join := len(points) - 2
+	prefix, err := c.exactWalkPart(ctx, points[:join+1])
+	if err != nil {
+		return nil, fmt.Errorf("walking prefix: %w", err)
+	}
+	final, err := c.exactWalkPart(ctx, points[join:])
+	if err != nil {
+		return nil, fmt.Errorf("final walking segment: %w", err)
+	}
+	return append(prefix, final...), nil
+}
+
+func (c *Client) exactWalkPart(ctx context.Context, points []planner.Point) ([]planner.Edge, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	raw, err := c.post(ctx, c.traceURL, walkTraceRequest(points))
 	if err != nil {
-		return nil, fmt.Errorf("requesting whole walking trace: %w", err)
+		return nil, err
 	}
-	edges, err := tracedEdges(raw, points)
+	edges, err := indexedEdges(raw, points, slices.Equal[[]planner.Point])
 	if err != nil {
-		return nil, fmt.Errorf("checking whole walking trace: %w", err)
+		return nil, err
 	}
-	// sameWalk ignores stationary copies. Require literal coverage here.
-	next := 0
+	// A zero-index span expands to a duplicate vertex in the published path.
+	spans := 0
 	for _, edge := range edges {
-		end := next + len(edge.Shape)
-		if end > len(points) || !slices.Equal(edge.Shape, points[next:end]) {
-			return nil, errors.New("walking trace changed routed vertices")
-		}
-		next = end - 1
+		spans += len(edge.Shape) - 1
 	}
-	if next != len(points)-1 {
-		return nil, errors.New("walking trace omitted routed vertices")
+	if spans != len(points)-1 {
+		return nil, errors.New("walking trace added stationary edges")
 	}
 	return edges, nil
 }

@@ -210,15 +210,29 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 			// opposite direction would abort TraceWalk first.
 			path, err := c.PedestrianPath(t.Context(), from, to)
 			if len(request) != len(mapped) && i == 1 {
-				// Pin the independent whole return as well as the divergent
-				// encoded control. Log engine evidence even on refusal.
-				req := walkTraceRequest(points)
-				raw, probeErr := c.post(t.Context(), c.traceURL, req)
-				t.Logf("whole return request %+v, response %s, error %v", req, raw, probeErr)
-				if probeErr != nil {
-					t.Errorf("whole return probe: %v", probeErr)
-				} else {
-					checkBridgeAnswer(t, raw, points, ids)
+				// Run both probes even when production stops at the prefix.
+				for _, part := range []struct {
+					name       string
+					start, end int
+				}{
+					{"prefix", 0, last},
+					{"final", last, len(ids)},
+				} {
+					t.Run(part.name, func(t *testing.T) {
+						want := points[part.start : part.end+1]
+						raw, err := probeBridgePart(t, c, want)
+						if err != nil {
+							t.Fatal(err)
+						}
+						checkBridgeAnswer(t, raw, want, ids[part.start:part.end])
+					})
+				}
+				if t.Failed() {
+					// Diagnose correlation at the preceding vertex without
+					// counting any diagnostic as crossing evidence.
+					probeBridgePart(t, c, points[:last])
+					probeBridgePart(t, c, points[last-1:last+1])
+					probeBridgePart(t, c, points[last-1:])
 				}
 			}
 			if err != nil || path.RequestedFrom != from || path.RequestedTo != to || !slices.Equal(joined(path.Edges), points) {
@@ -312,6 +326,24 @@ func bridgeRoute(t *testing.T, c *Client, from, to planner.Point) ([]planner.Poi
 	}
 	t.Logf("/route %v", points)
 	return points, encoded
+}
+
+// Build the raw fixture request independently of walkTraceRequest.
+func probeBridgePart(t *testing.T, c *Client, points []planner.Point) ([]byte, error) {
+	t.Helper()
+	shape := make([]map[string]any, len(points))
+	for i, p := range points {
+		shape[i] = map[string]any{"lat": p.Latitude, "lon": p.Longitude}
+	}
+	shape[0]["search_cutoff"] = 1
+	shape[len(shape)-1]["search_cutoff"] = 1
+	req := map[string]any{
+		"shape": shape, "shape_match": "edge_walk", "costing": "pedestrian",
+		"filters": traceFilters{Attributes: traceAttributes, Action: "include"},
+	}
+	raw, err := c.post(t.Context(), c.traceURL, req)
+	t.Logf("return probe %+v, response %s, error %v", req, raw, err)
+	return raw, err
 }
 
 func checkBridgeTrace(t *testing.T, c *Client, encoded string, want []planner.Point, ids []int64) {
