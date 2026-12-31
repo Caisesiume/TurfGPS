@@ -109,7 +109,10 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 	prefix := encodeShape(points[:3])
 	fresh := traceAnswer(prefix, traceEdge{WayID: 95, EndShapeIndex: 2})
 	suffix := traceAnswer(encodeShape(points[2:]), move, stop)
-	wrongEnd := traceAnswer(encodeShape(append(slices.Clone(points[:4]), traceA)), traceEdge{WayID: 99, EndShapeIndex: 4})
+	divergent := encodeShape(append(slices.Clone(points[:4]), traceA))
+	wrongEnd := traceAnswer(divergent, traceEdge{WayID: 95, EndShapeIndex: 1},
+		traceEdge{WayID: 93, BeginShapeIndex: 1, EndShapeIndex: 3},
+		traceEdge{WayID: 99, BeginShapeIndex: 3, EndShapeIndex: 4})
 	for _, tc := range []struct {
 		name    string
 		replies []string
@@ -117,6 +120,9 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 	}{
 		{"exact", []string{exact}, []int64{91, 92}},
 		{"fresh prefix and suffix", []string{wrongEnd, fresh, suffix}, []int64{95, 93, 93}},
+		{"conflicting prefix", []string{wrongEnd, traceAnswer(prefix, traceEdge{WayID: 99, EndShapeIndex: 2}), suffix}, nil},
+		{"conflicting shared suffix", []string{wrongEnd, fresh, traceAnswer(encodeShape(points[2:]), traceEdge{WayID: 99, EndShapeIndex: 2})}, nil},
+		{"stationary prefix edge", []string{wrongEnd, traceAnswer(prefix, traceEdge{WayID: 95, EndShapeIndex: 1}, stop)}, nil},
 		{"whole answer to prefix", []string{wrongEnd, exact}, nil},
 		{"still divergent", []string{wrongEnd, wrongEnd}, nil},
 		{"prefix stationary final pair", []string{wrongEnd, traceAnswer(encodeShape(points[:2]), move)}, nil},
@@ -213,6 +219,67 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 	}
 }
 
+func TestPedestrianRetraceEvidence(t *testing.T) {
+	a, b, c, d := traceA, traceB, traceC, traceD
+	edge := func(points []planner.Point, id int64) string {
+		return traceAnswer(encodeShape(points), traceEdge{WayID: id, EndShapeIndex: len(points) - 1})
+	}
+	for _, tc := range []struct {
+		name   string
+		points []planner.Point
+		prefix string
+		traces int32
+		cancel bool
+	}{
+		{"stationary prefix", []planner.Point{a, a, b, c}, edge([]planner.Point{a, a}, 91), 2, false},
+		{"stationary edge before missing last", []planner.Point{a, a, b, c, b, c},
+			traceAnswer(encodeShape([]planner.Point{a, a, b}), traceEdge{WayID: 91, EndShapeIndex: 1}, traceEdge{WayID: 92, BeginShapeIndex: 1, EndShapeIndex: 2}), 2, false},
+		{"stationary suffix edge", []planner.Point{a, b, b, c}, edge([]planner.Point{a, b}, 92), 3, false},
+		{"cancel prefix", []planner.Point{a, b, a, c}, edge([]planner.Point{a, b}, 92), 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			points := tc.points
+			divergent := slices.Clone(points)
+			divergent[len(points)-1] = d
+			var calls atomic.Int32
+			client := startFake(t, &fakeEngine{trace: func(map[string]any) (int, string) {
+				switch calls.Add(1) {
+				case 1:
+					return 200, edge(divergent, 92)
+				case 2:
+					if tc.cancel {
+						cancel()
+					}
+					return 200, tc.prefix
+				case 3:
+					if len(points) == 6 {
+						return 200, edge(points[2:4], 92)
+					}
+					suffix := points[len(points)-3:]
+					if suffix[0] == suffix[1] {
+						return 200, traceAnswer(encodeShape(suffix), traceEdge{WayID: 92, EndShapeIndex: 1}, traceEdge{WayID: 92, BeginShapeIndex: 1, EndShapeIndex: 2})
+					}
+					return 200, edge(suffix, 92)
+				case 4:
+					return 200, edge(points[3:], 92)
+				default:
+					return 500, ""
+				}
+			}})
+			edges, err := client.traceShape(ctx, encodeShape(points), points, costingPedestrian)
+			want := ErrWaysUnnamed
+			if tc.cancel {
+				want = context.Canceled
+			}
+			if !errors.Is(err, want) || len(edges) != 0 || calls.Load() != tc.traces {
+				t.Fatalf("%d traces, edges %+v, error %v", calls.Load(), edges, err)
+			}
+		})
+	}
+}
+
 func checkWalkProbe(t *testing.T, req map[string]any, probe []planner.Point) {
 	t.Helper()
 	var want []any
@@ -257,7 +324,9 @@ func TestPedestrianBridgeReturn(t *testing.T) {
 	}{
 		{"exact", reply(points[2:4], ids[2:3]), 4},
 		{"reversed pair", reply([]planner.Point{points[3], points[2]}, ids[2:3]), 3},
-		{"extra pair vertex", reply([]planner.Point{points[2], points[3], points[3]}, ids[2:4]), 3},
+		{"repeated endpoint", reply([]planner.Point{points[2], points[3], points[3]}, ids[2:4]), 4},
+		{"repeated endpoint different way", reply([]planner.Point{points[2], points[3], points[3]}, []int64{ids[2], 1179958583}), 3},
+		{"stationary pair", reply([]planner.Point{points[2], points[2]}, ids[2:3]), 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32

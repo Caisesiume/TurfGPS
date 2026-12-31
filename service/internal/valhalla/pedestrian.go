@@ -124,9 +124,9 @@ func walkTraceRequest(points []planner.Point) traceRequest {
 		Filters: traceFilters{Attributes: traceAttributes, Action: "include"}}
 }
 
-// Discard the divergent answer. Split two spans before the end so the
-// encoded prefix and tight suffix share only their join vertex.
-func (c *Client) retraceWalk(ctx context.Context, shape string, points []planner.Point) ([]planner.Edge, error) {
+// Split two spans before the end so the encoded prefix and tight suffix
+// share only their join vertex.
+func (c *Client) retraceWalk(ctx context.Context, shape string, points []planner.Point, divergent []planner.Edge) ([]planner.Edge, error) {
 	join := len(points) - 3
 	prefix := points[:join+1]
 	// Keep the original polyline through the join (two deltas per vertex).
@@ -143,13 +143,17 @@ func (c *Client) retraceWalk(ctx context.Context, shape string, points []planner
 	edges, err := c.exactWalkPart(ctx, req, prefix)
 	var mismatch *traceMismatch
 	if errors.As(err, &mismatch) && mismatch.missingLast(prefix) {
-		// Only a literal missing-last prefix can be completed. Never split again.
-		pair := prefix[len(prefix)-2:]
-		terminal, pairErr := c.exactWalkPart(ctx, walkTraceRequest(pair), pair)
-		if pairErr != nil {
-			return nil, fmt.Errorf("walking prefix final segment: %w", pairErr)
+		if slices.ContainsFunc(mismatch.edges, stationaryEdge) {
+			return nil, errors.New("walking prefix contains a stationary edge")
 		}
-		edges = append(mismatch.edges, terminal...)
+		// Only a literal missing-last prefix can be completed. Never split again.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		edges, err = c.matchWalkEndpoints(ctx, prefix, mismatch.edges)
+		if err != nil {
+			return nil, fmt.Errorf("walking prefix final segment: %w", err)
+		}
 	} else if err != nil {
 		return nil, fmt.Errorf("walking prefix: %w", err)
 	}
@@ -158,7 +162,33 @@ func (c *Client) retraceWalk(ctx context.Context, shape string, points []planner
 	if err != nil {
 		return nil, fmt.Errorf("walking suffix: %w", err)
 	}
-	return append(edges, final...), nil
+	edges = append(edges, final...)
+	// Geometry agrees through the penultimate vertex. Compare only those
+	// movements, independent of edge boundaries. The last routed pair moves
+	// and is never shared. The divergent answer can only veto a recovery.
+	fresh := movingWays(edges)
+	shared := len(fresh) - 1
+	original := movingWays(divergent)
+	if len(original) < shared || !slices.Equal(original[:shared], fresh[:shared]) {
+		return nil, errors.New("conflicting ways on shared walking segments")
+	}
+	return edges, nil
+}
+
+func movingWays(edges []planner.Edge) []int64 {
+	var ids []int64
+	for _, edge := range edges {
+		for i, p := range edge.Shape[1:] {
+			if p != edge.Shape[i] {
+				ids = append(ids, edge.WayID)
+			}
+		}
+	}
+	return ids
+}
+
+func stationaryEdge(edge planner.Edge) bool {
+	return !slices.ContainsFunc(edge.Shape, func(p planner.Point) bool { return p != edge.Shape[0] })
 }
 
 func (c *Client) exactWalkPart(ctx context.Context, req traceRequest, points []planner.Point) ([]planner.Edge, error) {
@@ -173,13 +203,9 @@ func (c *Client) exactWalkPart(ctx context.Context, req traceRequest, points []p
 	if err != nil {
 		return nil, err
 	}
-	// A zero-index span expands to a duplicate vertex in the published path.
-	spans := 0
-	for _, edge := range edges {
-		spans += len(edge.Shape) - 1
-	}
-	if spans != len(points)-1 {
-		return nil, errors.New("walking trace added stationary edges")
+	// Includes zero-index spans expanded to two copies of a vertex.
+	if slices.ContainsFunc(edges, stationaryEdge) {
+		return nil, errors.New("walking trace contains a stationary edge")
 	}
 	return edges, nil
 }

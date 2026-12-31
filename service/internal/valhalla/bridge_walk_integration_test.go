@@ -214,10 +214,13 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 				// it stops one span short. Check both tight requests here.
 				join := len(points) - 3
 				t.Run("prefix final pair", func(t *testing.T) {
-					checkTightBridgeTrace(t, c, points[join-1:join+1], ids[join-1:join])
+					// Pinned job 52873675123 repeated the endpoint on the same way.
+					want := []planner.Point{points[join-1], points[join], points[join]}
+					id := ids[join-1]
+					checkTightBridgeTrace(t, c, points[join-1:join+1], want, []int64{id, id})
 				})
 				t.Run("suffix", func(t *testing.T) {
-					checkTightBridgeTrace(t, c, points[join:], ids[join:])
+					checkTightBridgeTrace(t, c, points[join:], points[join:], ids[join:])
 				})
 			}
 			if err != nil || path.RequestedFrom != from || path.RequestedTo != to || !slices.Equal(joined(path.Edges), points) {
@@ -314,7 +317,7 @@ func bridgeRoute(t *testing.T, c *Client, from, to planner.Point) ([]planner.Poi
 }
 
 // Build the raw fixture request independently of walkTraceRequest.
-func checkTightBridgeTrace(t *testing.T, c *Client, points []planner.Point, ids []int64) {
+func checkTightBridgeTrace(t *testing.T, c *Client, points, want []planner.Point, ids []int64) {
 	t.Helper()
 	shape := make([]map[string]any, len(points))
 	for i, p := range points {
@@ -330,7 +333,7 @@ func checkTightBridgeTrace(t *testing.T, c *Client, points []planner.Point, ids 
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkBridgeAnswer(t, raw, points, ids)
+	checkBridgeAnswer(t, raw, want, ids)
 }
 
 func checkBridgeTrace(t *testing.T, c *Client, encoded string, want []planner.Point, ids []int64) {

@@ -452,7 +452,7 @@ func (c *Client) traceShape(ctx context.Context, shape string, points []planner.
 		case last >= 3 && points[last-1] != points[last] &&
 			len(mismatch.shape) == len(points) && slices.Equal(mismatch.shape[:last], points[:last]) &&
 			slices.ContainsFunc(points[:last], func(p planner.Point) bool { return p != points[0] }):
-			edges, err = c.retraceWalk(ctx, shape, points)
+			edges, err = c.retraceWalk(ctx, shape, points, mismatch.edges)
 		}
 	}
 	if err != nil {
