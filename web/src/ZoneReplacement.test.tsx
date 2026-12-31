@@ -80,6 +80,39 @@ function pins(...names: string[]) {
   expect(screen.getAllByLabelText(/^Leg \d+$/)).toHaveLength(2)
 }
 
+test('Keep moves focus to each new zone so repeated Enter cannot keep it too', () => {
+  network()
+  render(view(report([pier, oak, hill, lake])))
+  const button = (name: string) => screen.getByRole('button', { name })
+  // jsdom does not dispatch the native button click for Enter.
+  function enter() {
+    const target = document.activeElement!
+    if (fireEvent.keyDown(target, { key: 'Enter' }) && target instanceof HTMLButtonElement) fireEvent.click(target)
+  }
+  function keepTo(name: string) {
+    button('Keep zone').focus()
+    enter()
+    const heading = screen.getByRole('heading', { name })
+    expect(document.activeElement).toBe(heading)
+    enter()
+    expect(screen.getByRole('heading', { name })).toBe(heading)
+  }
+
+  click('Zone 2, Oak')
+  keepTo('Hill')
+  button('Previous').focus()
+  enter()
+  expect(document.activeElement).toBe(button('Previous'))
+  enter()
+  screen.getByRole('heading', { name: 'Pier' })
+  keepTo('Hill') // Skip the already kept Oak.
+  keepTo('Lake')
+  button('Keep zone').focus()
+  enter()
+  expect(document.activeElement).toBe(button('Review zones'))
+  screen.getByText('4 of 4 kept · 0 to review')
+})
+
 test('only Keep records a zone at a shared stop and Review resumes the first outstanding choice', () => {
   const post = network()
   const data = report([pier, { ...oak, stop: pier.stop }, lake])

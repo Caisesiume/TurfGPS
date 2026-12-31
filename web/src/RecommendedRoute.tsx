@@ -235,7 +235,11 @@ function SelectedRoute({ session, geometry, info, editor }: {
     session.keep(selected.id)
     const next = remaining.find(index => index > active)
     if (next === undefined) returnToRoute()
-    else stepTo(next)
+    else {
+      // Keep can stay enabled below the reset scroll position on short screens.
+      moveFocus.current = true
+      setActive(next)
+    }
   }
   const at = active === undefined ? undefined : numbered.findIndex(({ first, count }) => active < first + count)
   // Shared walks overlap. Only the last path covers the full visit.
