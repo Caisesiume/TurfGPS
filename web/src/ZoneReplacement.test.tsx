@@ -80,6 +80,131 @@ function pins(...names: string[]) {
   expect(screen.getAllByLabelText(/^Leg \d+$/)).toHaveLength(2)
 }
 
+function keyboardFocus(button: HTMLElement) {
+  // jsdom does not apply the browser's keyboard focus ring heuristic.
+  const matches = button.matches.bind(button)
+  const selector = vi.spyOn(button, 'matches').mockImplementation(query => query === ':focus-visible' || matches(query))
+  try {
+    button.focus()
+  } finally {
+    selector.mockRestore()
+  }
+}
+
+test('Keep moves focus to each new zone so repeated Enter cannot keep it too', () => {
+  network()
+  render(view(report([pier, oak, hill, lake])))
+  const button = (name: string) => screen.getByRole('button', { name })
+  // jsdom does not dispatch the native button click for Enter.
+  function enter() {
+    const target = document.activeElement!
+    if (fireEvent.keyDown(target, { key: 'Enter' }) && target instanceof HTMLButtonElement) fireEvent.click(target)
+  }
+  function keepTo(name: string) {
+    button('Keep zone').focus()
+    enter()
+    const heading = screen.getByRole('heading', { name })
+    expect(document.activeElement).toBe(heading)
+    enter()
+    expect(screen.getByRole('heading', { name })).toBe(heading)
+  }
+
+  click('Zone 2, Oak')
+  keepTo('Hill')
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  for (const name of ['Previous', 'Suggest another', 'Keep zone']) {
+    panel.scrollTop = 106
+    keyboardFocus(button(name))
+    expectPinnedNavigation(button(name), 'Hill')
+  }
+  button('Previous').focus()
+  enter()
+  expect(document.activeElement).toBe(button('Previous'))
+  expectPinnedNavigation(button('Previous'), 'Oak')
+  enter()
+  const pierHeading = screen.getByRole('heading', { name: 'Pier' })
+  expect(document.activeElement).toBe(pierHeading)
+  keepTo('Hill') // Skip the already kept Oak.
+  keepTo('Lake')
+  button('Keep zone').focus()
+  enter()
+  expect(document.activeElement).toBe(button('Review zones'))
+  screen.getByText('4 of 4 kept · 0 to review')
+})
+
+// jsdom has no layout. Check that the retained control's row pins to the
+// panel edge for keyboard focus while the new zone stays at the top.
+function expectPinnedNavigation(button: HTMLElement, name: string) {
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  expect(panel.scrollTop).toBe(0)
+  expect(panel.contains(screen.getByRole('heading', { name }))).toBe(true)
+  expect(document.activeElement).toBe(button)
+  expect(button.parentElement?.classList.contains('has-[:focus-visible]:sticky')).toBe(true)
+  expect(button.parentElement?.classList.contains('bottom-0')).toBe(true)
+}
+
+test('read-only review retains Next and Previous between endpoints and returns focus at both ends', () => {
+  network()
+  render(view({ ...report([pier, oak, hill, lake]), review: undefined }))
+  click('Review zones')
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  function traverse(direction: string, middle: string[], end: string) {
+    const button = screen.getByRole('button', { name: direction })
+    panel.scrollTop = 70
+    keyboardFocus(button)
+    expect(panel.scrollTop).toBe(0)
+    for (const zone of middle) {
+      panel.scrollTop = 90
+      fireEvent.click(button)
+      expectPinnedNavigation(button, zone)
+    }
+    fireEvent.click(button)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: end }))
+  }
+  traverse('Next zone', ['Oak', 'Hill'], 'Lake')
+  traverse('Previous', ['Hill', 'Oak'], 'Pier')
+})
+
+test('only Keep records a zone at a shared stop and Review resumes the first outstanding choice', () => {
+  const post = network()
+  const data = report([pier, { ...oak, stop: pier.stop }, lake])
+  render(view({ ...data, routes: [[{ zone: pier.id, additionalZones: [oak.id], notices: [] }, data.routes[0]![2]]] }))
+  click('Zone 2, Oak')
+  click('Overview')
+  screen.getByText('0 of 3 kept · 3 to review')
+  click('Zone 2, Oak')
+  click('Keep zone')
+  screen.getByRole('heading', { name: 'Lake' })
+  click('Previous')
+  screen.getByText('Kept')
+  click('Overview')
+  screen.getByText('1 of 3 kept · 2 to review')
+  screen.getByText('Still to review · 1, 3')
+  click('Review zones')
+  screen.getByRole('heading', { name: 'Pier' })
+  click('Keep zone')
+  screen.getByRole('heading', { name: 'Lake' })
+  click('Keep zone')
+  screen.getByText('3 of 3 kept · 0 to review')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Review zones' }))
+  expect(post).not.toHaveBeenCalled()
+})
+
+test('switching editable routes clears choices even for the same zone', () => {
+  network()
+  const first = report([lake])
+  const second = report([pier, lake])
+  render(view({
+    ...first, routes: [...first.routes, ...second.routes], routeInfo: [...first.routeInfo, ...second.routeInfo],
+    review: { ...first.review, routes: [true, true] },
+  }))
+  click('Review zones')
+  click('Keep zone')
+  screen.getByText('1 of 1 kept · 0 to review')
+  chooseSecondRoute()
+  screen.getByText('0 of 2 kept · 2 to review')
+})
+
 test('replaces on the chosen route, rejects the suggestion, then keeps it and advances locally', async () => {
   const first = report([lake])
   const second = report([pier, lake])
@@ -126,6 +251,7 @@ test('replaces on the chosen route, rejects the suggestion, then keeps it and ad
   await screen.findByRole('heading', { name: 'Oak' })
   pins('Oak', 'Lake')
   expect(screen.queryByRole('button', { name: /Undo/ })).toBeNull()
+  screen.getByText('0 of 2 kept · 2 to review')
   expect(screen.queryByText(/Stretch route exceeds/)).toBeNull()
   checkRequest(post, 3, { revision: 2, route: 0, action: 'undo' })
 })
@@ -159,8 +285,11 @@ test.each([409, 410])('HTTP %i keeps the proposal browsable but requires replann
   click('Review zones')
   click(/Suggest another/)
   await screen.findByRole('heading', { name: 'Oak' })
+  click('Keep zone')
+  click('Previous')
   click(status === 409 ? /Undo/ : /Suggest another/)
   expect((await screen.findByRole('alert')).textContent).toMatch(/Replan your journey/)
+  expect(screen.queryByText(/kept ·/)).toBeNull()
   pins('Oak', 'Lake')
   expect(screen.getByText('Oak parking notice.')).toBeTruthy()
   expect(document.body.textContent).not.toContain(token)
@@ -284,11 +413,13 @@ test('cancelling placement keeps edits, confirming starts a new review and retai
   click('Review zones')
   click(/Suggest another/)
   await screen.findByRole('heading', { name: 'Oak' })
+  click('Keep zone')
   click('Place stop')
   click('Zone 1, Oak')
   expect.soft(screen.queryAllByText(uncertainty)).toHaveLength(1)
   expect(screen.getByText('Oak parking notice.')).toBeTruthy()
   click('Cancel placement')
+  screen.getByText('1 of 1 kept · 0 to review')
   pins('Oak')
   expect(screen.getByRole('button', { name: /Undo/ })).toBeTruthy()
   expect(post).toHaveBeenCalledTimes(1)
@@ -296,6 +427,7 @@ test('cancelling placement keeps edits, confirming starts a new review and retai
   await act(async () => click('Zone 1, Oak'))
   click('Confirm access and add stop')
   await screen.findByRole('button', { name: 'Your stop 1' })
+  screen.getByText('0 of 1 kept · 1 to review')
   pins('Pier')
   expect(screen.getByRole('status').textContent).toContain('Your stop 1 · ' + uncertainty)
   expect(screen.queryByRole('button', { name: /Undo/ })).toBeNull()
@@ -396,12 +528,14 @@ test('only explicit consent adds the reserve, widens time and allows undo to the
   expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Optional reserve Oak' }))
   expect(screen.getByText(/coordinates/i)).toBeTruthy()
   expect(screen.getByText(/upper bound/i)).toBeTruthy()
+  screen.getByText('0 of 1 kept · 1 to review')
   pins('Lake')
   expect(post).toHaveBeenCalledTimes(1)
   fireEvent.click(add)
   await screen.findByRole('heading', { name: 'Oak' })
   pins('Oak', 'Lake')
   checkRequest(post, 1, { revision: 1, route: 0, action: 'accept', zone: oak.id })
+  screen.getByText('0 of 2 kept · 2 to review')
   expect(screen.getByText('+1 min to +3 min 0.5 s')).toBeTruthy()
   expect(screen.getByText(uncertainty)).toBeTruthy()
   click('Overview')
@@ -460,6 +594,7 @@ test('skip keeps the dropped route and its undo without accepting or placing a s
   click('Review zones')
   click(/Suggest another/)
   fireEvent.click(await screen.findByRole('button', { name: 'Skip' }))
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Review zones' }))
   pins('Lake')
   expect(screen.queryByRole('button', { name: /Accept reserve/ })).toBeNull()
   expect(post).toHaveBeenCalledTimes(1)

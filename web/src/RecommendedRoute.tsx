@@ -9,6 +9,9 @@ type Report = ReturnType<typeof parse>
 type Info = NonNullable<Report['routeInfo']>[number]
 const action = 'min-h-12 rounded-full bg-[#2256dd] px-5 font-semibold text-white active:bg-blue-800'
 const secondary = 'grid min-h-11 min-w-11 place-items-center rounded-full bg-[#f1f4f8] font-semibold'
+// Intermediate steps retain focus while the panel resets to show the zone.
+// Pin keyboard actions inside that panel without changing short-screen touch scrolling.
+const navigation = 'flex bottom-0 has-[:focus-visible]:sticky bg-white py-1'
 
 function walkDistance(metres: number) {
   if (metres < 1) return '<1 m'
@@ -169,10 +172,15 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const moveFocus = useRef(false)
   const lastRevision = useRef(0)
 
+  function showZoneForKeyboard(event: React.FocusEvent<HTMLDivElement>) {
+    // Tab can scroll the zone name away before the action row becomes sticky.
+    if (details.current && event.target.matches(':focus-visible')) details.current.scrollTop = 0
+  }
+
   function openDetails(first?: number) {
     notice.current = first === undefined ? undefined : { first, scrollTop: details.current?.scrollTop ?? 0 }
     moveFocus.current = true
-    setActive(first ?? 0)
+    setActive(first ?? remaining[0] ?? 0)
   }
 
   function stepTo(index: number) {
@@ -227,8 +235,20 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const stops = report.routes[route]!
   const numbered = numberedStops(stops)
   const { zones } = geometry
+  const remaining = zones.flatMap((zone, index) => session.kept.has(zone.id) ? [] : [index])
   const placed = geometry.placed_stop_indices?.length ?? 0
   const selected = active === undefined ? undefined : zones[active]
+  function keepAndAdvance() {
+    if (!selected || active === undefined) return
+    session.keep(selected.id)
+    const next = remaining.find(index => index > active)
+    if (next === undefined) returnToRoute()
+    else {
+      // Keep can stay enabled below the reset scroll position on short screens.
+      moveFocus.current = true
+      setActive(next)
+    }
+  }
   const at = active === undefined ? undefined : numbered.findIndex(({ first, count }) => active < first + count)
   // Shared walks overlap. Only the last path covers the full visit.
   const group = at === undefined ? undefined : numbered[at]
@@ -270,7 +290,10 @@ function SelectedRoute({ session, geometry, info, editor }: {
             {selected && active !== undefined ? (
               <div className="min-w-0">
                 <p className="text-sm font-medium text-slate-600">Zone {active + 1} of {zones.length} · Stop {at! + 1} of {stops.length}</p>
-                <h3 ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-tight wrap-anywhere">{selected.name}</h3>
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <h3 ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-tight wrap-anywhere">{selected.name}</h3>
+                  {editable && <strong className="text-sm text-slate-600">{session.kept.has(selected.id) ? 'Kept' : 'Pending'}</strong>}
+                </div>
               </div>
             ) : (
               <div>
@@ -285,6 +308,14 @@ function SelectedRoute({ session, geometry, info, editor }: {
               </div>
             )}
           </div>
+          {editable && zones.length > 0 && (
+            <p aria-live="polite" aria-atomic="true" className="text-sm font-medium text-[#006451]">
+              <span>{session.kept.size} of {zones.length} kept · {remaining.length} to review</span>
+              {!selected && remaining.length > 0 && session.kept.size > 0 && (
+                <span className="block text-slate-600">Still to review · {remaining.map(index => index + 1).join(', ')}</span>
+              )}
+            </p>
+          )}
           {range && <ReserveRange range={range} />}
           {visit?.reserve && <ReserveWarning />}
           {report.review && <ReviewUpdate session={session} />}
@@ -331,7 +362,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
             </>
           )}
           {active !== undefined && selected && editable && (
-            <div className="[@media(min-height:40rem)]:sticky bottom-0 flex items-stretch gap-2 bg-white py-1 text-sm">
+            <div onFocus={showZoneForKeyboard} className={navigation + ' [@media(min-height:40rem)]:sticky items-stretch gap-2 text-sm'}>
               <button type="button" aria-label="Previous" className={secondary + ' disabled:opacity-40'}
                 disabled={!!pending || active === 0} onClick={() => stepTo(active - 1)}>
                 <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -341,11 +372,11 @@ function SelectedRoute({ session, geometry, info, editor }: {
               <button type="button" className={secondary + ' flex-[1.3] px-2 text-[#2256dd] active:bg-blue-100 disabled:opacity-50'}
                 disabled={!!pending} onClick={() => edit({ action: 'reject', zone: selected.id, requestReserve: true })}>Suggest another</button>
               <button type="button" className="min-h-12 flex-1 rounded-full bg-[#2256dd] px-2 font-semibold text-white active:bg-blue-800 disabled:opacity-50"
-                disabled={!!pending} onClick={() => active + 1 < zones.length ? stepTo(active + 1) : returnToRoute()}>Keep zone</button>
+                disabled={!!pending} onClick={keepAndAdvance}>Keep zone</button>
             </div>
           )}
           {active !== undefined && !editable && (
-            <div className="flex gap-3">
+            <div onFocus={showZoneForKeyboard} className={navigation + ' gap-3'}>
               <button type="button" className={secondary + ' flex-1 disabled:opacity-40'} disabled={active === 0} onClick={() => stepTo(active - 1)}>Previous</button>
               {active + 1 < zones.length ?
                 <button type="button" className={action + ' flex-[2]'} onClick={() => stepTo(active + 1)}>Next zone</button> :
