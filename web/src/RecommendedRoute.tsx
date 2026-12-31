@@ -172,7 +172,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
   function openDetails(first?: number) {
     notice.current = first === undefined ? undefined : { first, scrollTop: details.current?.scrollTop ?? 0 }
     moveFocus.current = true
-    setActive(first ?? 0)
+    setActive(first ?? remaining[0] ?? 0)
   }
 
   function stepTo(index: number) {
@@ -227,8 +227,16 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const stops = report.routes[route]!
   const numbered = numberedStops(stops)
   const { zones } = geometry
+  const remaining = zones.flatMap((zone, index) => session.kept.has(zone.id) ? [] : [index])
   const placed = geometry.placed_stop_indices?.length ?? 0
   const selected = active === undefined ? undefined : zones[active]
+  function keepAndAdvance() {
+    if (!selected || active === undefined) return
+    session.keep(selected.id)
+    const next = remaining.find(index => index > active)
+    if (next === undefined) returnToRoute()
+    else stepTo(next)
+  }
   const at = active === undefined ? undefined : numbered.findIndex(({ first, count }) => active < first + count)
   // Shared walks overlap. Only the last path covers the full visit.
   const group = at === undefined ? undefined : numbered[at]
@@ -270,7 +278,10 @@ function SelectedRoute({ session, geometry, info, editor }: {
             {selected && active !== undefined ? (
               <div className="min-w-0">
                 <p className="text-sm font-medium text-slate-600">Zone {active + 1} of {zones.length} · Stop {at! + 1} of {stops.length}</p>
-                <h3 ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-tight wrap-anywhere">{selected.name}</h3>
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <h3 ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-tight wrap-anywhere">{selected.name}</h3>
+                  {editable && <strong className="text-sm text-slate-600">{session.kept.has(selected.id) ? 'Kept' : 'Pending'}</strong>}
+                </div>
               </div>
             ) : (
               <div>
@@ -285,6 +296,14 @@ function SelectedRoute({ session, geometry, info, editor }: {
               </div>
             )}
           </div>
+          {editable && zones.length > 0 && (
+            <p aria-live="polite" aria-atomic="true" className="text-sm font-medium text-[#006451]">
+              <span>{session.kept.size} of {zones.length} kept · {remaining.length} to review</span>
+              {!selected && remaining.length > 0 && session.kept.size > 0 && (
+                <span className="block text-slate-600">Still to review · {remaining.map(index => index + 1).join(', ')}</span>
+              )}
+            </p>
+          )}
           {range && <ReserveRange range={range} />}
           {visit?.reserve && <ReserveWarning />}
           {report.review && <ReviewUpdate session={session} />}
@@ -341,7 +360,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
               <button type="button" className={secondary + ' flex-[1.3] px-2 text-[#2256dd] active:bg-blue-100 disabled:opacity-50'}
                 disabled={!!pending} onClick={() => edit({ action: 'reject', zone: selected.id, requestReserve: true })}>Suggest another</button>
               <button type="button" className="min-h-12 flex-1 rounded-full bg-[#2256dd] px-2 font-semibold text-white active:bg-blue-800 disabled:opacity-50"
-                disabled={!!pending} onClick={() => active + 1 < zones.length ? stepTo(active + 1) : returnToRoute()}>Keep zone</button>
+                disabled={!!pending} onClick={keepAndAdvance}>Keep zone</button>
             </div>
           )}
           {active !== undefined && !editable && (

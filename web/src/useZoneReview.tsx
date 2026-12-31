@@ -15,6 +15,7 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   const [undidReserve, setUndidReserve] = useState(false)
   const [skipped, setSkipped] = useState(false)
   const [active, setActive] = useState<number>()
+  const [kept, setKept] = useState<Set<number>>(() => new Set())
   const [pending, setPending] = useState<ReviewAction['action']>()
   const [error, setError] = useState<Error>()
   const request = useRef<AbortController | null>(null)
@@ -36,9 +37,15 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   }
 
   function choose(index: number) {
+    if (index !== route) setKept(new Set())
     setRoute(index)
     setActive(undefined)
     if (!unavailable) setError(undefined)
+  }
+
+  function keep(id: number) {
+    if (!editable || request.current || editor?.editing) return
+    setKept(current => new Set(current).add(id))
   }
 
   async function edit(action: ReviewAction) {
@@ -67,6 +74,9 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
         action.action === 'undo' ? review.removed : next.review!.suggested
       const index = next.routeInfo![0]!.map!.zones.findIndex(zone => zone.id === focus)
       editor?.rememberReview?.(next)
+      // Even Undo returns a newly checked revision. A matching zone ID
+      // alone says nothing about the approach or the stop on that route.
+      setKept(new Set())
       setPrevious(action.action === 'undo' ? undefined : { report, route })
       setUndidReserve(action.action === 'undo' && !review.removed)
       setSkipped(false)
@@ -76,6 +86,7 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
     } catch (reason) {
       if (!controller.signal.aborted) {
         if (reason instanceof ReviewUnavailableError) {
+          setKept(new Set())
           setPrevious(undefined)
           if (report.routeInfo?.[route]?.additionalTimeRangeSeconds) {
             // Do not synthesize a route by stripping unpriced stops from a stale edit.
@@ -98,6 +109,6 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
     }
   }
 
-  return { report, route, proposal, skipped, undidReserve, dismissReserve, choose, active, setActive, editable, edit, pending, error: error?.message,
+  return { report, route, proposal, skipped, undidReserve, dismissReserve, choose, active, setActive, editable, edit, kept, keep, pending, error: error?.message,
     canUndo: !unavailable && !!previous && review?.canUndo, revision: review?.revision ?? 0 }
 }
