@@ -33,7 +33,6 @@ func (g warnedParkingGraph) provesBound(start warnedStart, base warnedTraversal,
 		start.load != g.load || start.comparison != base.turns[0] || start.proposed != drives[0].turns[0] {
 		return false
 	}
-	seeds := g.comparisonSeeds(base)
 	for i, stop := range stops {
 		in := drives[i].turns
 		j := stop.join
@@ -41,6 +40,14 @@ func (g warnedParkingGraph) provesBound(start warnedStart, base warnedTraversal,
 			j.arrival != in[len(in)-1] || j.departure != drives[i+1].turns[0] {
 			return false
 		}
+	}
+	// No public evidence is needed when charging the entire drive succeeds.
+	if withinWarnedBound(base, drives) {
+		return true
+	}
+	seeds := g.comparisonSeeds(base, stops)
+	if len(seeds) == 0 {
+		return false
 	}
 	charged := make([]warnedTraversal, len(drives))
 	for i, drive := range drives {
@@ -55,8 +62,8 @@ func (g warnedParkingGraph) provesBound(start warnedStart, base warnedTraversal,
 
 		// Preserve every gate and the original evidence for later comparisons.
 		charged[i] = warnedTraversal{load: drive.load, complete: drive.complete, gates: drive.gates}
-		for _, part := range drive.roads {
-			if !allowed[part] {
+		for k, part := range drive.roads {
+			if !allowed[drive.turns[k]] {
 				charged[i].roads = append(charged[i].roads, part)
 			}
 		}

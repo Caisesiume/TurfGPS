@@ -1270,12 +1270,28 @@ both legal directions of entry. A failed route request is insufficient.
 An unmarked road beyond a gate, either trip endpoint and the extract edge
 are not by themselves public approaches.
 
-FR-129 does not supply a public approach inventory. Establishing those
-origins and completeness of the relevant graph is an open evidence dependency.
-Where unresolved, charge the part against the comparison as potentially
-behind a marking, but keep uncertain parts out of the parking seed input.
-This conservative check can prove unchanged travel without deciding which
-side of a gate is public. Withhold any insertion needing a missing proof.
+The [Owner decision](https://github.com/Caisesiume/TurfGPS/issues/300#issuecomment-8260098435)
+requires an independent reviewed inventory of public entrances. Match the
+search origins exactly against every reviewed inbound directed part and
+initial turn history, including reverse approaches. Reject duplicates,
+omissions and substitutions even on a claimed complete graph. Require
+the same access load ID, extract digest, car profile and tile version for
+the graph, review and independent inventory of legal transitions. Compare
+all legal turns, including unreachable histories, before searching.
+
+For any parking deduction, even from a directly marked comparison part,
+prove every stop's actual arrival state reachable from a reviewed entry.
+Prove its actual departure can reach a reviewed public exit by following
+predecessors from those exits in the published legal transition graph.
+Never infer an exit by reversing an entry. Preserve the legal transition
+across the stop and match exempt traversals by direction and turn history.
+These searches supply evidence only. Charge every gate on the actual
+drives and retain the combined bound. Charging the entire drive without
+deductions still needs no public inventory.
+
+Only fixtures supply these identities and inventories. Without a reviewed
+publisher and routing evidence for the same graph and partition, withhold
+parking detours. Production routing remains unchanged.
 
 **Parking sets (RD-081, RD-082, RD-083).** Use the independent outlines
 above. Membership flags, parking nodes and access polygons alone cannot

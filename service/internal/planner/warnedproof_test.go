@@ -70,11 +70,15 @@ func TestWarnedProof(t *testing.T) {
 	one := []warnedProofStop{sx}
 	check("no evidence site is behind a marking", false, one, arrive, leave)
 	g.parts[site] = warnedParkingPart{marked: true}
-	check("marked comparison without public origins", true, one, arrive, leave)
+	check("marked comparison without public origins", false, one, arrive, leave)
 	g.parts[site] = warnedParkingPart{unmarked: true}
+	exit := road(15, 3, 9)
+	reversePublic := road(1, 2, 1)
+	g.version = parkingGraphVersion{"car", "tiles"}
+	g.reviewed = reviewedEntrances{load, g.version, []parkingTurnState{state(public)}, []parkingTurnState{state(exit)}}
 	g.origins = warnedOrigins{load, true, []parkingTurnState{state(public)}}
-	check("complete origins without publisher turns", false, one, arrive, leave)
-	g.published = publishedParkingTurns{load: load}
+
+	g.published = publishedParkingTurns{load: load, version: g.version}
 	publish := func(a, b warnedInterval) {
 		g.published.turns = append(g.published.turns, publishedParkingTurn{state(a), state(b)})
 	}
@@ -89,7 +93,49 @@ func TestWarnedProof(t *testing.T) {
 	publish(x, y)
 	publish(y, backY)
 	publish(backY, backX)
+	connect(site, exit)
+	publish(site, exit)
+	check("lawful exit from seed but no lawful public return from stop", false, one, arrive, leave)
+	g.reviewed.exits = []parkingTurnState{state(reversePublic)}
+	check("reverse arc without legal return", false, one, arrive, leave)
+	g.reviewed.exits = []parkingTurnState{state(exit)}
+	wrongBack := parkingTurnState{backX, 2}
+	legal(wrongBack, state(exit))
+	g.published.turns = append(g.published.turns, publishedParkingTurn{wrongBack, state(exit)})
+	check("exit only from another history", false, one, arrive, leave)
+	connect(backX, exit)
+	publish(backX, exit)
 	check("AC13 X", true, one, arrive, leave)
+	published := g.published
+	g.published = publishedParkingTurns{}
+	check("complete origins without publisher turns", false, one, arrive, leave)
+	g.published = published
+	g.parts[site] = warnedParkingPart{marked: true}
+	check("marked with public proof", true, one, arrive, leave)
+	reviewed := g.reviewed
+	g.reviewed = reviewedEntrances{}
+	check("missing review for marked seed", false, one, arrive, leave)
+	g.reviewed = reviewed
+	g.parts[site] = warnedParkingPart{unmarked: true}
+	g.reviewed.load.ID++
+	check("stale review", false, one, arrive, leave)
+	g.reviewed = reviewed
+	g.reviewed.load.SHA256 = "other"
+	check("wrong extract", false, one, arrive, leave)
+	g.reviewed = reviewed
+	g.reviewed.version.profile = "other"
+	check("wrong profile", false, one, arrive, leave)
+	g.reviewed = reviewed
+	g.reviewed.version.tiles = "other"
+	check("wrong tiles", false, one, arrive, leave)
+	g.reviewed = reviewed
+	g.published.version.tiles = "other"
+	check("wrong turn tiles", false, one, arrive, leave)
+	g.published.version = g.version
+	g.reviewed.exits = nil
+	check("missing exits", false, one, arrive, leave)
+	g.reviewed = reviewed
+	check("restored inventories", true, one, arrive, leave)
 	base.gates = []int64{2, 3}
 	arrive.gates = []int64{2, 3}
 	leave.gates = []int64{3}
@@ -127,7 +173,14 @@ func TestWarnedProof(t *testing.T) {
 	check("unverified proposed start with legal continuation", false, one, wrongStart, leave)
 	start.proposed = wrongStart.turns[0]
 	check("verified proposed start with same continuation", true, one, wrongStart, leave)
+	atSite := stop(site, x, X)
+	atSite.join.arrival = wrongStart.turns[0]
+	alternateArrival := gated(site)
+	alternateArrival.turns[0] = wrongStart.turns[0]
+	check("arrival history unreachable from public", false, []warnedProofStop{atSite}, alternateArrival, leg(x, backX))
 	start.proposed = state(site)
+	atSite.join.arrival = state(site)
+	check("arrival history reachable from public", true, []warnedProofStop{atSite}, gated(site), leg(x, backX))
 	delete(g.legalTurns, wrongStart.turns[0])
 	g.published.turns = g.published.turns[:len(g.published.turns)-1]
 	check("AC13 Y alone", false, []warnedProofStop{sy}, gated(site, x, y), leg(backY, backX))
@@ -218,6 +271,7 @@ func TestWarnedProof(t *testing.T) {
 	connect(approach, public)
 	connect(approach, before)
 	g.origins.states = []parkingTurnState{state(approach)}
+	g.reviewed.entries = []parkingTurnState{state(approach)}
 	base = gated(approach, public, site)
 	start.comparison = state(approach)
 	connect(before, y)
@@ -245,8 +299,8 @@ func TestWarnedProof(t *testing.T) {
 		t.Helper()
 		requirePublishedTurns(t, g, name)
 		allowed := g.allowed([]parkingTurnState{state(site)}, []StopFeature{Y})
-		if !allowed[entry] || allowed[inside] != want || allowed[y] != want {
-			t.Errorf("%s: entry=%t inside=%t y=%t, want entry and continuation=%t", name, allowed[entry], allowed[inside], allowed[y], want)
+		if !allowed[state(entry)] || allowed[state(inside)] != want || allowed[state(y)] != want {
+			t.Errorf("%s: entry=%t inside=%t y=%t, want entry and continuation=%t", name, allowed[state(entry)], allowed[state(inside)], allowed[state(y)], want)
 		}
 		sandwich(name, want)
 	}
@@ -329,6 +383,7 @@ func TestWarnedProof(t *testing.T) {
 	service := StopFeature{Kind: MappedServiceRoad, OSMType: "w", OSMID: site.arc.way, Restriction: NoRestrictionRecorded}
 	onSite := []warnedProofStop{stop(first, middle, service)}
 	check("wrong interior cut", false, []warnedProofStop{stop(middle, last, service)}, gated(first), leg(middle, last))
+	g.reviewed = reviewedEntrances{}
 	check("continuous cuts at stop", true, onSite, gated(first), leg(middle, last))
 	check("gap at stop despite graph entry", false, onSite, gated(first), leg(last))
 }

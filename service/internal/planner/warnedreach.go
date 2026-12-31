@@ -6,8 +6,9 @@ import "slices"
 // independently of the comparison graph. Never derive this inventory from
 // legalTurns or clearTurns. No production publisher supplies it yet.
 type publishedParkingTurns struct {
-	load  AccessLoad
-	turns []publishedParkingTurn
+	load    AccessLoad
+	version parkingGraphVersion
+	turns   []publishedParkingTurn
 }
 
 type publishedParkingTurn struct {
@@ -17,7 +18,7 @@ type publishedParkingTurn struct {
 // Compare sets across the whole graph, including unreachable histories.
 // Removing the first edge of a branch can itself change reachability.
 func (g warnedParkingGraph) matchesPublishedTurns() bool {
-	if g.published.load != g.load || g.published.turns == nil {
+	if g.published.load != g.load || g.published.version != g.version || g.published.turns == nil {
 		return false
 	}
 	remaining := make(map[publishedParkingTurn]bool, len(g.published.turns))
@@ -40,11 +41,74 @@ func (g warnedParkingGraph) matchesPublishedTurns() bool {
 	return len(remaining) == 0
 }
 
-// complete covers only public approaches and their initial histories.
+// Both independent inventories must describe this exact car graph.
+type parkingGraphVersion struct {
+	profile, tiles string
+}
+
+// The reviewer supplies all legal public entry and exit states separately.
+// Neither list can be inferred from graph boundaries or from the other list.
+type reviewedEntrances struct {
+	load           AccessLoad
+	version        parkingGraphVersion
+	entries, exits []parkingTurnState
+}
+
+// A partial search is unusable even if its reported states happen to match.
 type warnedOrigins struct {
 	load     AccessLoad
 	complete bool
 	states   []parkingTurnState
+}
+
+func (g warnedParkingGraph) matchesEntrances() bool {
+	r := g.reviewed
+	if !g.origins.complete || g.origins.load != g.load || r.load != g.load ||
+		g.version.profile == "" || g.version.tiles == "" || r.version != g.version ||
+		len(r.entries) == 0 || len(r.exits) == 0 || len(r.entries) != len(g.origins.states) {
+		return false
+	}
+	publicStates := func(states []parkingTurnState) map[parkingTurnState]bool {
+		seen := make(map[parkingTurnState]bool, len(states))
+		for _, at := range states {
+			if seen[at] || at.history <= 0 || !g.knownPart(at.part) || !g.parts[at.part].unmarked {
+				return nil
+			}
+			seen[at] = true
+		}
+		return seen
+	}
+	remaining := publicStates(r.entries)
+	if remaining == nil || publicStates(r.exits) == nil {
+		return false
+	}
+	for _, at := range g.origins.states {
+		if !remaining[at] {
+			return false
+		}
+		delete(remaining, at)
+	}
+	return true
+}
+
+// Walk predecessor links of proven forward transitions. A reflected
+// interval supplies no evidence that a car can leave a stop.
+func (g warnedParkingGraph) canExit() map[parkingTurnState]bool {
+	prev := make(map[parkingTurnState][]parkingTurnState)
+	for _, t := range g.published.turns {
+		prev[t.to] = append(prev[t.to], t.from)
+	}
+	seen := make(map[parkingTurnState]bool)
+	queue := slices.Clone(g.reviewed.exits)
+	for len(queue) > 0 {
+		at := queue[0]
+		queue = queue[1:]
+		if !seen[at] {
+			seen[at] = true
+			queue = append(queue, prev[at]...)
+		}
+	}
+	return seen
 }
 
 func (g warnedParkingGraph) crossesBarrier(p warnedInterval) bool {
@@ -187,26 +251,27 @@ func (g warnedParkingGraph) parkingSeeds(base warnedTraversal) []parkingTurnStat
 	if !g.validComparison(base) {
 		return nil
 	}
-	return g.comparisonSeeds(base)
+	return g.comparisonSeeds(base, nil)
 }
 
 // Only validated comparison histories can start a parking turn. Any clear
 // arrival, even with a different history or direction, defeats "only across".
-func (g warnedParkingGraph) comparisonSeeds(base warnedTraversal) []parkingTurnState {
-	var seeds []parkingTurnState
-	for _, at := range base.turns {
-		if g.knownPart(at.part) && g.parts[at.part].marked {
-			seeds = append(seeds, at)
-		}
-	}
-	if !g.origins.complete || g.origins.load != g.load || len(g.origins.states) == 0 ||
-		!g.matchesPublishedTurns() {
-		return seeds
+func (g warnedParkingGraph) comparisonSeeds(base warnedTraversal, stops []warnedProofStop) []parkingTurnState {
+	if !g.matchesEntrances() || !g.matchesPublishedTurns() {
+		return nil
 	}
 	normal := g.reachable(false)
 	if normal == nil {
-		return seeds
+		return nil
 	}
+	exits := g.canExit()
+	for _, stop := range stops {
+		// followsTurns already proved the exact transition across this join.
+		if !normal[stop.join.arrival] || !exits[stop.join.departure] {
+			return nil
+		}
+	}
+	var seeds []parkingTurnState
 	clear := g.reachable(true)
 	public := make(map[warnedInterval]bool)
 	for at := range clear {
@@ -214,7 +279,7 @@ func (g warnedParkingGraph) comparisonSeeds(base warnedTraversal) []parkingTurnS
 		public[g.reverse(at.part)] = true
 	}
 	for _, at := range base.turns {
-		if normal[at] && g.parts[at.part].unmarked && !public[at.part] {
+		if normal[at] && (g.parts[at.part].marked || !public[at.part]) {
 			seeds = append(seeds, at)
 		}
 	}
