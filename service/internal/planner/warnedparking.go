@@ -19,6 +19,8 @@ type warnedParkingGraph struct {
 	// All proven legal car transitions, including those past marked
 	// barriers. Only the clear subset can establish parking reachability.
 	legalTurns map[parkingTurnState][]parkingTurnState
+	version    parkingGraphVersion
+	reviewed   reviewedEntrances
 	origins    warnedOrigins
 	published  publishedParkingTurns
 	// A non-nil inventory lists every marked node in the graph.
@@ -105,8 +107,8 @@ func (g warnedParkingGraph) followsTurns(legs []warnedTraversal) bool {
 // allowed returns only the parking exception for ONE leg. Supply only
 // areas establishing system stops at that leg's endpoints. Never exempt
 // gate passages or use the result for a different leg or publication.
-func (g warnedParkingGraph) allowed(seeds []parkingTurnState, areas []StopFeature) map[warnedInterval]bool {
-	allowed := make(map[warnedInterval]bool)
+func (g warnedParkingGraph) allowed(seeds []parkingTurnState, areas []StopFeature) map[parkingTurnState]bool {
+	allowed := make(map[parkingTurnState]bool)
 	for _, area := range areas {
 		if !area.identified() || area.Kind != MappedParking || area.OSMType == "n" ||
 			area.Restriction != NoRestrictionRecorded || !area.SiteChecked || area.NamedByMarkedSite {
@@ -127,7 +129,7 @@ func (g warnedParkingGraph) allowed(seeds []parkingTurnState, areas []StopFeatur
 					continue
 				}
 				seen[next] = true
-				allowed[next.part] = true
+				allowed[next] = true
 				queue = append(queue, next)
 			}
 		}

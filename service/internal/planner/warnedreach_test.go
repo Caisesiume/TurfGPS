@@ -31,7 +31,9 @@ func TestWarnedReach(t *testing.T) {
 			t.Errorf("%s: seeds %v, want site %t", name, seeds, want)
 		}
 	}
-	g.published = publishedParkingTurns{load, []publishedParkingTurn{{marked, site}, {public, marked}}}
+	g.version = parkingGraphVersion{"car", "tiles"}
+	g.reviewed = reviewedEntrances{load, g.version, []parkingTurnState{public}, []parkingTurnState{public}}
+	g.published = publishedParkingTurns{load, g.version, []publishedParkingTurn{{marked, site}, {public, marked}}}
 	g.origins = warnedOrigins{load, false, []parkingTurnState{public}}
 	check("partial inventory", false)
 	g.origins.complete = true
@@ -39,6 +41,13 @@ func TestWarnedReach(t *testing.T) {
 	check("stale inventory", false)
 	g.origins.load = load
 	check("marked road blocks clear travel", true)
+	g.version.profile = ""
+	g.published.version = g.version
+	g.reviewed.version = g.version
+	check("missing profile", false)
+	g.version.profile = "car"
+	g.published.version = g.version
+	g.reviewed.version = g.version
 	published := g.published
 	g.published = publishedParkingTurns{load: load}
 	check("missing published turns despite complete flags", false)
@@ -83,7 +92,11 @@ func TestWarnedReach(t *testing.T) {
 	connect(other, last)
 	g.published.turns = append(g.published.turns, publishedParkingTurn{other, last})
 	g.origins.states = append(g.origins.states, other)
+	g.reviewed.entries = []parkingTurnState{other, public}
 	check("clear reverse only on adjacent cut", true)
+	g.origins.states[1] = public
+	check("duplicate replaces distinct entry", false)
+	g.origins.states[1] = other
 	connect(last, first)
 	g.published.turns = append(g.published.turns, publishedParkingTurn{last, first})
 	check("reverse reaches same physical cut", false)
@@ -93,6 +106,8 @@ func TestWarnedReach(t *testing.T) {
 	g.legalTurns[last] = []parkingTurnState{first}
 	g.clearTurns[last] = []parkingTurnState{first}
 	g.origins.states = g.origins.states[:1]
+	check("omitted reviewed reverse entrance despite complete flag", false)
+	g.reviewed.entries = []parkingTurnState{public}
 	check("no inferred boundary origins", true)
 	third := atom(3, 4, 3, 2, 3)
 	check("different reverse partition outside reachable branch", false)
@@ -106,7 +121,11 @@ func TestWarnedReach(t *testing.T) {
 	connect(history, alternate)
 	g.published.turns = append(g.published.turns, publishedParkingTurn{history, alternate})
 	g.origins.states = append(g.origins.states, branch)
+	g.reviewed.entries = []parkingTurnState{branch, public}
 	check("turn prohibited in reachable history", true)
+	g.reviewed.entries = []parkingTurnState{history, public}
+	check("reviewed history substituted", false)
+	g.reviewed.entries = []parkingTurnState{branch, public}
 	// Same physical turn and edge count, different outgoing restriction state.
 	g.legalTurns[history] = []parkingTurnState{site}
 	g.clearTurns[history] = []parkingTurnState{site}
@@ -114,6 +133,8 @@ func TestWarnedReach(t *testing.T) {
 	g.legalTurns[history] = []parkingTurnState{alternate}
 	g.clearTurns[history] = []parkingTurnState{alternate}
 	g.origins.states = append(g.origins.states, history)
+	check("unreviewed history", false)
+	g.reviewed.entries = []parkingTurnState{public, branch, history}
 	check("clear alternate history", false)
 	delete(g.legalTurns, history)
 	delete(g.clearTurns, history)
@@ -121,12 +142,14 @@ func TestWarnedReach(t *testing.T) {
 	g.legalTurns[branch] = []parkingTurnState{alternate}
 	g.clearTurns[branch] = []parkingTurnState{alternate}
 	g.origins.states = []parkingTurnState{public, history}
+	g.reviewed.entries = []parkingTurnState{public, history}
 	check("substituted incoming history", false)
 	g.origins.states = []parkingTurnState{public, branch, history}
 	delete(g.legalTurns, branch)
 	delete(g.clearTurns, branch)
 	g.legalTurns[history] = []parkingTurnState{alternate}
 	g.clearTurns[history] = []parkingTurnState{alternate}
+	g.reviewed.entries = []parkingTurnState{public, branch, history}
 	g.origins.states[2].history = 0
 	check("invalid alternate origin", false)
 
@@ -143,8 +166,10 @@ func TestWarnedReach(t *testing.T) {
 		{public, marked}, {marked, site}, {other, last}, {last, first}, {history, alternate},
 	}
 	g.origins.states = []parkingTurnState{public, other}
+	g.reviewed.entries = []parkingTurnState{public, other}
 	check("same occurrence with conflicting reverse endpoints", false)
 	g.origins.states = g.origins.states[:1]
+	g.reviewed.entries = []parkingTurnState{public}
 	check("conflict outside reachable branch", false)
 }
 

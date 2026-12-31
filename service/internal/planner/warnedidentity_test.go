@@ -53,7 +53,21 @@ func TestWarnedParkingSourceIdentity(t *testing.T) {
 			back := add(reverse, tc.reverseCuts, false)
 			add(tc.hidden, 1, false) // outside the traversed histories
 			arrival := append([]parkingTurnState{site}, out...)
-			path := append(arrival, back...)
+			entry := add(warnedArc{10, 0, 6, 1}, 1, false)[0]
+			exit := add(warnedArc{11, 0, 2, 7}, 1, false)[0]
+			g.version = parkingGraphVersion{"car", "tiles"}
+			g.origins = warnedOrigins{load, true, []parkingTurnState{entry}}
+			g.reviewed = reviewedEntrances{load, g.version, []parkingTurnState{entry}, []parkingTurnState{exit}}
+			g.published = publishedParkingTurns{load, g.version, []publishedParkingTurn{
+				{entry, site}, {site, out[0]}, {out[0], out[1]}, {out[1], back[0]},
+			}}
+			if len(back) == 2 {
+				g.published.turns = append(g.published.turns, publishedParkingTurn{back[0], back[1]})
+			}
+			g.published.turns = append(g.published.turns, publishedParkingTurn{back[len(back)-1], exit})
+			path := append([]parkingTurnState{entry}, arrival...)
+			path = append(path, back...)
+			path = append(path, exit)
 			for i, s := range path[1:] {
 				g.legalTurns[path[i]] = []parkingTurnState{s}
 			}
