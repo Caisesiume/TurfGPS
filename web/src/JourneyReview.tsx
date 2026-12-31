@@ -23,7 +23,62 @@ type Step = 'review' | 'warning' | 'confirmed' | 'returned'
 const action = 'min-h-11 w-full rounded-full px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2256dd]'
 const primary = action + ' bg-[#2256dd] text-white hover:bg-[#1946bc]'
 
-function PrivateReview({ journey, editing }: { journey: Journey; editing?: boolean }) {
+// Presentation only. The caller must supply the complete server-verified sequence
+// for this alternative. null means verified unaffected, never missing evidence.
+type VisitZone = { id: number; name: string }
+export type VerifiedVisit = {
+  visitId: string
+  stop: Point
+  zones: readonly [VisitZone, ...VisitZone[]]
+  privateRoadAssociation: string | null
+  notices: readonly string[]
+}
+
+type ConfirmationProps = {
+  journey: Journey
+  editing?: boolean
+  verifiedVisits?: readonly VerifiedVisit[]
+}
+
+const caution = 'This route includes private property. Please reconsider this route.'
+
+function hasVisitEvidence(visits: readonly VerifiedVisit[]) {
+  if (!Array.isArray(visits)) return false
+  const ids = new Set<string>()
+  for (const { visitId, privateRoadAssociation } of visits) {
+    if (typeof visitId !== 'string' || !visitId.trim() || ids.has(visitId)) return false
+    ids.add(visitId)
+    if (privateRoadAssociation !== null &&
+      (typeof privateRoadAssociation !== 'string' || !privateRoadAssociation.trim())) return false
+  }
+  return true
+}
+
+export function RouteConfirmation(props: ConfirmationProps) {
+  const { journey, verifiedVisits } = props
+  if (!journey.legs.some(leg => leg.warned)) return null
+
+  // Validate before keying consent. JSON arrays serialize undefined as null.
+  if (verifiedVisits !== undefined && !hasVisitEvidence(verifiedVisits)) {
+    return (
+      <p role="alert" className="mx-auto max-w-xl px-4 pb-3 text-sm font-medium">
+        {caution} Stop information could not be verified.
+      </p>
+    )
+  }
+
+  // Reset both the prompt and consent even if a replacement uses the same road.
+  const route = JSON.stringify([
+    journey.placed_stop_indices,
+    journey.locations.map(coordinates),
+    journey.legs.map(leg => leg.shape.map(coordinates)),
+    verifiedVisits?.map(({ visitId, stop, zones, privateRoadAssociation, notices }) =>
+      [visitId, coordinates(stop), zones.map(({ id, name }) => [id, name]), privateRoadAssociation, notices]),
+  ])
+  return <PrivateReview key={route} {...props} />
+}
+
+function PrivateReview({ journey, editing, verifiedVisits }: ConfirmationProps) {
   const warningId = useId()
   const current = crossings(journey)
   const [previous, setPrevious] = useState(current)
@@ -37,9 +92,24 @@ function PrivateReview({ journey, editing }: { journey: Journey; editing?: boole
   }
 
   return (
-    <div className="mx-auto max-h-[50dvh] w-full max-w-xl shrink-0 space-y-2 overflow-y-auto overscroll-contain px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+    <div className={`mx-auto max-h-[50dvh] w-full max-w-xl shrink-0 overflow-y-auto overscroll-contain px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] ${verifiedVisits?.length
+      ? 'flex flex-col gap-2 wrap-anywhere [@media(max-height:40rem)]:max-h-[46dvh]! [&>*:not(ol)]:shrink-0'
+      : 'space-y-2'}`}>
+      {verifiedVisits?.length ? (
+        <ol aria-label="Route stops" tabIndex={0} className="min-h-10 space-y-2 overflow-y-auto overscroll-contain text-sm wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#2256dd]">
+          {verifiedVisits.map(({ visitId, zones, privateRoadAssociation, notices }, index) => (
+            <li key={visitId}>
+              <p>
+                Stop {index + 1} · <span className="font-medium">{zones.map(zone => zone.name).join(', ')}</span>
+                {privateRoadAssociation !== null && <span className="ms-2 text-sm text-slate-600">Requires private road</span>}
+              </p>
+              {notices.map((notice, i) => <p key={i} className="whitespace-pre-line">{notice}</p>)}
+            </li>
+          ))}
+        </ol>
+      ) : null}
       <p role="alert" id={warningId} className="bg-white text-sm font-medium leading-snug text-slate-800">
-        This route includes private property. Please reconsider this route.
+        {caution}
       </p>
       {editing ? null : step === 'confirmed' ? (
         <p role="status" className="py-2 text-center font-semibold">Route confirmed</p>
@@ -70,9 +140,6 @@ export default function JourneyReview({ journey, onEdit, editor }: {
   journey: Journey; onEdit?: () => void; editor?: StopEditor
 }) {
   const descriptionId = useId()
-  const warned = journey.legs.some(leg => leg.warned)
-  // A different itinerary or driven path starts a new review, even with identical markings.
-  const route = JSON.stringify([journey.placed_stop_indices, journey.locations.map(coordinates), journey.legs.map(leg => leg.shape.map(coordinates))])
   return (
     <section aria-label="Driving route review" className="route-review fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337]">
       <header className="drive-header flex shrink-0 items-center gap-3 px-3 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
@@ -91,7 +158,7 @@ export default function JourneyReview({ journey, onEdit, editor }: {
       <RouteMap journey={journey} {...editor?.map} />
       <div className="review-panel contents">
         {editor?.notices}
-        {warned && <PrivateReview key={route} journey={journey} editing={editor?.editing} />}
+        <RouteConfirmation journey={journey} editing={editor?.editing} />
         {editor?.sheet}
       </div>
     </section>
