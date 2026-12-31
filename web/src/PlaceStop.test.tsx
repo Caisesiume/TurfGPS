@@ -185,6 +185,57 @@ test('a replacement keeps its stop warning through explicit placement and starts
   expect(screen.getByText(notice)).toBeTruthy()
 })
 
+test('a cancelled reserve preview never becomes a placed stop after Undo expires', async () => {
+  const beacon = { id: 102, name: 'Beacon', ...car, stop: car }
+  const quay = { id: 201, name: 'Quay', latitude: 57, longitude: 11.03, stop: { ...car, longitude: 11.03 } }
+  const oak = { id: 208, name: 'Oak', latitude: 57.0005, longitude: 11.025, stop: { ...car, longitude: 11.024 } }
+  const bound = { coordinateBorderline: true, stoppingUnverified: true, upperBoundSeconds: '60' }
+  const token = 'A'.repeat(43)
+  function response(revision: number, zones: typeof beacon[]) {
+    const map = { zones, legs: [{ shape: [origin, car, oak.stop, quay.stop, destination] }] }
+    const time = zones.includes(oak)
+      ? { additionalTimeRangeSeconds: { lower: '60', upper: '120' } }
+      : { additionalTimeSeconds: String(zones.length * 60) }
+    return Response.json({
+      candidateLimitNotice: '',
+      routes: [zones.map(z => z === oak ? { zone: z.id, notices: [notice], reserve: bound } : { zone: z.id, notices: [] })],
+      routeInfo: [{ map, stretch: false, zoneDataStale: false, ...time }],
+      review: {
+        token, revision, routes: [true], canUndo: revision > 0, suggested: 0,
+        removed: revision === 1 ? beacon.id : 0,
+        reserve: revision === 1 ? { ...bound, zone: oak } : undefined,
+      },
+    })
+  }
+
+  const post = await planRoute(response(0, [beacon, quay]), zone)
+  post.mockResolvedValueOnce(response(1, [quay])).mockResolvedValueOnce(response(2, [oak, quay]))
+  click('Review zones')
+  click('Suggest another')
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept reserve Oak' }))
+  await screen.findByRole('heading', { name: 'Oak' })
+  click('Place stop')
+  await act(async () => click('Zone 1, Oak'))
+  screen.getByText('57.000000, 11.024000')
+  screen.getByRole('button', { name: confirm })
+  click('Cancel')
+  expect(post).toHaveBeenCalledTimes(3)
+
+  post.mockResolvedValueOnce(new Response(null, { status: 410 }))
+  click('Undo')
+  expect((await screen.findByRole('alert')).textContent).toMatch(/expired.*original plan/)
+  expect(JSON.parse(String(post.mock.lastCall?.[1]?.body))).toEqual({ token, revision: 2, route: 0, action: 'undo' })
+  screen.getByRole('button', { name: zone })
+  screen.getByRole('button', { name: 'Zone 2, Quay' })
+  expect(screen.queryByRole('button', { name: /Oak/ })).toBeNull()
+
+  click('Place stop')
+  await act(async () => centre())
+  replan(post, 'Pier')
+  confirmRanked(post, 5, [midpoint])
+  await screen.findByRole('button', { name: own })
+})
+
 test('placement keeps warnings with their zones while previewing a shared stop', async () => {
   const park = { ...car, longitude: 11.03 }
   const shared = 'Check signs at the quay.'
