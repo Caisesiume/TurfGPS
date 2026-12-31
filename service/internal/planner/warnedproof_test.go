@@ -73,6 +73,22 @@ func TestWarnedProof(t *testing.T) {
 	check("marked comparison without public origins", true, one, arrive, leave)
 	g.parts[site] = warnedParkingPart{unmarked: true}
 	g.origins = warnedOrigins{load, true, []parkingTurnState{state(public)}}
+	check("complete origins without publisher turns", false, one, arrive, leave)
+	g.published = publishedParkingTurns{load: load}
+	publish := func(a, b warnedInterval) {
+		g.published.turns = append(g.published.turns, publishedParkingTurn{state(a), state(b)})
+	}
+	publish(public, site)
+	publish(site, direct)
+	publish(direct, z)
+	publish(z, backZ)
+	publish(backZ, x)
+	publish(site, x)
+	publish(x, backX)
+	publish(backX, direct)
+	publish(x, y)
+	publish(y, backY)
+	publish(backY, backX)
 	check("AC13 X", true, one, arrive, leave)
 	base.gates = []int64{2, 3}
 	arrive.gates = []int64{2, 3}
@@ -106,8 +122,14 @@ func TestWarnedProof(t *testing.T) {
 	wrongStart := gated(site, x)
 	wrongStart.turns[0].history = 2
 	legal(wrongStart.turns[0], state(x))
+	g.published.turns = append(g.published.turns, publishedParkingTurn{parkingTurnState{site, 2}, state(x)})
+	requirePublishedTurns(t, g, "unverified proposed start")
 	check("unverified proposed start with legal continuation", false, one, wrongStart, leave)
+	start.proposed = wrongStart.turns[0]
+	check("verified proposed start with same continuation", true, one, wrongStart, leave)
+	start.proposed = state(site)
 	delete(g.legalTurns, wrongStart.turns[0])
+	g.published.turns = g.published.turns[:len(g.published.turns)-1]
 	check("AC13 Y alone", false, []warnedProofStop{sy}, gated(site, x, y), leg(backY, backX))
 	check("AC13 Y through X", false, []warnedProofStop{toY, sy}, arrive, leg(y), leg(backY, backX))
 	check("AC14 direct", true, []warnedProofStop{sz}, gated(site, direct, z), leg(backZ))
@@ -116,8 +138,15 @@ func TestWarnedProof(t *testing.T) {
 	check("AC14 missing return turn inside drive", false, []warnedProofStop{sz}, gated(site, direct, z), leg(backZ, z, backZ))
 	otherX := parkingTurnState{x, 2}
 	legal(otherX, state(z))
+	g.published.turns = append(g.published.turns, publishedParkingTurn{parkingTurnState{x, 2}, state(z)})
+	requirePublishedTurns(t, g, "AC14 wrong incoming history")
+	check("AC14 direct with alternate X history", true, []warnedProofStop{sz}, gated(site, direct, z), leg(backZ))
+	if g.followsTurns([]warnedTraversal{arrive, leg(z), leg(backZ)}) {
+		t.Error("AC14 accepted the X to Z turn from another history")
+	}
 	check("AC14 wrong incoming history at stop", false, both, arrive, leg(z), leg(backZ))
 	connect(x, z)
+	publish(x, z)
 	check("AC14 shortcut without X stop", false, []warnedProofStop{sz}, gated(site, x, z), leg(backZ))
 	check("AC14 shortcut with X stop", true, both, arrive, leg(z), leg(backZ))
 	both = []warnedProofStop{sx, sz}
@@ -127,6 +156,7 @@ func TestWarnedProof(t *testing.T) {
 	reset := leg(z)
 	reset.turns[0].history = 2
 	legal(reset.turns[0], state(backZ))
+	g.published.turns = append(g.published.turns, publishedParkingTurn{parkingTurnState{z, 2}, state(backZ)})
 	// Match both joins to this proposal so only the missing transition
 	// from x into the reset state rejects the drive.
 	resetX, resetZ := toZ, sz
@@ -191,6 +221,9 @@ func TestWarnedProof(t *testing.T) {
 	base = gated(approach, public, site)
 	start.comparison = state(approach)
 	connect(before, y)
+	publish(approach, public)
+	publish(approach, before)
+	publish(before, y)
 	sandwich("AC15 public approach", false)
 	base = gated(site)
 	start.comparison = state(site)
@@ -199,16 +232,36 @@ func TestWarnedProof(t *testing.T) {
 	connect(inside, y)
 	g.markedBarriers[7] = true
 	legal(state(entry), state(inside))
+	publish(site, entry)
+	publish(inside, y)
+	withoutEntry := g.published.turns
+	publish(entry, inside)
 	sandwich("AC17 interior gate blocks entry to y", false)
 	delete(g.markedBarriers, 7)
 	g.clearTurns[state(entry)] = []parkingTurnState{state(inside)}
-	sandwich("AC17 clear entrance permits shortcut via X", true)
+	// A clear-only turn also invalidates the origin search. Supply the site
+	// seed directly to check the parking search independently of that failure.
+	entrance := func(name string, want bool) {
+		t.Helper()
+		requirePublishedTurns(t, g, name)
+		allowed := g.allowed([]parkingTurnState{state(site)}, []StopFeature{Y})
+		if !allowed[entry] || allowed[inside] != want || allowed[y] != want {
+			t.Errorf("%s: entry=%t inside=%t y=%t, want entry and continuation=%t", name, allowed[entry], allowed[inside], allowed[y], want)
+		}
+		sandwich(name, want)
+	}
+	entrance("AC17 clear entrance permits shortcut via X", true)
 	check("AC17 first arrival reused on return", false, []warnedProofStop{toY, sy, sx}, arrive, leg(y), leg(backY), leave)
 	delete(g.legalTurns, state(entry))
-	sandwich("AC17 clear alternate entrance lacks legal turn", false)
+	g.published.turns = withoutEntry
+	entrance("AC17 clear alternate entrance lacks legal turn", false)
 	legal(parkingTurnState{entry, 2}, state(inside))
-	sandwich("AC17 alternate entrance wrong history", false)
+	g.published.turns = append(g.published.turns, publishedParkingTurn{parkingTurnState{entry, 2}, state(inside)})
+	entrance("AC17 alternate entrance wrong history", false)
 	legal(state(entry), state(inside))
+	publish(entry, inside)
+	entrance("AC17 reachable history restored", true)
+
 	g.parts[entry] = warnedParkingPart{marked: true, within: []StopFeature{Y}}
 	sandwich("AC15 marked entrance", false)
 
@@ -245,16 +298,22 @@ func TestWarnedProof(t *testing.T) {
 	base.gates = []int64{2}
 	base.turns[0].history = 2
 	legal(base.turns[0], state(site))
+	g.published.turns = append(g.published.turns, publishedParkingTurn{parkingTurnState{public, 2}, state(site)})
 	check("unverified comparison start with legal continuation", false, one, gated(public, site, x), leave)
+	start.comparison = base.turns[0]
+	check("verified comparison start with same continuation", true, one, gated(public, site, x), leave)
 	base.turns[0] = state(public)
 	out := road(12, 2, 1)
 	base = gated(out, public, site)
 	base.gates = []int64{2, 2}
 	base.turns[0].history = 2
 	legal(base.turns[0], state(public))
+	g.published.turns = append(g.published.turns, publishedParkingTurn{parkingTurnState{out, 2}, state(public)})
 	start = warnedStart{load, parkingTurnState{out, 2}, state(site)}
 	check("different verified first atoms", true, one, arrive, leave)
 	delete(g.legalTurns, state(public))
+	g.published.turns = g.published.turns[1:] // remove public -> site
+	requirePublishedTurns(t, g, "missing comparison turn")
 	check("missing comparison turn", false, one, arrive, leave)
 
 	first, middle, last := site, site, site
