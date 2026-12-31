@@ -403,6 +403,23 @@ in `Accept`. The optional `review` object supplies a token, revision and a
 `routes` array of editability flags in report order.
 Without a session or for a noneditable route, the report remains read-only.
 
+**Private visits (#276 AC14, RD-109).** Only the initial live form also
+requests `application/vnd.turfgps.private-visits+json`. A server with
+`RecommendationSession.PrivateVisits` enabled may return this media type
+for one read-only route with a verified visit sequence. Production leaves
+it disabled. The usual refusal for an unproved warning is HTTP 422.
+
+`planner.PresentedAlternative.PrivateVisits` checks the unchanged ordinary
+drive, classified visit, driving way and interior vertex of each marked
+stretch. This first case requires each visit to be on a marked way.
+Mixed, grouped, edited, ambiguous and detour cases remain withheld.
+`httpapi/privatevisits.go` preserves all marks in leg order. The visit
+references use zero-based leg, vertex and mark indices. OSM IDs travel as
+decimal strings. The client checks the response type and visit bindings
+before showing the stripes, stop notices and single route confirmation.
+The confirmed view stays in memory. The Go handler and live browser tests
+share the sample response in `web/src/testdata/private-visits.json`.
+
 `service/cmd/turfgps/terrain.go` supplies the default 30-minute idle period
 or a positive `TURFGPS_REVIEW_IDLE_TIMEOUT` override. The in-memory store
 starts the period at creation and renews it only on successful edits,

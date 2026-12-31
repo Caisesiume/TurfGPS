@@ -183,7 +183,7 @@ export default function LiveJourney() {
       max_gradient: limit('max_gradient'),
     }
     try {
-      const result = await fetchRecommendations(preferences, extraTime, controller.signal)
+      const result = await fetchRecommendations(preferences, extraTime, controller.signal, true)
       if (controller.signal.aborted) return
       if (result.privateAccess) {
         setState({ kind: 'privateAccess' })
@@ -194,7 +194,7 @@ export default function LiveJourney() {
         return
       }
       try {
-        setState({ kind: 'done', trip: { ...trip, preferences }, report: parse(result.text, 'service') })
+        setState({ kind: 'done', trip: { ...trip, preferences }, report: parse(result.text, 'service', preferences, result.privateVisits) })
       } catch {
         setState({ kind: 'failed', message: 'The service returned an invalid report.' })
       }

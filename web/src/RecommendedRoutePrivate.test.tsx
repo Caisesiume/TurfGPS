@@ -1,0 +1,84 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import RecommendedRoute from './RecommendedRoute'
+import { parse } from './StopReview'
+import useStopEditor from './useStopEditor'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function Review({ road = '9223372036854775807' }: { road?: string }) {
+  const shape = [11, 11.01, 11.02, 11.03, 11.04, 11.05, 11.06].map(longitude => ({ latitude: 57, longitude }))
+  const zones = ['Pier', 'Oak'].map((name, i) => ({
+    id: 810 - i, name, ...shape[i + 1]!, stop: shape[i + 1]!,
+  }))
+  const way = { kind: 'way' as const, osm_type: 'w', osm_id: road, from: 0, to: 3 }
+  const map = {
+    legs: [{ shape }, { shape: [shape[6]!, { latitude: 57, longitude: 11.07 }] }],
+    zones,
+    private_access: {
+      warnings: [{ leg: 0, marked: [way,
+        { kind: 'barrier' as const, osm_type: 'n', osm_id: '31', from: 3, to: 4, at: shape[4]! },
+        { ...way, osm_id: '22', from: 4, to: 6 }] }],
+      visits: zones.map(({ id }, i) => ({ zone: id, leg: 0, vertex: i + 1, mark: 0 })),
+    },
+  }
+  const report = {
+    routes: [[{ zone: 810, notices: ['Check signs.', 'Stopping unverified.'] }, { zone: 809, notices: ['Check access.'] }]],
+    candidateLimitNotice: 'Only some candidates were checked.',
+    routeInfo: [{ map, stretch: false, zoneDataStale: true, additionalTimeSeconds: '120' }],
+  }
+  const parsed = parse(JSON.stringify(report), 'service', undefined, true)
+  const editor = useStopEditor({ input: { origin: shape[0]!, destination: shape[6]! }, minutes: '10' }, parsed)
+  return <RecommendedRoute report={parsed} onEdit={vi.fn()} editor={editor} />
+}
+
+test('marked recommendations retain each verified notice through confirmation and reset on reassociation', () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+  const { rerender } = render(<Review />)
+  function checkReview() {
+    expect(screen.getByLabelText('Private stretch 1')).toBeTruthy()
+    expect(screen.getByLabelText('Private gate 2')).toBeTruthy()
+    const panel = screen.getByRole('region', { name: 'Stops and route details' })
+    expect(panel.contains(screen.getByRole('region', { name: 'Route details' }))).toBe(true)
+    expect(panel.contains(screen.getByRole('alert'))).toBe(false)
+    const rows = within(panel).getAllByRole('listitem')
+    expect(rows.map(row => [...row.children].map(p => p.textContent))).toEqual([
+      ['Stop 1 · Pier Requires private road', 'Check signs.', 'Stopping unverified.'],
+      ['Stop 2 · Oak Requires private road', 'Check access.'],
+    ])
+    expect(screen.getAllByText('Requires private road')).toHaveLength(2)
+    expect(screen.getByText(/This route includes private property/)).toBeTruthy()
+    expect(screen.getByText(/Manoeuvre times are estimates/)).toBeTruthy()
+    expect(screen.getByText(/Zone data is stale/)).toBeTruthy()
+    expect(screen.getByText('Only some candidates were checked.')).toBeTruthy()
+    expect(screen.getByText(/\+2 min/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Place stop|Choose a route|Suggest another|Keep zone|Review zones/ })).toBeNull()
+  }
+  checkReview()
+  fireEvent.click(screen.getByRole('button', { name: 'Use this route' }))
+  fireEvent.click(screen.getByRole('button', { name: /I confirm taking/ }))
+  expect(screen.getByText('Route confirmed')).toBeTruthy()
+  checkReview()
+  rerender(<Review road="23" />)
+  expect(screen.queryByText('Route confirmed')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Use this route' })).toBeTruthy()
+})
+
+test('selecting a private route pin reveals its stop even on reselection', () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+  render(<Review />)
+  const rows = screen.getAllByRole('listitem')
+  const reveal = vi.fn()
+  rows[0]!.scrollIntoView = reveal
+  const pin = screen.getByRole('button', { name: 'Zone 1, Pier' })
+  fireEvent.click(pin)
+  expect(rows[0]!.getAttribute('aria-current')).toBe('true')
+  fireEvent.click(pin)
+  expect(reveal).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByRole('button', { name: 'Zone 2, Oak' }))
+  expect(rows[0]!.getAttribute('aria-current')).not.toBe('true')
+  expect(rows[1]!.getAttribute('aria-current')).toBe('true')
+})

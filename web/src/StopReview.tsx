@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { journeyRequest, type Input, type Point } from './journey'
+import { validatePrivateAccess, type PrivateAccess } from './privateVisits'
 
 export type MapZone = Point & {
   id: number
@@ -10,6 +11,7 @@ export type MapZone = Point & {
 export type RouteGeometry = {
   legs: { shape: Point[] }[]
   zones: MapZone[]
+  private_access?: PrivateAccess
   locations?: Point[]
   placed_stop_indices?: number[]
 }
@@ -149,8 +151,8 @@ function reserveBound(value: unknown, proposal: boolean) {
 
 type PlacementEcho = Pick<ReturnType<typeof journeyRequest>, 'locations' | 'indices'>
 
-function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho) {
-  if (!exactFields(value, 'legs', 'zones', ...(placed ? ['locations', 'placed_stop_indices'] : []))) return false
+function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, hasPrivate = false) {
+  if (!exactFields(value, 'legs', 'zones', ...(hasPrivate ? ['private_access'] : []), ...(placed ? ['locations', 'placed_stop_indices'] : []))) return false
   const { legs, zones } = value
   if (!Array.isArray(zones) || !Array.isArray(legs) || !legs.length) return false
   if (placed) {
@@ -189,7 +191,9 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho) 
       stop = zone.stop
     }
   }
-  return index === zones.length
+  if (index !== zones.length) return false
+  if (hasPrivate) validatePrivateAccess(value.private_access, legs, zones)
+  return true
 }
 
 // Count members outside JSON strings so escaped duplicate keys cannot hide a
@@ -197,17 +201,22 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho) 
 function decodeServiceReport(text: string, placed: boolean, requestedReserve: boolean) {
   let members = 0
   let invalidInteger = false
+  let privateCount = 0
   const report = JSON.parse(text, function (this: unknown, key, value: unknown, context?: { source?: string }) {
+    if (key === 'private_access') privateCount++
     if (!requestedReserve && (key === 'reserve' || key === 'additionalTimeRangeSeconds')) throw new Error('Unsolicited reserve')
     if (value && typeof value === 'object' && !Array.isArray(value)) members += Object.keys(value).length
-    if (typeof value === 'number' && (Array.isArray(this) || ['revision', 'removed', 'suggested', 'id', 'zone'].includes(key)) &&
+    if (typeof value === 'number' && (Array.isArray(this) || ['revision', 'removed', 'suggested', 'id', 'zone', 'leg', 'mark', 'vertex', 'from', 'to'].includes(key)) &&
       !/^\d+$/.test(context?.source ?? '')) {
       invalidInteger = true
     }
     return value
   })
   if (members !== text.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length - 1) throw new Error('Duplicate field')
-  if (invalidInteger && (placed || report?.review !== undefined)) throw new Error('Invalid report integer')
+  if (invalidInteger && (placed || privateCount || report?.review !== undefined)) throw new Error('Invalid report integer')
+  if (privateCount && (privateCount !== 1 || report?.routeInfo?.[0]?.map?.private_access === undefined)) {
+    throw new Error('Misplaced private access')
+  }
   return report
 }
 
@@ -259,10 +268,14 @@ function validReview(report: Report, edit?: EditMode) {
   })
 }
 
-export function parse(text: string, source: 'file' | 'service' = 'file', input?: Input) {
+export function parse(text: string, source: 'file' | 'service' = 'file', input?: Input, privateVisits = false) {
   const request = source === 'service' && input && input.placements !== undefined
     ? journeyRequest(input) : undefined
-  return readReport(text, source, request?.indices.length ? request : undefined)
+  const report = readReport(text, source, request?.indices.length ? request : undefined, undefined, privateVisits)
+  if (privateVisits && input && report.routeInfo?.[0]?.map?.legs.length !== (input.intermediates?.length ?? 0) + 1) {
+    throw new Error('Wrong private route leg count')
+  }
+  return report
 }
 
 export function parseReviewEdit(text: string, previous: RouteGeometry, mode: EditMode = 'legacy') {
@@ -270,7 +283,7 @@ export function parseReviewEdit(text: string, previous: RouteGeometry, mode: Edi
   return readReport(text, 'service', placed, mode)
 }
 
-function readReport(text: string, source: 'file' | 'service', placed?: PlacementEcho, edit?: EditMode) {
+function readReport(text: string, source: 'file' | 'service', placed?: PlacementEcho, edit?: EditMode, privateVisits = false) {
   const report: Partial<Report> | null = source === 'service'
     ? decodeServiceReport(text, !!placed, edit === 'reserve' || edit === 'accept') : JSON.parse(text)
   if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
@@ -287,15 +300,25 @@ function readReport(text: string, source: 'file' | 'service', placed?: Placement
     throw new Error('Unsupported report')
   }
   const data = report as Report
+  if (privateVisits && !data.routeInfo?.[0]?.map?.private_access) throw new Error('Missing private access')
   if (source === 'file') {
     delete data.review
     for (const { map } of data.routeInfo ?? []) {
+      if (map?.private_access !== undefined) throw new Error('Private access in file')
       if (Array.isArray(map?.zones)) for (const zone of map.zones) delete zone?.walk
     }
   }
   if (placed && !data.routeInfo?.length) throw new Error('Missing route map')
   if (source === 'service' && data.routeInfo && (placed || data.routeInfo.some(info => info.map !== undefined))) {
-    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed))) {
+    const info = data.routeInfo[0]
+    const hasPrivate = info?.map?.private_access !== undefined
+    if (hasPrivate && (privateVisits !== true || placed || edit || data.routes.length !== 1 ||
+      !exactFields(data, 'routes', 'routeInfo', 'candidateLimitNotice') ||
+      !exactFields(info, 'stretch', 'zoneDataStale', 'additionalTimeSeconds', 'map') ||
+      !data.routes[0]!.every(stop => exactFields(stop, 'zone', 'notices')))) {
+      throw new Error('Unsupported private report')
+    }
+    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed, hasPrivate))) {
       throw new Error('Invalid route map')
     }
   }

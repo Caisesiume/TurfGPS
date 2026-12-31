@@ -75,18 +75,23 @@ function leg(value: unknown): Leg {
   const shape = value.shape.map(point)
   if (!warned) return { shape, warned }
 
-  check(Array.isArray(value.marked) && value.marked.length > 0)
+  return { shape, warned, marked: parseMarks(value.marked, shape) }
+}
+
+export function parseMarks(marked: unknown, shape: Point[]): Mark[] {
+  check(Array.isArray(marked) && marked.length > 0)
   // stretches() emits features in first-edge order and merges adjacent
   // edges of one feature. Different features may overlap.
   let previous = 0
   const ends = new Map<string, number>()
-  const marked = value.marked.map((item: unknown): Mark => {
+  return marked.map((item: unknown): Mark => {
     record(item)
     const barrier = item.kind === 'barrier'
     fields(item, 'kind', 'osm_type', 'osm_id', 'from', 'to', ...(barrier ? ['at'] : []))
     const { kind, osm_type, osm_id, from, to } = item
     check((kind === 'way' && osm_type === 'w') || (kind === 'barrier' && osm_type === 'n'))
-    check(typeof osm_id === 'string' && index(from) && index(to) && from < to && to < shape.length)
+    check(typeof osm_id === 'string' && /^[1-9]\d{0,18}$/.test(osm_id) && BigInt(osm_id) <= 9223372036854775807n)
+    check(index(from) && index(to) && from < to && to < shape.length)
     if (kind === 'way') {
       // A collapsed band would hide the warning on the map.
       let i = from
@@ -100,7 +105,6 @@ function leg(value: unknown): Leg {
     const mark = { kind, osm_type, osm_id, from, to } satisfies Mark
     return barrier ? { ...mark, at: point(item.at) } : mark
   })
-  return { shape, warned, marked }
 }
 
 export function journeyRequest(input: Input) {
