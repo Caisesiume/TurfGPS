@@ -1,6 +1,9 @@
 package planner
 
-import "slices"
+import (
+	"math"
+	"slices"
+)
 
 // Evidence for RD-081 through RD-083 in the same partition as the
 // no-stop traversal. clearTurns lists only proven drivable transitions
@@ -33,7 +36,8 @@ type warnedParkingPart struct {
 
 func (g warnedParkingGraph) atom(b warnedInterval) bool {
 	arc := b.arc
-	if arc.way <= 0 || arc.segment < 0 || arc.from <= 0 || arc.to <= 0 || arc.from == arc.to ||
+	if arc.way <= 0 || arc.segment < 0 || arc.segment >= math.MaxInt32 ||
+		arc.from <= 0 || arc.to <= 0 || arc.from == arc.to ||
 		b.lo < 0 || b.hi <= b.lo || b.hi-b.lo != 1 || b.hi > g.lastCut[arc] {
 		return false
 	}

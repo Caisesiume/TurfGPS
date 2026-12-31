@@ -46,6 +46,34 @@ func (g warnedParkingGraph) consistentPartition() bool {
 			return false
 		}
 	}
+	// Travel direction does not tell us source order. Try both orientations
+	// of the first pair in each contiguous run. Each shared node then forces
+	// the next pair's orientation. Gaps leave the next run independent.
+	fits := func(key occurrence, node int64) bool {
+		for {
+			key.segment++
+			next, ok := seen[key]
+			if !ok {
+				return true
+			}
+			switch node {
+			case next.a:
+				node = next.b
+			case next.b:
+				node = next.a
+			default:
+				return false
+			}
+		}
+	}
+	for key, first := range seen {
+		if _, ok := seen[occurrence{key.way, key.segment - 1}]; ok {
+			continue
+		}
+		if !fits(key, first.a) && !fits(key, first.b) {
+			return false
+		}
+	}
 	return true
 }
 
