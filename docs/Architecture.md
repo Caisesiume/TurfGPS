@@ -1289,9 +1289,30 @@ These searches supply evidence only. Charge every gate on the actual
 drives and retain the combined bound. Charging the entire drive without
 deductions still needs no public inventory.
 
-Only fixtures supply these identities and inventories. Without a reviewed
-publisher and routing evidence for the same graph and partition, withhold
-parking detours. Production routing remains unchanged.
+**Importing parking evidence.** The offline planner check
+`warnedParkingGraph.provesPublishedBound` takes two independent streams
+and a trusted publication record. The record pins both files by SHA-256
+over their original bytes and names the exact partition. The graph builder
+must identify that partition independently, including cut positions and
+turn history assignments. Equal cut counts do not identify a partition.
+Obtain the record separately from the input files. Its hashes check the
+bytes and cannot establish that an entrance is public or a turn is legal.
+
+Both files use tab-separated fields. The first line holds the format
+(`review-v1` or `turns-v1`), access load ID, lowercase extract SHA-256,
+car profile, routing tile version, partition ID and number of following
+rows. Integers use unsigned decimal notation with no leading zeroes.
+Each state is seven fields in order — way ID, zero-based source segment,
+directed start and end node IDs, consecutive lower and upper cut ranks
+in travel order, then positive turn history ID. Each review row gives
+`entry` or `exit` and one state. Each turn row gives the incoming state
+followed by its legal successor. Include histories outside the paths
+chosen for this journey. Reject either file on a failed read, missing
+or extra rows, ambiguity or disagreement with the checked graph.
+
+Only fixtures supply these records today. Production still withholds
+parking detours pending an independent reviewer, an exhaustive transition
+publisher and a matching cut graph for the exact build.
 
 **Parking sets (RD-081, RD-082, RD-083).** Use the independent outlines
 above. Membership flags, parking nodes and access polygons alone cannot
