@@ -252,6 +252,26 @@ func checkBridgeProfile(t *testing.T, load planner.AccessLoad, trip planner.Walk
 	siteRow, _, _ := strings.Cut(clearance, "\n")
 	out, back, _ := strings.Cut(clearance, "back\t")
 	back = "back\t" + back
+	// Synthetic gate at the north join touches both adjacent movements. Pin
+	// both crossings independently of the clearance and grade records under test.
+	vectors := fmt.Sprintf("obstacles-v1\t%d\t%s\t4\n"+
+		"coverage\tfixture-area\tPOLYGON ((11.96 57.70,11.97 57.70,11.97 57.71,11.96 57.71,11.96 57.70))\n"+
+		"barrier\tfixture-gate\tPOINT (11.968892 57.70705)\n"+
+		"crossing\tfixture-far\tfixture-gate\t139212861\t57.707034\t11.9689\t57.70705\t11.968892\n"+
+		"crossing\tfixture-crossing\tfixture-gate\t139212861\t57.70705\t11.968892\t%v\t%v\n",
+		load.ID, load.SHA256, to.Latitude, to.Longitude)
+	file, digest := bridgePublication(t, vectors)
+	obstacles, err := elevation.OpenObstacles(file, digest, load)
+	bridgeMust(t, err)
+
+	// Change only the extra north movement, leaving the routed core intact.
+	north := strings.LastIndex(out, "139212861\t57.70705\t")
+	if north < 0 {
+		t.Fatal("missing north extension in bridge fixture")
+	}
+	wrongJoin := out[:north] + strings.Replace(out[north:], "139212861", "44500665", 1) +
+		strings.Replace(back, "139212861", "44500665", 1)
+	wrongGrades := strings.Replace(grades, "139212861\t57.70705\t", "44500665\t57.70705\t", 1)
 	withoutGrade := func(label string) string {
 		var kept strings.Builder
 		for row := range strings.SplitSeq(grades, "\n") {
@@ -266,6 +286,8 @@ func checkBridgeProfile(t *testing.T, load planner.AccessLoad, trip planner.Walk
 		want                    planner.AccessClass
 	}{
 		{"controlled profile", grades, clearance, planner.AccessParkAndWalk},
+		{"north crossing on another way", grades, wrongJoin, planner.AccessExcluded},
+		{"north crossing conflicts with clearance and grade", wrongGrades, wrongJoin, planner.AccessExcluded},
 		{"no clearance record", grades, "", planner.AccessExcluded},
 		{"no survey", "", clearance, planner.AccessUncertain},
 		{"missing near approach grade", withoutGrade("near"), clearance, planner.AccessUncertain},
@@ -282,7 +304,7 @@ func checkBridgeProfile(t *testing.T, load planner.AccessLoad, trip planner.Walk
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			terrain := bridgeTerrain(t, load, tc.grades, tc.clearance)
-			input := checks.WithMappedApproaches(terrain)
+			input := checks.WithMappedApproaches(obstacles.CheckWalks(terrain))
 			if tc.name == "unaccounted gaps" {
 				input = checks.WithWalkTerrain(terrain.CheckWalkTerrain)
 			}
@@ -432,7 +454,8 @@ func (offlineBridge) WalkingDistances(_ context.Context, _ planner.AccessLoad, s
 	if len(spans) == 7 {
 		lengths = append([]float64{0.03}, lengths...)
 	}
-	if spans[0].WayID == 139212861 {
+	// The fixture runs south to north even when a review misidentifies a way.
+	if spans[0].From.Latitude > spans[len(spans)-1].To.Latitude {
 		slices.Reverse(lengths)
 	}
 	return lengths, nil
