@@ -20,8 +20,9 @@ class BridgeTest(unittest.TestCase):
         cloud = laspy.LasData(header)
         # Two 2.89 m spans. Ground under every deck bin, deck points
         # over an approach gap and in all three deck bins (two flagged).
-        cloud.x = np.array([0.5, 2.5, 3.5, 4.5, 5.5, 1.5, 3.5, 4.5, 5.5])
-        cloud.classification = np.array([2]*5 + [17]*4)
+        cloud.x = np.array([0.5, 2.5, 3.5, 4.5, 5.5, 1.5, 3.5, 4.5, 5.5, 3.5, 3.5])
+        cloud.classification = np.array([2]*5 + [17]*6)
+        cloud.z = np.array([0, -2.5, 1, 2, 3, 10, 15, 99, 98, 11, 12.5])
         cloud.withheld[7] = 1
         cloud.synthetic[8] = 1
         cloud.write(tile)
@@ -57,6 +58,48 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(result["unknown_bins"], 0)
         self.args.bridge_class = 42
         self.assertEqual(self.probe()["rows"][1]["empty"], [0, 1, 2])
+
+    def test_vertical_bins(self):
+        self.args.bridge_class, self.args.bridge_product = 17, "fixture"
+        default = self.probe()
+        self.assertNotIn("vertical_bins", default["rows"][0])
+        self.args.vertical_unit, self.args.vertical_datum = "m", "fixture"
+        report = self.probe()
+        self.assertEqual(report.pop("vertical_unit"), "m")
+        self.assertEqual(report.pop("vertical_datum"), "fixture")
+        ground, deck = [row.pop("vertical_bins") for row in report["rows"]]
+        self.assertEqual(report, default)
+        gap = dict(status="gap", count=0, min_m=None, median_m=None, max_m=None)
+        self.assertEqual(ground, [
+            dict(status="observed", count=1, min_m=0, median_m=0, max_m=0),
+            gap, dict(status="observed", count=1, min_m=-2.5, median_m=-2.5, max_m=-2.5)])
+        self.assertEqual(deck, [
+            dict(status="observed", count=3, min_m=11, median_m=12.5, max_m=15),
+            gap, gap])
+
+    def test_vertical_unknown(self):
+        self.args.vertical_unit, self.args.vertical_datum = "m", "fixture"
+        unknown = dict(status="unknown", count=None, min_m=None, median_m=None, max_m=None)
+        self.assertEqual(self.probe()["rows"][1]["vertical_bins"], [unknown]*3)
+        self.args.bridge_class, self.args.bridge_product = 17, "fixture"
+        row = self.probe('<tag k="bridge" v="maybe"/>')["rows"][1]
+        self.assertEqual(row["vertical_bins"], [unknown]*3)
+
+    def test_invalid_vertical_metadata(self):
+        for unit, datum in [(None, "fixture"), ("m", None), ("ft", "fixture"),
+                            ("m", " "), ("m", "unknown"), ("m", 1)]:
+            with self.subTest(unit=unit, datum=datum), self.assertRaises(ValueError):
+                self.args.vertical_unit, self.args.vertical_datum = unit, datum
+                self.probe()
+
+    def test_invalid_z_scale(self):
+        cloud = laspy.read(self.args.tile)
+        cloud.header.scales[2] = -0.01
+        cloud.write(self.args.tile)
+        self.args.sha256 = digest(self.args.tile)
+        self.args.vertical_unit, self.args.vertical_datum = "m", "fixture"
+        with self.assertRaisesRegex(ValueError, "scale"):
+            self.probe()
 
     def test_invalid_mapping(self):
         for code, product in [(2, "fixture"), (-1, "fixture"), (256, "fixture"),

@@ -51,7 +51,7 @@ def paths(path, project):
             yield (way.attrib["id"], a, b), nodes[a], nodes[b], kind
 
 
-def classified_points(reader, lo, hi, classes):
+def classified_points(reader, lo, hi, classes, vertical=False):
     chunks = {code: [] for code in classes}
     for chunk in reader.chunk_iterator(250_000):
         x, y = np.asarray(chunk.x), np.asarray(chunk.y)
@@ -59,15 +59,19 @@ def classified_points(reader, lo, hi, classes):
                 & (np.asarray(chunk.withheld) == 0)
                 & (np.asarray(chunk.synthetic) == 0))
         classification = np.asarray(chunk.classification)
+        z = np.asarray(chunk.z) if vertical else None
         for code, parts in chunks.items():
             use = near & (classification == code)
             if use.any():
-                parts.append(np.column_stack((x[use], y[use])))
-    return {code: np.concatenate(parts) if parts else np.empty((0, 2))
+                columns = [x[use], y[use]]
+                if vertical:
+                    columns.append(z[use])
+                parts.append(np.column_stack(columns))
+    return {code: np.concatenate(parts) if parts else np.empty((0, 3 if vertical else 2))
             for code, parts in chunks.items()}
 
 
-def occupancy(start, end, points, radius):
+def bin_returns(start, end, points, radius):
     # Equal bins at most one metre long. Exclude observations beyond
     # either endpoint even if they are very close to the end of the way.
     d = np.subtract(end, start)
@@ -84,7 +88,31 @@ def occupancy(start, end, points, radius):
     inside = (along >= 0) & (past_end <= 0) & (np.abs(across) <= radius)
     count = math.ceil(length)
     indices = np.minimum(count - 1, (along[inside] * count / length).astype(int))
-    return np.bincount(indices, minlength=count)
+    return np.bincount(indices, minlength=count), inside, indices
+
+
+def occupancy(start, end, points, radius):
+    return bin_returns(start, end, points, radius)[0]
+
+
+def vertical_bins(hits, indices, z):
+    if z is None:
+        return [dict(status="unknown", count=None, min_m=None, median_m=None, max_m=None)
+                for _ in hits]
+    if not np.isfinite(z).all():
+        raise ValueError("non-finite vertical observation")
+    ordered = z[np.argsort(indices)]
+    bins = []
+    offset = 0
+    for count in hits.tolist():
+        if count:
+            values = ordered[offset:offset + count]
+            bins.append(dict(status="observed", count=count, min_m=float(values.min()),
+                             median_m=float(np.median(values)), max_m=float(values.max())))
+            offset += count
+        else:
+            bins.append(dict(status="gap", count=0, min_m=None, median_m=None, max_m=None))
+    return bins
 
 
 def digest(path):
@@ -97,6 +125,12 @@ def measure(args):
         raise ValueError("unexpected point cloud digest")
     if not 0 < args.radius <= 10:
         raise ValueError("invalid diagnostic radius")
+    unit = getattr(args, "vertical_unit", None)
+    datum = getattr(args, "vertical_datum", None)
+    vertical = unit is not None or datum is not None
+    if vertical and (unit != "m" or not isinstance(datum, str)
+                     or datum.strip().lower() in {"", "unknown", "none", "n/a", "?"}):
+        raise ValueError("confirm vertical unit m and supply a verified vertical datum")
     with laspy.open(args.tile) as reader:
         code = args.bridge_class
         if code is not None or args.bridge_product is not None:
@@ -109,6 +143,12 @@ def measure(args):
         if not crs or not crs.is_projected or any(
                 a.unit_conversion_factor != 1 for a in crs.axis_info[:2]):
             raise ValueError("projected horizontal CRS in metres required")
+        if vertical:
+            scale = reader.header.scales[2]
+            if not math.isfinite(scale) or scale <= 0 or not math.isfinite(reader.header.offsets[2]):
+                raise ValueError("invalid vertical scale or offset")
+            if any(axis.unit_conversion_factor != 1 for axis in crs.axis_info[2:]):
+                raise ValueError("vertical CRS conflicts with metres")
         project = Transformer.from_crs(4326, crs, always_xy=True, allow_ballpark=False)
         spans = list(paths(args.osm, project))
         if not spans:
@@ -117,22 +157,30 @@ def measure(args):
         lo, hi = endpoints.min(0) - args.radius, endpoints.max(0) + args.radius
         if not np.all(hi - lo <= 2000):
             raise ValueError("use a local extract no larger than 2 km")
-        points = classified_points(reader, lo, hi, set(classes.values()) - {None})
+        points = classified_points(reader, lo, hi, set(classes.values()) - {None}, vertical)
     rows = []
     for identity, start, end, kind in spans:
         selected = classes[kind]
-        xy = points[selected] if selected is not None else np.empty((0, 2))
-        hits = occupancy(start, end, xy, args.radius)
+        returns = points.get(selected)
+        xy = returns[:, :2] if returns is not None else np.empty((0, 2))
+        hits, inside, indices = bin_returns(start, end, xy, args.radius)
         empty = None if selected is None else np.flatnonzero(hits == 0).tolist()
-        rows.append(dict(way_nodes=identity, surface=kind, return_class=selected,
-                         bins=len(hits), empty=empty))
-    return dict(tile=args.sha256, osm=digest(args.osm), crs=crs.to_string(),
-                bridge_class=code, bridge_product=args.bridge_product,
-                transform_accuracy_m=project.accuracy, radius_m=args.radius,
-                spans=len(rows), bins=sum(r["bins"] for r in rows),
-                unknown_bins=sum(r["bins"] for r in rows if r["empty"] is None),
-                empty_bins=sum(len(r["empty"]) for r in rows if r["empty"] is not None),
-                spans_with_gaps=sum(bool(r["empty"]) for r in rows), rows=rows)
+        row = dict(way_nodes=identity, surface=kind, return_class=selected,
+                   bins=len(hits), empty=empty)
+        if vertical:
+            z = returns[inside, 2] if returns is not None else None
+            row["vertical_bins"] = vertical_bins(hits, indices, z)
+        rows.append(row)
+    report = dict(tile=args.sha256, osm=digest(args.osm), crs=crs.to_string(),
+                  bridge_class=code, bridge_product=args.bridge_product,
+                  transform_accuracy_m=project.accuracy, radius_m=args.radius,
+                  spans=len(rows), bins=sum(r["bins"] for r in rows),
+                  unknown_bins=sum(r["bins"] for r in rows if r["empty"] is None),
+                  empty_bins=sum(len(r["empty"]) for r in rows if r["empty"] is not None),
+                  spans_with_gaps=sum(bool(r["empty"]) for r in rows), rows=rows)
+    if vertical:
+        report.update(vertical_unit=unit, vertical_datum=datum.strip())
+    return report
 
 
 if __name__ == "__main__":
@@ -143,4 +191,6 @@ if __name__ == "__main__":
     parser.add_argument("--radius", type=float, required=True)
     parser.add_argument("--bridge-class", type=int, help="verified deck class for this tile")
     parser.add_argument("--bridge-product", help="product and edition classification reference")
+    parser.add_argument("--vertical-unit", choices=["m"], help="confirm LAS Z in metres")
+    parser.add_argument("--vertical-datum", help="verified vertical datum for LAS Z")
     print(json.dumps(measure(parser.parse_args()), allow_nan=False))

@@ -148,7 +148,7 @@ validated walking routes. The tool emits no survey records.
 * Source © Federal Office of Topography swisstopo,
   [swissSURFACE3D](https://www.swisstopo.admin.ch/en/height-model-swisssurface3d),
   [2024 tile 2683-1247](https://data.geo.admin.ch/ch.swisstopo.swisssurface3d/swisssurface3d_2024_2683-1247/swisssurface3d_2024_2683-1247_2056_5728.copc.laz),
-  LV95 (EPSG:2056), LN02. The probe uses XY only.
+  LV95 (EPSG:2056), LN02. The default probe uses XY only.
 * Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
   from this [small bounding box](https://api.openstreetmap.org/api/0.6/map?bbox=8.5396,47.3751,8.5409,47.3759) with
   `highway=footway`. The XML snapshot had SHA-256
@@ -198,3 +198,51 @@ The mixed-class LAS and XML in the tests are synthetic fixtures. They
 provide no field observations for Brunnsparksbron (way 44500665). Even
 complete proximity counts cannot establish a survey or grade under RD-104,
 route permission, a verified crossing or clearance under #533.
+
+### Vertical observations by bin (#533)
+
+Verify the Z unit and datum against the tile documentation before supplying
+both vertical options. The horizontal CRS alone cannot establish either.
+The probe records the operator's declarations as `vertical_unit` and
+`vertical_datum`. It reads scaled LAS Z directly without transforming the
+datum. Omit both options to keep the original coverage report.
+
+For the local 2024 Zürich tile above, use a separate OSM extract covering
+Mühlesteg (way 136124105) and approaches 1058617358 and 136124106.
+The [swisstopo class table for eastern Switzerland from 2024](https://www.swisstopo.admin.ch/de/hoehenmodell-swisssurface3d)
+identifies class 17 as deck and 2 as ground. Use the
+[Mühlesteg extract](https://api.openstreetmap.org/api/0.6/map?bbox=8.5416,47.37513,8.54434,47.37588)
+as `map.osm` (© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)).
+The 2026-12-31 XML had SHA-256
+`6f0bd130baca93436744bd1ae3c06d107a0f10b460f3374ee49b24adce284955`.
+The live extract can change.
+
+```sh
+python -B tools/elevation/coverage_probe.py tile.laz 4e63984de2bd70632b6ddebd3a06de581b7edcb361d3ca14e0956746e5af546e map.osm --radius 0.5 \
+  --bridge-class 17 --bridge-product "swisstopo swissSURFACE3D 2024 Eastern Switzerland" \
+  --vertical-unit m --vertical-datum LN02
+```
+
+Each row's `vertical_bins` follows the directed bin order used by `empty`.
+An `observed` bin reports the eligible return count and `min_m`, `median_m`
+and `max_m` in metres. A `gap` has count 0. An `unknown` bin has a null count
+because no class could be selected. Both have null Z statistics. A measured
+zero remains zero. These observations describe nearby returns only. They
+cannot establish walking surface elevations, grades or bridge clearance.
+
+On the four contiguous east-to-west spans, a separate calculation with
+the same coordinate transformation reproduced all 96 interval counts
+and their height statistics at 0.5 m radius. The transformation reports
+1 m accuracy.
+
+| Way and span | Selected returns | Observed intervals |
+|---|---:|---:|
+| 1058617358 · east approach | 30 ground | 2/2 |
+| 136124105 · deck | 1,622 deck | 75/75 |
+| 136124106 · 1493666300 → 4192226421 | 47 ground | 3/6 |
+| 136124106 · 4192226421 → 5679622609 | 257 ground | 13/13 |
+
+The deck's interval medians ranged from 407.08 to 408.29 m LN02.
+The first three intervals west of the deck lacked ground returns.
+Nearby deck returns cannot fill those gaps. The two datasets may differ
+in date and alignment. The result gives no evidence about Göteborg.
