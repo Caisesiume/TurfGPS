@@ -123,14 +123,21 @@ func obstacleShape(wkt string) (geom.Geometry, bool) {
 		return geom.Geometry{}, false
 	}
 	lo, hi, ok := g.Envelope().MinMaxXYs()
-	return g, ok && lo.X > -180 && hi.X < 180 && lo.Y > -90 && hi.Y < 90 && hi.X-lo.X < 180
+	return g, ok && obstacleXY(lo.X, lo.Y) && obstacleXY(hi.X, hi.Y) && hi.X-lo.X < 180
+}
+
+// Crossing reviews and WKT must use the same unambiguous planar domain.
+func obstacleXY(lon, lat float64) bool {
+	return math.Abs(lon) < 180 && math.Abs(lat) < 90
 }
 
 func (o *Obstacles) addCrossing(f []string) bool {
 	a, ok := clearancePoint(f[4], f[5])
 	b, valid := clearancePoint(f[6], f[7])
 	way := clearanceID(f[3], 64)
-	if !ok || !valid || way == 0 || a == b || math.Abs(a.Longitude-b.Longitude) >= 180 {
+	if !ok || !valid || way == 0 || a == b ||
+		!obstacleXY(a.Longitude, a.Latitude) || !obstacleXY(b.Longitude, b.Latitude) ||
+		math.Abs(a.Longitude-b.Longitude) >= 180 {
 		return false
 	}
 	c := crossing{f[2], planner.WalkSpan{WayID: way, From: a, To: b}}
