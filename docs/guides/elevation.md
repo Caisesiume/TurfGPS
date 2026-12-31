@@ -122,8 +122,8 @@ complete survey coverage alone cannot establish a price.
 
 An offline probe measured the proximity of classified returns to mapped
 footways near Zürich on 2026-12-26. It reads a local projected LAS or LAZ
-tile with metre units and a small, trusted OSM XML extract. The probe
-keeps class 2 returns, excluding withheld and synthetic points. It divides
+tile with metre units and a small, trusted OSM XML extract. The original
+run kept class 2 returns, excluding withheld and synthetic points. It divided
 each directed pair of adjacent nodes into equal intervals of at most one
 metre and counts observations within the chosen lateral radius. Each
 interval includes its start. The last also includes its end. These are
@@ -167,3 +167,34 @@ python -m pip install -r tools/elevation/requirements.txt
 python -B -m unittest discover -s tools/elevation
 python tools/elevation/coverage_probe.py tile.laz 4e63984de2bd70632b6ddebd3a06de581b7edcb361d3ca14e0956746e5af546e map.osm --radius 0.5
 ```
+
+### Separating approaches and decks (#569)
+
+The Zürich table records the original ground-only run. Results can differ
+on extracts with bridges. For the B4 and P4 checks in [swarm.plan](../../swarm.plan),
+inspect both approaches and the deck separately. The offline probe keeps
+class 2 for ordinary footways and unqualified `bridge=no`. For `bridge=yes`
+it uses only an explicitly selected deck class. Withheld and synthetic
+returns are excluded from both sets. Duplicate or malformed bridge tags,
+unsupported values, qualifiers alone, and `bridge=no` with bridge qualifiers
+leave the surface unknown. A `man_made=bridge` outline cannot identify a deck.
+
+Verify the classification against the exact product and edition of the
+local tile. Supply both options together or omit both. For example, only
+for a matching Lantmäteriet *Laser data Download, forest* level 3 product,
+the [class table on page 4](https://www2.lantmateriet.se/globalassets/geodata/geodataprodukter/hojddata/e_pb_laserdata_nedladdning_skog.pdf#page=4)
+gives class 17. Append `--bridge-class 17 --bridge-product "Lantmäteriet Laser data Download, forest level 3, e_pb_laserdata_nedladdning_skog.pdf p.4"`
+to the command for that tile. Never assume this mapping for the Swiss tile.
+The report records the supplied class and reference alongside the digests.
+The probe checks the class fits the LAS point format and rejects class 2
+for decks. It cannot verify the operator's product reference.
+
+Without a mapping, deck rows have `return_class` and `empty` set to `null`,
+as do rows with unknown surface. Their bins count toward `bins` and
+`unknown_bins` only. Gap totals cover measured rows. An empty list means
+every bin had a nearby return, while a list of all indices means none did.
+
+The mixed-class LAS and XML in the tests are synthetic fixtures. They
+provide no field observations for Brunnsparksbron (way 44500665). Even
+complete proximity counts cannot establish a survey or grade under RD-104,
+route permission, a verified crossing or clearance under #533.
