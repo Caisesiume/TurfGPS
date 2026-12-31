@@ -210,10 +210,16 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 			// opposite direction would abort TraceWalk first.
 			path, err := c.PedestrianPath(t.Context(), from, to)
 			if len(request) != len(mapped) && i == 1 {
-				if !errors.Is(err, ErrWaysUnnamed) || len(path.Edges) != 0 {
-					t.Fatalf("divergent full return %+v: %v", path, err)
+				// Pin the independent whole return as well as the divergent
+				// encoded control. Log engine evidence even on refusal.
+				req := walkTraceRequest(points)
+				raw, probeErr := c.post(t.Context(), c.traceURL, req)
+				t.Logf("whole return request %+v, response %s, error %v", req, raw, probeErr)
+				if probeErr != nil {
+					t.Errorf("whole return probe: %v", probeErr)
+				} else {
+					checkBridgeAnswer(t, raw, points, ids)
 				}
-				return
 			}
 			if err != nil || path.RequestedFrom != from || path.RequestedTo != to || !slices.Equal(joined(path.Edges), points) {
 				t.Fatalf("walking route %+v, want %v: %v", path, points, err)
@@ -237,15 +243,10 @@ func checkCrossing(t *testing.T, c *Client, store *accessstore.Store, load plann
 	}
 	trip, err := planner.TraceWalk(t.Context(), c, store, load, from, to)
 	if len(request) != len(mapped) {
-		// The outbound route still stops short. Its exact recovery must
-		// preserve that gap. The divergent return invalidates the trip.
-		if spans[len(mapped)-1].To == to {
-			t.Fatal("expected a snapped outbound endpoint")
+		// Both routes still snap short of the requested north endpoint.
+		if spans[len(mapped)-1].To == to || spans[len(mapped)].From != spans[len(mapped)-1].To {
+			t.Fatalf("lost north snap gap at %v: %v", to, spans)
 		}
-		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, ErrWaysUnnamed) || !reflect.DeepEqual(trip, planner.WalkTrace{}) {
-			t.Fatalf("full crossing should be refused: %+v, %v", trip, err)
-		}
-		return planner.WalkTrace{}, nil
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -322,6 +323,11 @@ func checkBridgeTrace(t *testing.T, c *Client, encoded string, want []planner.Po
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkBridgeAnswer(t, raw, want, ids)
+}
+
+func checkBridgeAnswer(t *testing.T, raw []byte, want []planner.Point, ids []int64) {
+	t.Helper()
 	var trace traceResponse
 	if err := json.Unmarshal(raw, &trace); err != nil || trace.Shape.value == nil {
 		t.Fatalf("trace %s: %v", raw, err)

@@ -106,12 +106,22 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 	stop := traceEdge{WayID: 93, BeginShapeIndex: 1, EndShapeIndex: 2}
 	tail := encodeShape([]planner.Point{traceC, traceD, traceD})
 	last := traceAnswer(tail, move, stop)
+	wrongEnd := traceAnswer(encodeShape(append(slices.Clone(points[:4]), traceA)), traceEdge{WayID: 99, EndShapeIndex: 4})
 	for _, tc := range []struct {
 		name    string
 		replies []string
 		want    []int64
 	}{
 		{"exact", []string{exact}, []int64{91, 92}},
+		{"replace whole trace", []string{wrongEnd, exact}, []int64{91, 92}},
+		{"still divergent", []string{wrongEnd, wrongEnd}, nil},
+		{"retry truncated", []string{wrongEnd, first}, nil},
+		{"retry dropped duplicate", []string{wrongEnd, traceAnswer(encodeShape([]planner.Point{traceA, traceB, traceC, traceD}), traceEdge{WayID: 91, EndShapeIndex: 3})}, nil},
+		{"retry extra stationary edge", []string{wrongEnd, traceAnswer(shape, traceEdge{WayID: 94}, traceEdge{WayID: 91, EndShapeIndex: 4})}, nil},
+		{"retry terminal only", []string{wrongEnd, last}, nil},
+		{"retry unnamed", []string{wrongEnd, strings.Replace(exact, "91", "0", 1)}, nil},
+		{"retry uncovered", []string{wrongEnd, traceAnswer(shape, move)}, nil},
+		{"retry refused", []string{wrongEnd, ""}, nil},
 		{"two missing", []string{traceAnswer(encodeShape(points[:2]), move)}, nil},
 		{"divergent end", []string{traceAnswer(encodeShape([]planner.Point{traceA, traceB, traceD}), traceEdge{WayID: 93, EndShapeIndex: 2})}, nil},
 		{"unrelated", []string{traceAnswer(encodeShape(points[3:]), move)}, nil},
@@ -154,8 +164,16 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 				} else {
 
 					var want []any
-					for _, p := range points[3:] {
-						want = append(want, map[string]any{"lat": p.Latitude, "lon": p.Longitude, "search_cutoff": float64(1)})
+					probe := points[3:]
+					if tc.replies[0] == wrongEnd {
+						probe = points
+					}
+					for j, p := range probe {
+						vertex := map[string]any{"lat": p.Latitude, "lon": p.Longitude}
+						if j == 0 || j == len(probe)-1 {
+							vertex["search_cutoff"] = float64(1)
+						}
+						want = append(want, vertex)
 					}
 					if !reflect.DeepEqual(req["shape"], want) {
 						t.Errorf("probe %v, want %v", req, want)
@@ -193,13 +211,15 @@ func TestPedestrianEndpointMatch(t *testing.T) {
 
 func TestCarDoesNotRecoverPrefix(t *testing.T) {
 	points := []planner.Point{traceA, traceB, traceC}
-	var calls atomic.Int32
-	c := startFake(t, &fakeEngine{trace: func(map[string]any) (int, string) {
-		calls.Add(1)
-		return http.StatusOK, traceAnswer(encodeShape(points[:2]), traceEdge{WayID: 91, EndShapeIndex: 1})
-	}})
-	edges, err := c.traceShape(t.Context(), encodeShape(points), points, costingCar)
-	if calls.Load() != 1 || !errors.Is(err, ErrWaysUnnamed) || len(edges) != 0 {
-		t.Fatalf("%d calls, edges %v, err %v", calls.Load(), edges, err)
+	for _, shape := range [][]planner.Point{points[:2], {traceA, traceB, traceD}} {
+		var calls atomic.Int32
+		c := startFake(t, &fakeEngine{trace: func(map[string]any) (int, string) {
+			calls.Add(1)
+			return http.StatusOK, traceAnswer(encodeShape(shape), traceEdge{WayID: 91, EndShapeIndex: len(shape) - 1})
+		}})
+		edges, err := c.traceShape(t.Context(), encodeShape(points), points, costingCar)
+		if calls.Load() != 1 || !errors.Is(err, ErrWaysUnnamed) || len(edges) != 0 {
+			t.Fatalf("shape %v: %d calls, edges %v, err %v", shape, calls.Load(), edges, err)
+		}
 	}
 }

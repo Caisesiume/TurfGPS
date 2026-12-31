@@ -137,6 +137,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
@@ -443,8 +444,14 @@ func (c *Client) traceShape(ctx context.Context, shape string, points []planner.
 
 	edges, err := tracedEdges(raw, points)
 	var mismatch *traceMismatch
-	if costing == costingPedestrian && errors.As(err, &mismatch) && ctx.Err() == nil && mismatch.missingLast(points) {
-		edges, err = c.matchWalkEndpoints(ctx, points, mismatch.edges)
+	if costing == costingPedestrian && errors.As(err, &mismatch) && ctx.Err() == nil {
+		last := len(points) - 1
+		switch {
+		case mismatch.missingLast(points):
+			edges, err = c.matchWalkEndpoints(ctx, points, mismatch.edges)
+		case last >= 1 && len(mismatch.shape) == len(points) && slices.Equal(mismatch.shape[:last], points[:last]):
+			edges, err = c.retraceWalk(ctx, points)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
