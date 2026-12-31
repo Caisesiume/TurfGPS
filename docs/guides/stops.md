@@ -172,6 +172,16 @@ Shared ways retain each parent. A present nested relation remains
 `nested_relation_unresolved`, while an absent one is `missing`. Other
 reasons include `too_few_nodes`, `no_members` and `conflicting_tags`.
 
+For each present relation directly under a water candidate, inspect
+`nested_dependency` rows in either mode. Follow `parent.id` and `role`
+to `via_relation`, then `member_role` to the typed target. Repeated
+members retain separate rows. The trace stops after this second edge,
+including on cycles. An empty child contributes no dependency rows.
+`present` and `missing` refer only to IDs independently tracked by the
+inventory. For `untracked`, check the typed ID in the original extract
+before drawing any conclusion about absence. Inspect way nodes and deeper
+relations separately. These rows leave the direct gap counts unchanged.
+
 The summary counts path occurrences in `regional_gaps`, including repeats.
 `distinct_missing` counts absent typed IDs once, using `shared` for IDs
 with parents in several classes. Sum these buckets to reconcile with
@@ -185,7 +195,9 @@ including negative tags and routes. A tag cannot prove a physical obstacle
 or establish whether the gap affects a particular reviewed span.
 
 The report retains one class per missing ID and independently limits
-direct relation-to-way memberships, counting repeats, to `-max-refs`.
+direct relation-to-way and water-to-relation memberships combined to
+`-max-refs`. A separate `-max-refs` budget caps nested dependency rows.
+Both limits count repeats. Discard partial output on either failure.
 Clipping can explain missing references but cannot be inferred from them.
 Check ring geometry, omitted features and nested dependencies separately.
 Even zero gaps or matching links leave regional `coverage` at `unknown`.
