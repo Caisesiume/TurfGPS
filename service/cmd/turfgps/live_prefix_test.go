@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -45,8 +46,8 @@ func (m *prefixMap) StoppingWay(ctx context.Context, l planner.AccessLoad, id in
 
 func (m *prefixMap) ZonesInCorridor(context.Context, []corridor.Point, float64) ([]corridor.Zone, error) {
 	zs := []corridor.Zone{
-		{ID: 7, Name: "Gate", Latitude: 59.0001, Longitude: 18, TypeID: new(int16(3))},
-		{ID: 8, Name: "Garden", Latitude: 59.0002, Longitude: 18, TypeID: new(int16(6))},
+		{ID: 7, Name: "Gate", Latitude: 59.0001, Longitude: 18, TakeoverPoints: 117, PointsPerHour: 2, TypeID: new(int16(3))},
+		{ID: 8, Name: "Garden", Latitude: 59.0002, Longitude: 18, TakeoverPoints: 132, PointsPerHour: 5, TypeID: new(int16(6))},
 	}
 	if m.reversed {
 		slices.Reverse(zs)
@@ -119,8 +120,8 @@ func TestLiveCheckedPrefixes(t *testing.T) {
 	car := planner.Point{Latitude: 59, Longitude: 18}
 	gate := planner.Point{Latitude: 59.0001, Longitude: 18}
 	garden := planner.Point{Latitude: 59.0002, Longitude: 18}
-	near := reviewZone{&reviewWalk{[]planner.Point{car, gate}, []planner.Point{gate, car}, 12, 12}, 7, "Gate", gate.Latitude, 18, car}
-	far := reviewZone{&reviewWalk{[]planner.Point{car, gate, garden}, []planner.Point{garden, gate, car}, 24, 24}, 8, "Garden", garden.Latitude, 18, car}
+	near := reviewZone{nil, &reviewWalk{[]planner.Point{car, gate}, []planner.Point{gate, car}, 12, 12}, 7, "Gate", gate.Latitude, 18, car}
+	far := reviewZone{nil, &reviewWalk{[]planner.Point{car, gate, garden}, []planner.Point{garden, gate, car}, 24, 24}, 8, "Garden", garden.Latitude, 18, car}
 	check := func(r liveReviewReport, price string, want ...reviewZone) {
 		t.Helper()
 		stops, info := r.Routes[0], r.RouteInfo[0]
@@ -170,6 +171,44 @@ func TestLiveCheckedPrefixes(t *testing.T) {
 	check(post("/recommendations", strings.Replace(prefixSearch, "164", "300", 1), 200), "116", near)
 }
 
+const zoneFactsMedia = "application/vnd.turfgps.zone-facts+json"
+
+func TestLivePrefixZoneFacts(t *testing.T) {
+	h := prefixHandler(t, &prefixMap{load: 1})
+	post := reviewPost(t, h, 1, zoneFactsMedia)
+	near := reviewFacts{117, 2, 3, "24"}
+	far := reviewFacts{132, 5, 6, "48"}
+	check := func(r liveReviewReport, want map[int32]reviewFacts) {
+		t.Helper()
+		zones := r.RouteInfo[0].Map.Zones
+		got := make(map[int32]reviewFacts)
+		for _, z := range zones {
+			if z.Facts == nil {
+				t.Fatalf("missing facts for zone %d", z.ID)
+			}
+			got[z.ID] = *z.Facts
+		}
+		if len(zones) != len(want) || !maps.Equal(got, want) {
+			t.Fatalf("zone facts %+v, want %+v", got, want)
+		}
+	}
+	both := map[int32]reviewFacts{7: near, 8: far}
+	const edit = "/recommendations/review"
+	for _, tc := range []struct {
+		drop, keep int32
+		survivor   reviewFacts
+		price      string
+	}{{7, 8, far, "140"}, {8, 7, near, "116"}} {
+		first := post("/recommendations", prefixSearch, 200)
+		check(first, both)
+		next := post(edit, fmt.Sprintf(`{"token":%q,"revision":0,"route":0,"action":"reject","zone":%d}`, first.Review.Token, tc.drop), 200)
+		tc.survivor.AdditionalTimeSeconds = tc.price
+		check(next, map[int32]reviewFacts{tc.keep: tc.survivor})
+		restored := post(edit, fmt.Sprintf(`{"token":%q,"revision":1,"route":0,"action":"undo"}`, next.Review.Token), 200)
+		check(restored, both)
+	}
+}
+
 func TestLiveReserveWalkDistanceNegotiation(t *testing.T) {
 	m := &prefixMap{load: 1}
 	h := prefixHandlerWithScreen(t, m, "measured-m\t24\tsurvey-8\nborderline\t1\t0\t24\tsurvey-8\tvisit-8\n")
@@ -216,9 +255,9 @@ func TestLivePrefixRevalidation(t *testing.T) {
 		{"return", func(m *prefixMap) { m.divergent = true }},
 	} {
 		for _, action := range []string{"reject", "undo"} {
-			t.Run(action+"/"+tc.name, func(t *testing.T) {
+			run := func(t *testing.T, media ...string) {
 				m := &prefixMap{load: 1}
-				post := reviewPost(t, prefixHandler(t, m), 1)
+				post := reviewPost(t, prefixHandler(t, m), 1, media...)
 				first := post("/recommendations", prefixSearch, 200)
 				const path = "/recommendations/review"
 				body := fmt.Sprintf(`{"token":%q,"revision":0,"route":0,"action":"reject","zone":8}`, first.Review.Token)
@@ -228,7 +267,10 @@ func TestLivePrefixRevalidation(t *testing.T) {
 				}
 				tc.change(m)
 				post(path, body, http.StatusGone)
-			})
+			}
+			name := action + "/" + tc.name
+			t.Run(name, func(t *testing.T) { run(t) })
+			t.Run(name+"/facts", func(t *testing.T) { run(t, zoneFactsMedia) })
 		}
 	}
 }
