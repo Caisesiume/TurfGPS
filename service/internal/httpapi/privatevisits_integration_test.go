@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
@@ -246,6 +247,10 @@ func (road visitRoad) CurrentLoad(ctx context.Context) (planner.AccessLoad, erro
 }
 
 func TestPrivateReviewHTTP(t *testing.T) {
+	synctest.Test(t, testPrivateReviewHTTP)
+}
+
+func testPrivateReviewHTTP(t *testing.T) {
 	const media = "application/vnd.turfgps.private-review+json"
 	const opt = editAccept + ", " + privateVisitsMedia + ", " + media
 	const journey = `{"origin":{"latitude":57,"longitude":11},"intermediates":[{"latitude":57,"longitude":11.004}],"destination":{"latitude":57,"longitude":11.008},"additional_time_seconds":180}`
@@ -262,7 +267,7 @@ func TestPrivateReviewHTTP(t *testing.T) {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		got := w.Header().Get("Content-Type")
-		if w.Code != status || w.Header().Get("Cache-Control") != "no-store" || (typ != "" && got != typ) || (status != 200 && (got == media || strings.Contains(w.Body.String(), "token") || strings.Contains(w.Body.String(), "private_access"))) {
+		if w.Code != status || w.Header().Get("Cache-Control") != "no-store" || (typ != "" && got != typ) || (status == 204 && w.Body.Len() != 0 || status >= 400 && (got == media || strings.Contains(w.Body.String(), "token") || strings.Contains(w.Body.String(), "private_access"))) {
 			t.Fatalf("want %d %s, got %d %s", status, typ, w.Code, got)
 		}
 		return w.Body.String()
@@ -298,12 +303,21 @@ func TestPrivateReviewHTTP(t *testing.T) {
 	}
 	const reject = `"action":"reject","zone":7`
 	first := change(token, 0, reject)
+	const verify = `"action":"verify"`
+	initialCheck := change(token, 0, verify)
+	post(edit, opt, initialCheck, 204, media)
+	for _, suffix := range []string{`,"zone":7`, `,"zone":null`, `,"act\u0069on":"verify"`, `,"revision":0`} {
+		post(edit, opt, change(token, 0, verify+suffix), 400, "")
+	}
+	post(edit, opt, strings.Replace(initialCheck, `"route":0`, `"route":1`, 1), 400, "")
 	for _, missing := range []string{routeMedia, privateVisitsMedia, media, "application/vnd.turfgps.review+json"} {
+		post(edit, strings.Replace(opt, missing, missing+";q=0", 1), initialCheck, 400, "")
 		post(edit, strings.Replace(opt, missing, missing+";q=0", 1), first, 400, "")
 	}
 	const reserve = opt + ", application/vnd.turfgps.reserve+json"
 	post(edit, reserve, change(token, 0, `"action":"accept","zone":7`), 400, "")
 	stale = true
+	post(edit, opt, initialCheck, 410, "")
 	post(edit, opt, first, 410, "")
 	stale = false
 	check := func(body string, rev int, removed int32) result {
@@ -321,9 +335,12 @@ func TestPrivateReviewHTTP(t *testing.T) {
 	if v := one.RouteInfo[0].Map.PrivateAccess.Visits; len(v) != 1 || v[0].Zone != 8 || v[0].Mark != nil {
 		t.Fatal(v)
 	}
+	post(edit, opt, initialCheck, 409, "")
+	post(edit, opt, change(token, 1, verify), 204, media)
 	post(edit, opt, first, 409, "")
 	empty := post(edit, reserve, change(token, 1, `"action":"reject","zone":8`), 200, media)
 	check(empty, 2, 8)
+	post(edit, opt, change(token, 2, verify), 204, media)
 	for _, part := range []string{`"visits":[]`, `"zones":[]`, `"routes":[[]]`} {
 		if !strings.Contains(empty, part) {
 			t.Fatal("missing", part)
@@ -377,6 +394,14 @@ func TestPrivateReviewHTTP(t *testing.T) {
 		t.Fatal("replacement undo changed map")
 	}
 
+	handler = visitHandler(t, road, true, 30*time.Minute)
+	post(edit, opt, change(token, 3, verify), 410, "")
+	idle := read(post(plan, opt, journey, 200, media)).Review.Token
+	time.Sleep(29 * time.Minute)
+	post(edit, opt, change(idle, 0, verify), 204, media)
+	time.Sleep(time.Minute)
+	post(edit, opt, change(idle, 0, verify), 410, "")
+
 	handler = visitHandler(t, road, false, time.Minute)
 	post(plan, opt, journey, 422, "")
 	handler = visitHandler(t, road, true, 0)
@@ -392,6 +417,7 @@ func TestPrivateReviewHTTP(t *testing.T) {
 	if json.Unmarshal([]byte(plain), &ordinary) != nil || len(ordinary.Review.Token) != 43 || strings.Contains(plain, "private_access") {
 		t.Fatal("expected ordinary session")
 	}
+	post(edit, opt, change(ordinary.Review.Token, 0, verify), 400, "")
 	if strings.Contains(post(edit, opt, change(ordinary.Review.Token, 0, reject), 200, "application/json"), "private_access") {
 		t.Fatal("unexpected private edit")
 	}

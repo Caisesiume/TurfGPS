@@ -98,13 +98,31 @@ function validSnapshot(current: Report, snapshot: Snapshot) {
       route === 0 && matchesAcceptance(report, current))
 }
 
+// Confirmation can follow a long idle period without an intervening edit.
+// Check the retained revision at the service without renewing the session.
+export async function verifyPrivateReview(report: Report, signal: AbortSignal): Promise<void> {
+  try {
+    if (signal.aborted || !checkedPrivateReview(report) || !report.review) throw new Error()
+    const { token, revision } = report.review
+    const response = await fetch(apiBaseUrl + '/recommendations/review', {
+      method: 'POST', headers: privateReviewHeaders,
+      body: JSON.stringify({ token, revision, route: 0, action: 'verify' }),
+      signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+    })
+    if (signal.aborted || !checkedPrivateReview(report) || response.status !== 204 ||
+      response.headers.get('Content-Type')?.split(';')[0] !== privateReviewMedia) throw new Error()
+  } catch {
+    throw new ReviewUnavailableError('Could not verify this route. Replan your journey before confirming.')
+  }
+}
+
 export async function editReview(report: Report, route: number, action: ReviewAction, signal: AbortSignal,
   undo?: Snapshot): Promise<Report> {
   let map: RouteGeometry
   let token: string
   let revision: number
   let response: Response
-  let isPrivate: boolean
+  let isPrivate = !!report.routeInfo?.[route]?.map?.private_access
   let requestReserve: boolean
   try {
     isPrivate = checkedPrivateReview(report)
@@ -134,15 +152,19 @@ export async function editReview(report: Report, route: number, action: ReviewAc
       signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
     })
   } catch {
+    // The server may have committed the edit before the connection failed.
+    if (isPrivate) throw new ReviewUnavailableError(replan)
     throw new Error(replan)
   }
   switch (response.status) {
     case 409: throw new ReviewUnavailableError('This review has changed. Replan your journey.')
     case 410: throw new ReviewUnavailableError('This review has expired. Replan your journey.')
     case 422: throw new Error('The service could not verify a safe change. Your route is unchanged.')
-    case 504: throw new Error('The change timed out. Replan your journey to review zones again.')
     case 200: break
-    default: throw new Error(replan)
+    default:
+      if (isPrivate) throw new ReviewUnavailableError(replan)
+      if (response.status === 504) throw new Error('The change timed out. Replan your journey to review zones again.')
+      throw new Error(replan)
   }
   // Never surface a response body, JSON parser excerpt or transport error.
   try {

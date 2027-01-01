@@ -113,30 +113,64 @@ func (s *reviewStore) current(ctx context.Context, token string, revision int) (
 	return session, nil
 }
 
-func (s *reviewStore) update(ctx context.Context, token string, revision int, edit func(reviewState) (reviewState, []byte, error)) ([]byte, error) {
+func (s *reviewStore) snapshot(ctx context.Context, token string, revision int) (*reviewSession, error) {
 	s.mu.Lock()
-	session, err := s.current(ctx, token, revision)
+	defer s.mu.Unlock()
+	// Published sessions are immutable. Edits replace the entire session.
+	return s.current(ctx, token, revision)
+}
+
+// Caller holds mu after planner checks outside the lock.
+func (s *reviewStore) stillCurrent(ctx context.Context, token string, session *reviewSession) error {
+	current, err := s.current(ctx, token, session.revision)
 	if err != nil {
-		s.mu.Unlock()
+		return err
+	}
+	if current != session {
+		return errReviewExpired
+	}
+	return nil
+}
+
+func (s *reviewStore) verify(ctx context.Context, token string, revision int) error {
+	session, err := s.snapshot(ctx, token, revision)
+	if err != nil {
+		return err
+	}
+	routes := session.state.routes
+	if len(routes) != 1 || routes[0] == nil || !routes[0].IsPrivate() {
+		return planner.ErrReviewChange
+	}
+	a, err := routes[0].Report(ctx)
+	if err != nil {
+		return err
+	}
+	if _, ok := a.PrivateVisits(); !ok {
+		return planner.ErrReviewStale
+	}
+
+	// Verification is not an edit and never renews the idle deadline.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stillCurrent(ctx, token, session)
+}
+
+func (s *reviewStore) update(ctx context.Context, token string, revision int, edit func(reviewState) (reviewState, []byte, error)) ([]byte, error) {
+	session, err := s.snapshot(ctx, token, revision)
+	if err != nil {
 		return nil, err
 	}
-	snapshot := session.state.clone()
-	s.mu.Unlock()
 
 	// Planner checks may block. Only publish if the same revision is still current.
-	next, data, err := edit(snapshot)
+	next, data, err := edit(session.state.clone())
 	if err != nil {
 		return nil, err
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, err := s.current(ctx, token, revision)
-	if err != nil {
+	if err := s.stillCurrent(ctx, token, session); err != nil {
 		return nil, err
-	}
-	if current != session {
-		return nil, errReviewExpired
 	}
 	session.timer.Stop()
 	s.store(token, revision+1, next)

@@ -112,6 +112,7 @@ function RouteChooser({ report, route, disabled, onChoose }: {
 type Session = ReturnType<typeof useZoneReview>
 
 function reviewMessage({ report, route, pending, active, skipped, undidReserve }: Session) {
+  if (pending === 'verify') return 'Checking review…'
   if (pending === 'undo') return 'Undoing change…'
   if (pending === 'accept') return 'Checking reserve…'
   if (pending) return 'Checking alternatives…'
@@ -309,7 +310,9 @@ function SelectedRoute({ session, geometry, info, editor }: {
         }} />
         <div className="review-panel mx-auto flex! min-h-0 w-full max-w-xl basis-[50dvh] flex-col overflow-hidden!">
           <RouteConfirmation key={revision} journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}
-            details={details} pending={!!pending} update={report.review && <ReviewUpdate session={session} />}
+            details={details} pending={!!pending} unavailable={session.unavailable}
+            verify={report.review ? session.verify : undefined}
+            update={report.review && <ReviewUpdate session={session} />}
             onReject={editable && visits.every(visit => visit.zones.length === 1)
               ? zone => edit({ action: 'reject', zone }) : undefined}>
             <section aria-label="Route details" className="space-y-1 py-2 text-sm wrap-anywhere">
@@ -459,7 +462,7 @@ export default function RecommendedRoute(props: Props) {
   const [solve, setSolve] = useState({ token, index: 0 })
   if (solve.token !== token) setSolve({ token, index: solve.index + 1 })
   if (props.report.routeInfo?.[0]?.map?.private_access) {
-    return <RouteSession key={'private-' + solve.index} report={props.report} onEdit={props.onEdit} />
+    return <RouteSession key={`private-${solve.index}-${props.report.review?.revision}`} report={props.report} onEdit={props.onEdit} />
   }
   return <RouteSession key={solve.index} {...props} />
 }

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { parse } from './StopReview'
 import type { StopEditor } from './useStopEditor'
-import { editReview, ReviewUnavailableError, type ReviewAction } from './zoneReview'
+import { editReview, ReviewUnavailableError, verifyPrivateReview, type ReviewAction } from './zoneReview'
 
 type Report = ReturnType<typeof parse>
 type Snapshot = { report: Report; route: number }
@@ -16,7 +16,7 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   const [skipped, setSkipped] = useState(false)
   const [active, setActive] = useState<number>()
   const [kept, setKept] = useState<Set<number>>(() => new Set())
-  const [pending, setPending] = useState<ReviewAction['action']>()
+  const [pending, setPending] = useState<ReviewAction['action'] | 'verify'>()
   const [error, setError] = useState<Error>()
   const request = useRef<AbortController | null>(null)
   const rejected = useRef(new Set<number>())
@@ -47,6 +47,29 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   function keep(id: number) {
     if (!editable || request.current || editor?.editing) return
     setKept(current => new Set(current).add(id))
+  }
+
+  async function verify() {
+    if (!review || !info?.map?.private_access || unavailable || request.current) return false
+    const controller = new AbortController()
+    request.current = controller
+    setPending('verify')
+    setError(undefined)
+    try {
+      await verifyPrivateReview(report, controller.signal)
+      return !controller.signal.aborted
+    } catch (reason) {
+      if (!controller.signal.aborted) {
+        setError(reason instanceof ReviewUnavailableError ? reason :
+          new ReviewUnavailableError('Could not verify this review. Replan your journey.'))
+      }
+      return false
+    } finally {
+      if (!controller.signal.aborted) {
+        request.current = null
+        setPending(undefined)
+      }
+    }
   }
 
   async function edit(action: ReviewAction) {
@@ -110,6 +133,6 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
     }
   }
 
-  return { report, route, proposal, skipped, undidReserve, dismissReserve, choose, active, setActive, editable, edit, kept, keep, pending, error: error?.message,
-    canUndo: !unavailable && !!previous && review?.canUndo, revision: review?.revision ?? 0 }
+  return { report, route, proposal, skipped, undidReserve, dismissReserve, choose, active, setActive, editable, edit, verify, kept, keep, pending, error: error?.message,
+    unavailable, canUndo: !unavailable && !!previous && review?.canUndo, revision: review?.revision ?? 0 }
 }

@@ -432,7 +432,11 @@ propose or accept a reserve. Grouped visits stay read-only. Each edited
 response must retain the private review media type, route geometry,
 warnings and exact proof for every unchanged visit. Removing the last
 suggestion leaves the route warning and Undo available. Confirmation
-resets on a changed revision. The HTTP handler and browser replay share
+resets on a changed revision. Before confirming an editable private
+route, the browser sends `verify` to the review endpoint. The service
+rechecks the current selection and revision without extending the idle
+period. An expired or unverifiable review requires a new plan.
+The HTTP handler and browser replay share
 the four responses in `web/src/testdata/private-review.json`.
 
 `service/cmd/turfgps/terrain.go` supplies the default 30-minute idle period

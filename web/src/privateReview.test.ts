@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { fetchRecommendations } from './api'
 import { parse } from './StopReview'
-import { editReview } from './zoneReview'
+import { editReview, ReviewUnavailableError, verifyPrivateReview } from './zoneReview'
 
 const media = 'application/vnd.turfgps.private-review+json'
 const legacy = 'application/vnd.turfgps.private-visits+json'
@@ -35,6 +35,44 @@ function respond(data: unknown, type = media) {
   return post
 }
 afterEach(() => { vi.unstubAllGlobals() })
+
+test('only a current private revision may be confirmed, even when no edit was attempted', async () => {
+  const post = respond({})
+  const report = initial()
+  const ok = () => new Response(null, { status: 204, headers: { 'Content-Type': media } })
+  post.mockResolvedValueOnce(ok())
+  await verifyPrivateReview(report, signal)
+  checkHeaders(post)
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toEqual({
+    token: 'A'.repeat(43), revision: 0, route: 0, action: 'verify',
+  })
+  for (const status of [200, 204, 409, 410, 422, 504]) {
+    post.mockResolvedValueOnce(new Response(null, { status }))
+    await expect(verifyPrivateReview(report, signal)).rejects.toBeInstanceOf(ReviewUnavailableError)
+  }
+  post.mockRejectedValueOnce(new Error('offline'))
+  await expect(verifyPrivateReview(report, signal)).rejects.toBeInstanceOf(ReviewUnavailableError)
+  post.mockImplementationOnce(async () => {
+    report.review!.revision++
+    return ok()
+  })
+  await expect(verifyPrivateReview(report, signal)).rejects.toBeInstanceOf(ReviewUnavailableError)
+  post.mockClear()
+  await expect(verifyPrivateReview(report, signal)).rejects.toBeInstanceOf(ReviewUnavailableError)
+  expect(post).not.toHaveBeenCalled()
+})
+
+test('a lost private edit reply cannot authorize confirmation of the earlier revision', async () => {
+  const post = respond({})
+  post.mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(new Response(null, { status: 504 }))
+    .mockResolvedValueOnce(new Response(null, { status: 422 }))
+  for (const report of [initial(), initial()]) {
+    await expect(editReview(report, 0, reject, signal)).rejects.toBeInstanceOf(ReviewUnavailableError)
+  }
+  await expect(editReview(initial(), 0, reject, signal)).rejects.not.toBeInstanceOf(ReviewUnavailableError)
+})
+
 function checkHeaders(post: ReturnType<typeof respond>) {
   const accept = new Headers(post.mock.calls[0]![1].headers).get('Accept')!
   for (const type of [media, legacy, 'application/vnd.turfgps.review+json', 'application/vnd.turfgps.route+json']) {

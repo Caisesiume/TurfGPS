@@ -73,6 +73,7 @@ test('replays the HTTP review through the last rejection and Undo without losing
   for (const body of JSON.parse(privateRevisions)) {
     post.mockResolvedValueOnce(Response.json(body, { headers: { 'Content-Type': media } }))
   }
+  post.mockResolvedValueOnce(new Response(null, { status: 204, headers: { 'Content-Type': media } }))
   click(plan)
   await screen.findByText('Requires private road')
   click('Use this route')
@@ -90,9 +91,10 @@ test('replays the HTTP review through the last rejection and Undo without losing
   expect(screen.queryByText('Requires private road')).toBeNull()
   click('Use this route')
   click(/I confirm taking/)
-  screen.getByText('Route confirmed')
+  await screen.findByText('Route confirmed')
   screen.getByLabelText('Private stretch 1')
-  expect(post).toHaveBeenCalledTimes(4)
+  expect(post).toHaveBeenCalledTimes(5)
+  expect(request(post, 4, '/recommendations/review')).toEqual({ token, revision: 3, route: 0, action: 'verify' })
   for (const [, init] of post.mock.calls) {
     const accept = new Headers(init.headers).get('Accept')
     expect(accept).toContain(media)

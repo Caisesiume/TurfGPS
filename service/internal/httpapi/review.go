@@ -103,6 +103,9 @@ func parseReview(data []byte) (reviewRequest, error) {
 		return reviewRequest{}, planner.ErrReviewChange
 	}
 	_, zoneAbsent := fields["zone"]
+	if q.action == "verify" && zoneAbsent && q.route == 0 {
+		return q, nil
+	}
 	if ((q.action == "reject" || q.action == "accept") && q.zone > 0) || (q.action == "undo" && zoneAbsent) {
 		return q, nil
 	}
@@ -132,8 +135,10 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 		next, offer, err = selected.AcceptReserve(ctx, q.zone)
 	case "undo":
 		next, offer, err = selected.Undo(ctx)
-	default:
+	case "reject":
 		next, offer, err = selected.Reject(ctx, q.zone)
+	default:
+		return reviewState{}, nil, planner.ErrReviewChange
 	}
 	if err != nil {
 		return reviewState{}, nil, err
@@ -214,7 +219,13 @@ func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
 		q.distances = explicitlyAccepts(r.Header, walkDistanceMedia)
 		q.reserve = explicitlyAccepts(r.Header, "application/vnd.turfgps.reserve+json")
 		var body []byte
-		if err == nil {
+		if err == nil && q.action == "verify" {
+			if !q.private {
+				err = planner.ErrReviewChange
+			} else {
+				err = store.verify(ctx, q.token, q.revision)
+			}
+		} else if err == nil {
 			body, err = store.update(ctx, q.token, q.revision, func(state reviewState) (reviewState, []byte, error) {
 				next, data, err := q.apply(ctx, state)
 				if err == nil && next.routes[0].IsPrivate() {
@@ -236,6 +247,9 @@ func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
 			http.Error(w, "invalid review change", http.StatusBadRequest)
 		case err != nil:
 			http.Error(w, "could not verify review", http.StatusUnprocessableEntity)
+		case q.action == "verify":
+			w.Header().Set("Content-Type", privateReviewMedia)
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.Header().Set("Content-Type", media)
 			_, _ = w.Write(body)

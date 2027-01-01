@@ -42,6 +42,8 @@ type ConfirmationProps = {
   visitList?: React.Ref<HTMLOListElement>
   details?: React.Ref<HTMLElement>
   pending?: boolean
+  unavailable?: boolean
+  verify?: () => Promise<boolean>
   update?: React.ReactNode
   onReject?: (zone: number) => void
   children?: React.ReactNode
@@ -85,11 +87,15 @@ export function RouteConfirmation(props: ConfirmationProps) {
   return <PrivateReview key={route} {...props} />
 }
 
-function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, details, pending, update, onReject, children }: ConfirmationProps) {
+function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, details, pending, unavailable, verify, update, onReject, children }: ConfirmationProps) {
   const warningId = useId()
   const current = crossings(journey)
   const [previous, setPrevious] = useState(current)
   const [step, setStep] = useState<Step>('review')
+
+  async function confirm() {
+    if (!pending && (!verify || await verify())) setStep('confirmed')
+  }
 
   // Reconcile before rendering actions so a new crossing can never inherit a decision.
   const added = [...current].some(key => !previous.has(key))
@@ -131,14 +137,16 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
       <p role="alert" id={warningId} className="bg-white text-sm font-medium leading-snug text-slate-800">
         {caution}
       </p>
-      {editing ? null : step === 'confirmed' ? (
+      {unavailable ? (
+        <p className="py-2 text-center font-semibold">This route can no longer be confirmed. Plan again.</p>
+      ) : editing ? null : step === 'confirmed' ? (
         <p role="status" className="py-2 text-center font-semibold">Route confirmed</p>
       ) : step === 'warning' ? (
         <div className={verifiedVisits ? 'grid grid-cols-[1fr_2fr] gap-2 [&>button]:px-2' : 'grid gap-2 sm:grid-cols-[1fr_2fr]'} role="group" aria-label="Confirm route" aria-describedby={warningId}>
-          <button type="button" autoFocus className={primary} onClick={() => setStep('returned')}>
+          <button type="button" autoFocus disabled={pending} className={primary} onClick={() => setStep('returned')}>
             Back to review
           </button>
-          <button type="button" disabled={pending} aria-describedby={warningId} className={action + ' bg-[#efeff8] text-[#393555] hover:bg-[#e2e2f1] disabled:opacity-50'} onClick={() => setStep('confirmed')}>
+          <button type="button" disabled={pending} aria-describedby={warningId} className={action + ' bg-[#efeff8] text-[#393555] hover:bg-[#e2e2f1] disabled:opacity-50'} onClick={confirm}>
             I confirm taking this route across private property
           </button>
         </div>
