@@ -178,6 +178,10 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const lastRevision = useRef(0)
   const lastSkipped = useRef(false)
 
+  function revealVisit() {
+    visitList.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'start' })
+  }
+
   function showZoneForKeyboard(event: React.FocusEvent<HTMLDivElement>) {
     // Tab can scroll the zone name away before the action row becomes sticky.
     if (details.current && event.target.matches(':focus-visible')) details.current.scrollTop = 0
@@ -219,7 +223,12 @@ function SelectedRoute({ session, geometry, info, editor }: {
         if (panel) panel.scrollTop = 0
         const target = panel?.querySelector<HTMLElement>('[data-reserve-offer]') ?? panel
         target?.focus({ preventScroll: true })
+      } else if (active !== undefined && !pending && (!error || moveFocus.current)) {
+        revealVisit()
+      } else if (panel && moveFocus.current) {
+        panel.scrollTop = 0
       }
+      moveFocus.current = false
       lastRevision.current = revision
       lastSkipped.current = session.skipped
       return
@@ -255,10 +264,15 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const remaining = zones.flatMap((zone, index) => session.kept.has(zone.id) ? [] : [index])
   const placed = geometry.placed_stop_indices?.length ?? 0
   const selected = active === undefined ? undefined : zones[active]
+  function nextOutstanding(index: number) {
+    return remaining.find(i => i > index) ??
+      (geometry.private_access ? remaining.find(i => i < index) : undefined)
+  }
+
   function keepAndAdvance() {
     if (!selected || active === undefined) return
     session.keep(selected.id)
-    const next = remaining.find(index => index > active)
+    const next = nextOutstanding(active)
     if (next === undefined) returnToRoute()
     else {
       // Keep can stay enabled below the reset scroll position on short screens.
@@ -298,6 +312,11 @@ function SelectedRoute({ session, geometry, info, editor }: {
   )
   const estimate = <p className="text-center text-xs text-slate-600">Manoeuvre times are estimates. Allow time to rejoin traffic.</p>
   if (access) {
+    const canKeep = selected && !session.kept.has(selected.id)
+    const time = range ? <ReserveRange range={range} /> : (
+      <p><strong>Extra time · {addedTime(info.additionalTimeSeconds)}</strong> · {info.stretch ? 'Over time limit' : 'Within time limit'}</p>
+    )
+    const ready = !remaining.length && !session.proposal && !session.unavailable
     const visits = access.visits.map(({ zone, leg, vertex, mark }, index): VerifiedVisit => {
       const { first, count, stop } = numbered[index]!
       return {
@@ -312,19 +331,28 @@ function SelectedRoute({ session, geometry, info, editor }: {
     return (
       <>
         <RouteMap journey={journey} zones={zones} visits={numbered} active={active} onZone={index => {
-          setActive(index)
-          visitList.current?.children[stopIndex(index)]?.scrollIntoView?.({ block: 'start' })
+          if (index === active) revealVisit()
+          else openDetails(index)
         }} />
         <div className="review-panel mx-auto flex! min-h-0 w-full max-w-xl basis-[50dvh] flex-col overflow-hidden!">
           <RouteConfirmation key={revision} journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}
             details={details} pending={!!pending || !!session.proposal} unavailable={session.unavailable}
+            readyTime={ready && <div className="pb-1">{time}</div>}
+            zoneReview={remaining.length ? {
+              feedback: selected && active !== undefined && <>
+                Zone {active + 1} of {zones.length} · {selected.name} · {canKeep ? 'Pending' : 'Kept'}
+                {selected.walk && <span className="block">Walk{selected.walk.outbound_metres !== undefined &&
+                  ' · ' + walkDistance(selected.walk.outbound_metres) + ' to this zone'}</span>}
+              </>,
+              onReview: () => openDetails(active === undefined ? undefined : nextOutstanding(active)),
+              onKeep: canKeep ? keepAndAdvance : undefined,
+              reveal: revealVisit,
+            } : undefined}
             verify={report.review ? session.verify : undefined}
             update={report.review && <ReviewUpdate session={session} />}
             onReject={editable ? zone => edit({ action: 'reject', zone, requestReserve: true }) : undefined}>
             <section aria-label="Route details" className="space-y-1 py-2 text-sm wrap-anywhere">
-              {range ? <ReserveRange range={range} /> : (
-                <p><strong>Extra time · {addedTime(info.additionalTimeSeconds)}</strong> · {info.stretch ? 'Over time limit' : 'Within time limit'}</p>
-              )}
+              {!ready && time}
               {warnings}
               {estimate}
             </section>
@@ -465,9 +493,13 @@ export default function RecommendedRoute(props: Props) {
   // A new solve can arrive without a placement revision. Reset all selection
   // and pending work together without putting the session token in a React key.
   const token = props.report.review?.token
-  const [solve, setSolve] = useState({ token, index: 0 })
-  if (solve.token !== token) setSolve({ token, index: solve.index + 1 })
-  if (props.report.routeInfo?.[0]?.map?.private_access) {
+  // Read-only private replans can have neither a token nor a revision.
+  const privateReport = props.report.routeInfo?.[0]?.map?.private_access ? props.report : undefined
+  const [solve, setSolve] = useState({ token, privateReport, index: 0 })
+  if (solve.token !== token || solve.privateReport !== privateReport) {
+    setSolve({ token, privateReport, index: solve.index + 1 })
+  }
+  if (privateReport) {
     return <RouteSession key={`private-${solve.index}-${props.report.review?.revision}`} report={props.report} onEdit={props.onEdit} />
   }
   return <RouteSession key={solve.index} {...props} />

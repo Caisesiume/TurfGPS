@@ -47,6 +47,13 @@ type ConfirmationProps = {
   unavailable?: boolean
   verify?: () => Promise<boolean>
   update?: React.ReactNode
+  readyTime?: React.ReactNode
+  zoneReview?: {
+    feedback: React.ReactNode
+    onReview: () => void
+    onKeep?: () => void
+    reveal: () => void
+  }
   onReject?: (zone: number) => void
   children?: React.ReactNode
 }
@@ -89,8 +96,9 @@ export function RouteConfirmation(props: ConfirmationProps) {
   return <PrivateReview key={route} {...props} />
 }
 
-function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, details, pending, unavailable, verify, update, onReject, children }: ConfirmationProps) {
+function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, details, pending, unavailable, verify, update, readyTime, zoneReview, onReject, children }: ConfirmationProps) {
   const warningId = useId()
+  const zoneId = useId()
   const current = crossings(journey)
   const [previous, setPrevious] = useState(current)
   const [step, setStep] = useState<Step>('review')
@@ -113,11 +121,17 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
       {verifiedVisits && (
         <section ref={details} aria-label="Stops and route details" tabIndex={0}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#2256dd]">
+          {readyTime}
           {step !== 'confirmed' && update}
           {verifiedVisits.length > 0 && <ol ref={visitList} aria-label="Route stops" className="space-y-2">
             {verifiedVisits.map(({ visitId, zones, privateRoadAssociation, notices, reserve }, index) => (
               <li key={visitId} aria-current={activeVisit === index}
                 className="flex flex-wrap items-center gap-x-2 rounded-lg px-2 py-1 aria-current:bg-blue-50 aria-current:inset-ring-2 aria-current:inset-ring-[#2256dd]">
+                {activeVisit === index && zoneReview && (
+                  <p id={zoneId} aria-live="polite" aria-atomic="true" className="basis-full font-semibold text-[#006451]">
+                    {zoneReview.feedback}
+                  </p>
+                )}
                 <p className="min-w-0 flex-1">
                   Stop {index + 1} · {reserve && 'Reserve · '}<span className="font-medium">{zones.length > 1 && onReject && step !== 'confirmed'
                     ? zones.length + ' zones' : zones.map(zone => zone.name).join(', ')}</span>{' '}
@@ -154,7 +168,17 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
       </p>
       {unavailable ? (
         <p className="py-2 text-center font-semibold">This route can no longer be confirmed. Plan again.</p>
-      ) : editing ? null : step === 'confirmed' ? (
+      ) : editing ? null : zoneReview ? (
+        <button type="button" disabled={pending} aria-describedby={activeVisit === undefined ? warningId : zoneId + ' ' + warningId}
+          className={primary + ' disabled:opacity-50'} onFocus={zoneReview.reveal}
+          onKeyDown={event => {
+            // Holding Enter must not keep the next zone automatically.
+            if (event.key === 'Enter' && event.repeat) event.preventDefault()
+          }}
+          onClick={zoneReview.onKeep ?? zoneReview.onReview}>
+          {zoneReview.onKeep ? 'Keep zone' : 'Review zones'}
+        </button>
+      ) : step === 'confirmed' ? (
         <p role="status" className="py-2 text-center font-semibold">Route confirmed</p>
       ) : step === 'warning' ? (
         <div className={verifiedVisits ? 'grid grid-cols-[1fr_2fr] gap-2 [&>button]:px-2' : 'grid gap-2 sm:grid-cols-[1fr_2fr]'} role="group" aria-label="Confirm route" aria-describedby={warningId}>

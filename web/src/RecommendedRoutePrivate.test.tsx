@@ -55,16 +55,43 @@ test('marked recommendations retain each verified notice through confirmation an
     expect(screen.getByText(/Zone data is stale/)).toBeTruthy()
     expect(screen.getByText('Only some candidates were checked.')).toBeTruthy()
     expect(screen.getByText(/\+2 min/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Place stop|Choose a route|Suggest another|Keep zone|Review zones/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Place stop|Choose a route|Suggest another/ })).toBeNull()
   }
   checkReview()
+  expect(screen.queryByText('Use this route')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Review zones' }))
+  for (const name of ['Zone 1, Pier', 'Zone 2, Oak']) {
+    expect(screen.getByRole('button', { name }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByRole('button', { name: /Use this route|I confirm taking|Suggest another/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep zone' }))
+  }
   fireEvent.click(screen.getByRole('button', { name: 'Use this route' }))
   fireEvent.click(screen.getByRole('button', { name: /I confirm taking/ }))
   expect(screen.getByText('Route confirmed')).toBeTruthy()
   checkReview()
+  expect(screen.queryByRole('button', { name: /Review zones|Keep zone|Use this route/ })).toBeNull()
   rerender(<Review road="23" />)
   expect(screen.queryByText('Route confirmed')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Use this route' })).toBeTruthy()
+  expect(screen.queryByText('Use this route')).toBeNull()
+  screen.getByRole('button', { name: 'Review zones' })
+})
+
+test('a kept pin resumes at the outstanding zone and an identical read-only replan clears partial choices', () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+  const { rerender } = render(<Review />)
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  click('Zone 1, Pier')
+  click('Keep zone')
+  click('Zone 1, Pier')
+  expect(screen.queryByRole('button', { name: /Keep zone|Use this route|Suggest another/ })).toBeNull()
+  click('Review zones')
+  screen.getByRole('button', { name: 'Zone 2, Oak', pressed: true })
+  rerender(<Review />)
+  click('Review zones')
+  screen.getByRole('button', { name: 'Zone 1, Pier', pressed: true })
+  click('Keep zone')
+  expect(screen.queryByText('Use this route')).toBeNull()
+  screen.getByRole('button', { name: 'Zone 2, Oak', pressed: true })
 })
 
 test('selecting a private route pin reveals its stop even on reselection', () => {
@@ -110,6 +137,11 @@ test('group pins select one warned row and later pins select the unaffected visi
   fireEvent.click(screen.getByRole('button', { name: 'Zone 2, Oak' }))
   expect(reveal).toHaveBeenCalledOnce()
   expect(rows[0]!.getAttribute('aria-current')).toBe('true')
+  for (const name of ['Zone 2, Oak', 'Zone 3, Lake', 'Zone 1, Pier']) {
+    expect(screen.getByRole('button', { name }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByText('Use this route')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep zone' }))
+  }
   fireEvent.click(screen.getByRole('button', { name: 'Use this route' }))
   fireEvent.click(screen.getByRole('button', { name: 'Zone 3, Lake' }))
   expect(rows[1]!.getAttribute('aria-current')).toBe('true')

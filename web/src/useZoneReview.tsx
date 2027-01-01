@@ -51,7 +51,9 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   }
 
   function keep(id: number) {
-    if (!editable || request.current || editor?.editing) return
+    // Keeping a private recommendation is local, even on a read-only solve.
+    if (request.current || editor?.editing || unavailable) return
+    if (privateRoute ? proposal || active === undefined || info?.map?.zones[active]?.id !== id : !editable) return
     setKept(current => new Set(current).add(id))
   }
 
