@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"time"
 )
 
 // AttributePreferences holds one request's stated values by zone type ID
@@ -41,23 +40,4 @@ func (p AttributePreferences) ZoneValue(zoneTypes map[int32]*int16, ordinary flo
 		}
 		return worth, nil
 	}
-}
-
-// filterByPreference compares eligible alternatives for the same journey. Beaten uses
-// AdditionalTime relative to each alternative's own road, so only equal
-// baseline driving times are comparable here. Leave cross-baseline decisions
-// to the caller with checked whole costs (#71).
-func (p AttributePreferences) filterByPreference(produced []Alternative, zoneTypes map[int32]*int16, ordinary float64) ([]Alternative, error) {
-	byBaseline := make(map[time.Duration][]Alternative)
-	position := make([]int, len(produced))
-	for i, alt := range produced {
-		baseline := alt.Base.DrivingTime()
-		position[i] = len(byBaseline[baseline])
-		byBaseline[baseline] = append(byBaseline[baseline], alt)
-	}
-
-	beaten := Beaten(p.ZoneValue(zoneTypes, ordinary))
-	return filterEligible(produced, func(all []Alternative, i int) (bool, error) {
-		return beaten(byBaseline[all[i].Base.DrivingTime()], position[i])
-	})
 }

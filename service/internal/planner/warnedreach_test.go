@@ -2,6 +2,13 @@ package planner
 
 import "testing"
 
+func (g warnedParkingGraph) parkingSeeds(base warnedTraversal) []parkingTurnState {
+	if !g.validComparison(base) {
+		return nil
+	}
+	return g.comparisonSeeds(base, nil)
+}
+
 func TestWarnedReach(t *testing.T) {
 	load := AccessLoad{ID: 1, SHA256: "map"}
 	g := warnedParkingGraph{load: load, complete: true, lastCut: map[warnedArc]int{}, markedBarriers: map[int64]bool{},

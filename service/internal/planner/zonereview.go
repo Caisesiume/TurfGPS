@@ -33,13 +33,9 @@ type ZoneReview struct {
 	removed, suggested int32
 }
 
-// NewZoneReview accepts only the original indexed presentation of verified
+// NewZoneReviewWithBound accepts only the original indexed presentation of verified
 // visits. Keep IDs in visit order, never the view's mutable slices.
-func NewZoneReview(a PresentedAlternative) *ZoneReview {
-	return NewZoneReviewWithBound(a, ReserveBound{})
-}
-
-// NewZoneReviewWithBound enables server-only reserve checks after priced options run out.
+// The bound enables server-only reserve checks after priced options run out.
 func NewZoneReviewWithBound(a PresentedAlternative, bound ReserveBound) *ZoneReview {
 	return newZoneReview(a, bound, false)
 }

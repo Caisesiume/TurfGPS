@@ -14,7 +14,7 @@ import (
 func recommendedZones(t *testing.T, routes []Alternative, types map[int32]*int16, prefs AttributePreferences) map[int32]bool {
 	t.Helper()
 
-	offered, err := prefs.filterByPreference(routes, types, math.Ln2)
+	offered, err := assessedOffers(t, routes, "3600", prefs.ZoneValue(types, math.Ln2))
 	if err != nil || len(offered) == 0 {
 		t.Fatalf("expected recommendations, got %d, err %v", len(offered), err)
 	}
@@ -71,23 +71,22 @@ func TestPreferencesDistinguishOrdinaryFromMissing(t *testing.T) {
 	bridge := int16(8)
 	prefs := AttributePreferences{}
 	types := map[int32]*int16{1: nil}
-	if got, err := prefs.filterByPreference(routes, types, math.Ln2); err != nil || len(got) != 1 {
+	if got, err := assessedOffers(t, routes, "3600", prefs.ZoneValue(types, math.Ln2)); err != nil || len(got) != 1 {
 		t.Fatalf("ordinary zone with supplied value: got %d routes, err %v", len(got), err)
 	}
-	if got, err := prefs.filterByPreference(routes, types, math.NaN()); got != nil || !errors.Is(err, ErrInvalidZoneValue) {
+	if got, err := assessedOffers(t, routes, "3600", prefs.ZoneValue(types, math.NaN())); got != nil || !errors.Is(err, ErrInvalidZoneValue) {
 		t.Fatalf("invalid ordinary value: got %v, err %v", got, err)
 	}
 
 	for _, missing := range []map[int32]*int16{nil, {1: &bridge}} {
-		if got, err := prefs.filterByPreference(routes, missing, math.Ln2); err == nil || got != nil {
+		if got, err := assessedOffers(t, routes, "3600", prefs.ZoneValue(missing, math.Ln2)); err == nil || got != nil {
 			t.Fatalf("missing type information or preference: got %v, err %v", got, err)
 		}
 	}
 }
 
-// A higher-value capture on a slower road must not displace a fitting
-// capture before the caller can compare whole costs (#47, #71).
-func TestPreferencesCompareEqualBaselinesOnly(t *testing.T) {
+// A slower road survives only when its extra value justifies the tradeoff (#47, #71).
+func TestPreferencesCompareWholeJourneyCosts(t *testing.T) {
 	t.Parallel()
 
 	routes := tradeoffRoutes(t, time.Minute, time.Minute, time.Minute+time.Second)
@@ -100,10 +99,17 @@ func TestPreferencesCompareEqualBaselinesOnly(t *testing.T) {
 	bridge := int16(8)
 	types := map[int32]*int16{1: nil, 2: &bridge, 3: nil}
 	prefs := AttributePreferences{bridge: math.Pi}
-	got, err := prefs.filterByPreference(routes, types, math.E)
-	// The third alternative is beaten on the first one's baseline.
-	if err != nil || !reflect.DeepEqual(got, routes[:2]) {
+	got, err := assessedOffers(t, routes, "3600", prefs.ZoneValue(types, math.E))
+	// The third costs as much as the second and delivers less value.
+	want := []Alternative{routes[0], routes[1]}
+	want[0].JourneyTotal, want[1].JourneyTotal = time.Minute, time.Minute+time.Second
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("want both baselines in production order, got %d routes, err %v", len(got), err)
+	}
+	prefs[bridge] = math.E
+	got, err = assessedOffers(t, routes, "3600", prefs.ZoneValue(types, math.E))
+	if err != nil || !reflect.DeepEqual(got, want[:1]) {
+		t.Fatalf("equal value should leave only the cheaper journey, got %d routes, err %v", len(got), err)
 	}
 }
 
@@ -127,7 +133,7 @@ func TestPreferencesRequirePositiveValues(t *testing.T) {
 				prefs[bridge] = v
 			}
 
-			got, err := prefs.filterByPreference(routes, types, ordinary)
+			got, err := assessedOffers(t, routes, "3600", prefs.ZoneValue(types, ordinary))
 			if v <= 0 {
 				if err == nil || got != nil {
 					t.Errorf("ordinary=%t value=%g: want rejection, got %d routes, err %v", id == nil, v, len(got), err)

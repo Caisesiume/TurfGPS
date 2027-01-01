@@ -10,6 +10,10 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
 
+func (view RecommendationView) showOffers(ctx context.Context, result []Alternative, notice string, roads ...Promotion) error {
+	return view.showWithReview(ctx, result, notice, roads, nil, timeBudget{}, nil)
+}
+
 func presentationFixture(t *testing.T, sets ...[]corridor.Zone) (*Planner, Request) {
 	t.Helper()
 	p, req := promotionFixture(t, sets...)
