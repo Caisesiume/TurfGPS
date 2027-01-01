@@ -276,6 +276,10 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
     if (shift && ends.every(p => p.x - shift >= 28) &&
       [focus.stop, focus.point].every(p => projectToScreen(p, camera).x - shift >= 48)) {
       detail = { ...camera, x: camera.x + shift / camera.scale }
+    } else if (shift && ends.length === 2) {
+      // When a pan would hide the opposite endpoint, fit just this
+      // selection and the two ends. A long detour can stay outside.
+      detail = fit([focus.stop, focus.point, stops[0]!, stops.at(-1)!], 145, size)
     }
   }
   const automatic = detail && detail.scale > overview.scale ? detail : overview
