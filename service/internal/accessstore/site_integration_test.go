@@ -62,7 +62,7 @@ func TestSiteAccessOnCarParkShortcut(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			rel := fmt.Sprintf("r%d Ttype=site,site=parking,access=%s M%s", site, tc.access, tc.members)
-			path := sitePBF(t, ring, second, fx.opl.ways[ring].nodes, tc.split, rel)
+			path := sitePBF(t, ring, second, fx.opl.ways[ring].nodes, tc.split, "", rel)
 			rec, err := accessload.LoadFile(ctx, fx.pool, path, &sameFile, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -126,7 +126,7 @@ SELECT (SELECT count(*) FROM public.access_way WHERE way_id = ANY($1)),
 	}
 }
 
-func sitePBF(t *testing.T, ring, second int64, nodes []int64, split bool, relation string) string {
+func sitePBF(t *testing.T, ring, second int64, nodes []int64, split bool, tags, relation string) string {
 	t.Helper()
 	data, err := os.ReadFile(input(t, envOPL))
 	if err != nil {
@@ -142,9 +142,9 @@ func sitePBF(t *testing.T, ring, second int64, nodes []int64, split bool, relati
 	for i, n := range nodes {
 		refs[i] = fmt.Sprintf("n%d", n)
 	}
-	lines[i] = prefix + "N" + strings.Join(refs, ",")
+	lines[i] = prefix + tags + "N" + strings.Join(refs, ",")
 	if split {
-		lines[i] = prefix + "N" + strings.Join(refs[:3], ",") +
+		lines[i] = prefix + tags + "N" + strings.Join(refs[:3], ",") +
 			fmt.Sprintf("\nw%d N%s", second, strings.Join(refs[2:], ","))
 	}
 	lines = append(lines, relation+"\n")

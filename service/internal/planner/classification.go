@@ -92,6 +92,7 @@ type AccessChecks struct {
 	approaches    MappedWalkProvider
 	routeServices bool
 	routeWays     map[Point][]int64
+	sites         parkingSites
 	routeOffers   *offerSelection
 	selectOffer   func(context.Context, StoppingPosition, *DrivingStop) (StopOffer, error)
 	ground        CheckGround
@@ -215,6 +216,14 @@ func (c *ClassifiedCandidate) checkPosition(ctx context.Context, checks AccessCh
 	if excluded {
 		c.class = AccessExcluded
 		return nil
+	}
+	// Supplied polygons can become uncertain before the final offer check.
+	// Apply the site veto before assessment, without granting discovery or
+	// changing the identity supplied by the caller.
+	if feature.Kind == MappedParking && feature.OSMType != "n" {
+		if err := feature.checkParkingSite(ctx, checks.sites, checks.load); err != nil {
+			return err
+		}
 	}
 	if feature.Kind == MappedParking && feature.NamedByMarkedSite {
 		c.class = AccessExcluded
