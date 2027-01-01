@@ -53,18 +53,24 @@ func (pos StoppingPosition) offer() StopOffer {
 // An independent probe cannot establish membership by asserting a clean
 // feature. Preserve a known veto even if the current lookup finds no mark.
 func (pos StoppingPosition) checkedOffer(ctx context.Context, sites parkingSites, load AccessLoad) (StopOffer, error) {
-	f := &pos.Feature
+	if err := pos.Feature.checkParkingSite(ctx, sites, load); err != nil {
+		return OfferWithheld, err
+	}
+	return pos.offer(), nil
+}
+
+func (f *StopFeature) checkParkingSite(ctx context.Context, sites parkingSites, load AccessLoad) error {
 	if sites != nil && f.Kind == MappedParking && f.identified() && !f.NamedByMarkedSite {
 		named, err := sites.ParkingSite(ctx, load, f.OSMType, f.OSMID)
 		if err != nil {
-			return OfferWithheld, fmt.Errorf("%w: checking parking membership: %w", ErrAccessUnchecked, err)
+			return fmt.Errorf("%w: checking parking membership: %w", ErrAccessUnchecked, err)
 		}
 		if err := ctx.Err(); err != nil {
-			return OfferWithheld, err
+			return err
 		}
 		f.SiteChecked, f.NamedByMarkedSite = true, named
 	}
-	return pos.offer(), nil
+	return nil
 }
 
 // SelectStopOffer probes an independent connection from the road to an

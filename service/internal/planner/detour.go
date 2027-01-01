@@ -74,9 +74,10 @@ func (b DetourBase) ClassifyAccess(ctx context.Context, checks AccessChecks) ([]
 	if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
 		return nil, err
 	}
+	checks.sites, _ = b.planner.markings.(parkingSites)
+	checks.load = b.load
 	if source, ok := b.planner.markings.(stoppingWays); ok {
 		checks.road = publishedRoad(source, b.load)
-		checks.load = b.load
 	} else if checks.routeServices {
 		return nil, fmt.Errorf("%w: discovery requires published ways", ErrAccessUnchecked)
 	}
