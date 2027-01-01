@@ -183,6 +183,11 @@ func visitGround(_ context.Context, site planner.GroundSite) (planner.GroundEvid
 
 func visitHandler(t *testing.T, road visitRoad, enabled bool, ttl time.Duration) http.Handler {
 	t.Helper()
+	return visitHandlerWithMarkings(t, road, road, enabled, ttl)
+}
+
+func visitHandlerWithMarkings(t *testing.T, road visitRoad, markings planner.AccessMarkings, enabled bool, ttl time.Duration) http.Handler {
+	t.Helper()
 	const source = "synthetic visit"
 	spec, err := os.ReadFile("../../../docs/CalculationSpecification.md")
 	if err != nil {
@@ -216,7 +221,7 @@ func visitHandler(t *testing.T, road visitRoad, enabled bool, ttl time.Duration)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := planner.New(road, road, road, road,
+	p, err := planner.New(road, road, markings, road,
 		planner.ZoneAgeBounds(testFeedBound, testFullBound),
 		planner.EndsWithin(1), planner.AvoidUpTo(3), planner.WithPromotionCap(promotion, source),
 		planner.WithCorridor(width), planner.WithDirectTolerance(direct),
