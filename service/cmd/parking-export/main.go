@@ -56,14 +56,13 @@ func run(args []string) error {
 	if err != nil {
 		return errors.New("cannot open engine file")
 	}
-	defer engine.Close()
 	review, err := os.Open(*reviewPath)
 	if err != nil {
+		_ = engine.Close()
 		return errors.New("cannot open review file")
 	}
-	defer review.Close()
 	bundle, err := parkingexport.Compile(v, engine, review, ep, rp)
-	if err != nil {
+	if errors.Join(err, engine.Close(), review.Close()) != nil {
 		return errors.New("evidence compilation failed, check version, inputs and pins")
 	}
 	manifest, err := json.Marshal(map[string]any{
@@ -78,14 +77,14 @@ func run(args []string) error {
 	return publish(*out, bundle, append(manifest, '\n'))
 }
 
-func publish(out string, b parkingexport.Bundle, manifest []byte) error {
+func publish(out string, b parkingexport.Bundle, manifest []byte) (err error) {
 	stage, err := os.MkdirTemp(filepath.Dir(out), ".parking-export-")
 	if err != nil {
 		return errors.New("cannot create staging directory")
 	}
 	defer func() {
-		if stage != "" {
-			os.RemoveAll(stage)
+		if stage != "" && os.RemoveAll(stage) != nil {
+			err = errors.Join(err, errors.New("could not remove publication staging directory"))
 		}
 	}()
 	for name, data := range map[string][]byte{"turns.tsv": b.Turns, "review.tsv": b.Review, "publication.json": manifest} {
