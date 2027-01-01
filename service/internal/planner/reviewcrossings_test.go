@@ -73,7 +73,11 @@ func TestPrivateReviewEndRun(t *testing.T) {
 		{WayID: 3, Shape: []Point{home, shops}},
 		{WayID: 2, Shape: []Point{shops, northBy(100)(shops)}},
 	}}
-	a.crossings, _ = source.Crossings(ctx, a.edges)
+	hits, err := source.Crossings(ctx, a.edges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.crossings = hits
 	if err := b.planner.checkRuns(ctx, &a, legEnds{fromEntered: true, toEntered: true}); err != nil || len(a.refused) != 0 {
 		t.Fatal("expected admitted run", err)
 	}
