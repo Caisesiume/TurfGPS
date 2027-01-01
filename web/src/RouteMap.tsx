@@ -250,6 +250,14 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
   let detail = focus && (selectedWalk
     ? fit(selectedWalk.walk, 24, size)
     : fit([focus.stop, focus.point], 145, size))
+  // Aim for 18px between centres, capped at 4px per projected metre.
+  // Keep the driving context if even that cannot separate the painted
+  // car and zone dots (radii including their strokes).
+  if (detail && focus && !selectedWalk && !onPick) {
+    const distance = Math.hypot(focus.point.x - focus.stop.x, focus.point.y - focus.stop.y)
+    const scale = distance > 0 ? Math.min(4, 18 / distance) : 0
+    if (scale > detail.scale && distance * scale > 6.5 + 3.75) detail = { ...detail, scale }
+  }
   // Keep the whole visit unless the selected approach loses two dash
   // periods (30px) between its dots. Fit its checked prefix, but still
   // draw the single complete walk so panning reveals the continuation.
