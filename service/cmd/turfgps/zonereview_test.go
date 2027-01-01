@@ -169,7 +169,13 @@ type reviewWalk struct {
 	ReturnMetres     float64 `json:"return_metres"`
 }
 
+type reviewFacts struct {
+	TakeoverPoints, PointsPerHour, TypeID int16
+	AdditionalTimeSeconds                 string
+}
+
 type reviewZone struct {
+	Facts               *reviewFacts
 	Walk                *reviewWalk
 	ID                  int32
 	Name                string
@@ -177,8 +183,8 @@ type reviewZone struct {
 	Stop                planner.Point
 }
 
-var westZone = reviewZone{nil, 7, "West", 59.000012, 17.998989, planner.Point{Latitude: 59, Longitude: 17.999}}
-var eastZone = reviewZone{nil, 8, "East", 58.999981, 18.001023, planner.Point{Latitude: 59, Longitude: 18.001}}
+var westZone = reviewZone{nil, nil, 7, "West", 59.000012, 17.998989, planner.Point{Latitude: 59, Longitude: 17.999}}
+var eastZone = reviewZone{nil, nil, 8, "East", 58.999981, 18.001023, planner.Point{Latitude: 59, Longitude: 18.001}}
 
 type liveReviewReport struct {
 	Routes [][]struct {
@@ -222,6 +228,9 @@ func reviewPost(t *testing.T, h http.Handler, initialRoutes int, extraAccept ...
 		h.ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("%s status %d, want %d", path, w.Code, status)
+		}
+		if (status != http.StatusOK || !slices.Contains(extraAccept, zoneFactsMedia)) && strings.Contains(w.Body.String(), `"facts"`) {
+			t.Fatalf("%s status %d unexpectedly disclosed zone facts", path, status)
 		}
 		var got liveReviewReport
 		if status == http.StatusOK {
@@ -600,7 +609,7 @@ func TestLiveAlternativeReview(t *testing.T) {
 	check(first, 0, westZone)
 	check(first, 1, eastZone)
 	next := post("/recommendations/review", fmt.Sprintf(`{"token":%q,"revision":0,"route":1,"action":"reject","zone":8}`, first.Review.Token), 200)
-	check(next, 0, reviewZone{nil, 10, "Far East", 59.000016, 18.001511, planner.Point{Latitude: 59, Longitude: 18.0015}})
+	check(next, 0, reviewZone{nil, nil, 10, "Far East", 59.000016, 18.001511, planner.Point{Latitude: 59, Longitude: 18.0015}})
 	if next.Review.Removed != 8 || next.Review.Suggested != 10 || !next.Review.CanUndo || !slices.Equal(next.RouteInfo[0].Map.Legs, first.RouteInfo[1].Map.Legs) {
 		t.Fatal("replacement did not retain alternative B")
 	}
