@@ -126,23 +126,15 @@ func TestViaWayEngineWitnesses(t *testing.T) {
 	if before != version() {
 		t.Fatal("map changed during witness collection")
 	}
-	// The independent source rows are shared with the planner's fixture.
-	// Normalize checkout line endings only for this repository test vector.
-	rows, err := os.ReadFile("testdata/via-way-engine.tsv")
+	inventory, err := viaWayInventory(before, source, paths)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows = bytes.ReplaceAll(rows, []byte("\r\n"), []byte("\n"))
-	if fmt.Sprintf("%x", sha256.Sum256(rows)) != "7c37540a773a60a5f2bdc849f5e3f4cdce4bf333dca39f0c290f53767c26da4d" {
-		t.Fatal("unexpected via-way source inventory")
+	if !bytes.Equal(inventory, viaWayReference(t, before)) {
+		t.Fatalf("generated inventory differs from pinned rows:\n%s", inventory)
 	}
-	header := fmt.Sprintf("engine-v1\t%d\t%s\t%s\t%s\t%s\t11\n", before.Load, before.Extract, before.Profile, before.Tiles, before.Partition)
-	inventory := append([]byte(header), rows...)
 	pin := sha256.Sum256(inventory)
-	if err := parkingexport.CheckWitnesses(before, inventory, pin, paths); err != nil {
-		t.Fatal(err)
-	}
-	if parkingexport.CheckWitnesses(before, inventory, pin, paths[:2]) == nil {
+	if _, err := viaWayInventory(before, source, paths[:2]); err == nil {
 		t.Fatal("accepted a missing straight approach from way 12")
 	}
 
@@ -161,4 +153,20 @@ func TestViaWayEngineWitnesses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func viaWayReference(t *testing.T, v parkingexport.Version) []byte {
+	t.Helper()
+	// The independent source rows are shared with the planner's fixture.
+	// Normalize checkout line endings only for this repository test vector.
+	rows, err := os.ReadFile("testdata/via-way-engine.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows = bytes.ReplaceAll(rows, []byte("\r\n"), []byte("\n"))
+	if fmt.Sprintf("%x", sha256.Sum256(rows)) != "7c37540a773a60a5f2bdc849f5e3f4cdce4bf333dca39f0c290f53767c26da4d" {
+		t.Fatal("unexpected via-way source inventory")
+	}
+	header := fmt.Sprintf("engine-v1\t%d\t%s\t%s\t%s\t%s\t11\n", v.Load, v.Extract, v.Profile, v.Tiles, v.Partition)
+	return append([]byte(header), rows...)
 }
