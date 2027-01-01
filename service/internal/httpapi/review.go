@@ -58,16 +58,7 @@ func startReview(out *bytes.Buffer, placed int, store *reviewStore, bound planne
 			}
 		}
 		if supported {
-			// Session storage is optional. A full or disabled store must still
-			// deliver the checked map without a token.
-			token, err := store.start(ctx, state)
-			switch {
-			case err == nil:
-				meta.Token = token
-				report["review"] = meta
-			case errors.Is(err, errReviewCapacity), errors.Is(err, errReviewExpired):
-			// Return the stateless report.
-			default:
+			if err := attachReview(ctx, store, state, meta, report); err != nil {
 				return err
 			}
 		}
@@ -78,11 +69,25 @@ func startReview(out *bytes.Buffer, placed int, store *reviewStore, bound planne
 	}
 }
 
+// A full or disabled store leaves the verified report read-only.
+func attachReview(ctx context.Context, store *reviewStore, state reviewState, meta wireReview, report map[string]any) error {
+	token, err := store.start(ctx, state)
+	if errors.Is(err, errReviewCapacity) || errors.Is(err, errReviewExpired) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	meta.Token = token
+	report["review"] = meta
+	return nil
+}
+
 type reviewRequest struct {
-	token, action      string
-	revision, route    int
-	zone               int32
-	reserve, distances bool
+	token, action               string
+	revision, route             int
+	zone                        int32
+	reserve, distances, private bool
 }
 
 func parseReview(data []byte) (reviewRequest, error) {
@@ -98,6 +103,9 @@ func parseReview(data []byte) (reviewRequest, error) {
 		return reviewRequest{}, planner.ErrReviewChange
 	}
 	_, zoneAbsent := fields["zone"]
+	if q.action == "verify" && zoneAbsent && q.route == 0 {
+		return q, nil
+	}
 	if ((q.action == "reject" || q.action == "accept") && q.zone > 0) || (q.action == "undo" && zoneAbsent) {
 		return q, nil
 	}
@@ -109,6 +117,10 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 		return reviewState{}, nil, planner.ErrReviewChange
 	}
 	selected := state.routes[q.route]
+	private := selected.IsPrivate()
+	if private && (!q.private || q.action == "accept") {
+		return reviewState{}, nil, planner.ErrReviewChange
+	}
 	var next *planner.ZoneReview
 	var offer planner.PresentedAlternative
 	var err error
@@ -123,13 +135,24 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 		next, offer, err = selected.AcceptReserve(ctx, q.zone)
 	case "undo":
 		next, offer, err = selected.Undo(ctx)
-	default:
+	case "reject":
 		next, offer, err = selected.Reject(ctx, q.zone)
+	default:
+		return reviewState{}, nil, planner.ErrReviewChange
 	}
 	if err != nil {
 		return reviewState{}, nil, err
 	}
-	report, err := buildMappedReport(ctx, []planner.PresentedAlternative{offer}, state.notice, state.placed, q.distances)
+	if next == nil || next.IsPrivate() != private {
+		return reviewState{}, nil, planner.ErrReviewStale
+	}
+	var report map[string]any
+	offers := []planner.PresentedAlternative{offer}
+	if private {
+		report, err = buildPrivateReport(ctx, offers, state.notice, q.distances)
+	} else {
+		report, err = buildMappedReport(ctx, offers, state.notice, state.placed, q.distances)
+	}
 	if err != nil {
 		return reviewState{}, nil, err
 	}
@@ -137,7 +160,7 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 	meta := wireReview{Token: q.token, Revision: q.revision + 1, Routes: []bool{true}}
 	meta.Removed, meta.Suggested, meta.CanUndo = next.Change()
 	state.disclosed = 0
-	if q.reserve && q.action == "reject" && meta.Suggested == 0 {
+	if !private && q.reserve && q.action == "reject" && meta.Suggested == 0 {
 		proposal, err := next.ReserveProposal(ctx)
 		if err != nil {
 			return reviewState{}, nil, err
@@ -192,12 +215,23 @@ func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
 		}
 		q, err := parseReview(data)
 		// Existing map clients validate the exact review key set.
+		q.private = acceptsPrivateReview(r.Header)
 		q.distances = explicitlyAccepts(r.Header, walkDistanceMedia)
 		q.reserve = explicitlyAccepts(r.Header, "application/vnd.turfgps.reserve+json")
 		var body []byte
-		if err == nil {
+		if err == nil && q.action == "verify" {
+			if !q.private {
+				err = planner.ErrReviewChange
+			} else {
+				err = store.verify(ctx, q.token, q.revision)
+			}
+		} else if err == nil {
 			body, err = store.update(ctx, q.token, q.revision, func(state reviewState) (reviewState, []byte, error) {
-				return q.apply(ctx, state)
+				next, data, err := q.apply(ctx, state)
+				if err == nil && next.routes[0].IsPrivate() {
+					media = privateReviewMedia
+				}
+				return next, data, err
 			})
 		}
 		switch {
@@ -213,8 +247,11 @@ func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
 			http.Error(w, "invalid review change", http.StatusBadRequest)
 		case err != nil:
 			http.Error(w, "could not verify review", http.StatusUnprocessableEntity)
+		case q.action == "verify":
+			w.Header().Set("Content-Type", privateReviewMedia)
+			w.WriteHeader(http.StatusNoContent)
 		default:
-			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Type", media)
 			_, _ = w.Write(body)
 		}
 	}

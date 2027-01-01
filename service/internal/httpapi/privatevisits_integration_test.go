@@ -2,11 +2,16 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
@@ -20,6 +25,7 @@ type visitRoad struct {
 	gatedRouting
 	clearAccess
 	zoneCopy
+	stale    *bool
 	unmarked bool
 	mixed    bool
 }
@@ -123,7 +129,8 @@ func visitGround(_ context.Context, site planner.GroundSite) (planner.GroundEvid
 	return planner.GroundEvidence{Site: site, Drivable: true, KnownSurface: true, Structures: planner.StructuresClear, Barriers: planner.BarriersClear, Surface: surface, Geometry: g, ConflictsClear: true, CompatibleTerrain: true, CompleteProfile: true}, nil
 }
 
-func TestPrivateVisitHTTP(t *testing.T) {
+func visitHandler(t *testing.T, road visitRoad, enabled bool, ttl time.Duration) http.Handler {
+	t.Helper()
 	const source = "synthetic visit"
 	spec, err := os.ReadFile("../../../docs/CalculationSpecification.md")
 	if err != nil {
@@ -149,6 +156,19 @@ func TestPrivateVisitHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p, err := planner.New(road, road, road, road,
+		planner.EndsWithin(1), planner.AvoidUpTo(3), planner.WithPromotionCap(2, source),
+		planner.WithCorridor(width), planner.WithDirectTolerance(direct),
+		planner.WithStoppingRoadPolicy(policy), planner.WithCeilingMultiplier(ceiling))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewHandler(nil, WithReviewLifetime(ttl), WithPlanTimeout(time.Second), WithRecommendations(func(context.Context, planner.Request) (RecommendationSession, error) {
+		return RecommendationSession{Planner: p, Evaluate: road.visitCandidates, Ranking: ranking, PrivateVisits: enabled}, nil
+	}))
+}
+
+func TestPrivateVisitHTTP(t *testing.T) {
 	const body = `{"origin":{"latitude":57,"longitude":11},"destination":{"latitude":57,"longitude":11.004},"additional_time_seconds":180}`
 	const media = "application/vnd.turfgps.private-visits+json"
 	const optIn = mapAccept + ", " + media
@@ -174,16 +194,7 @@ func TestPrivateVisitHTTP(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			road := visitRoad{zoneCopy: zoneCopy{held: true}, unmarked: tc.unmarked, mixed: tc.mixed}
-			p, err := planner.New(road, road, road, road,
-				planner.EndsWithin(1), planner.AvoidUpTo(3), planner.WithPromotionCap(2, source),
-				planner.WithCorridor(width), planner.WithDirectTolerance(direct),
-				planner.WithStoppingRoadPolicy(policy), planner.WithCeilingMultiplier(ceiling))
-			if err != nil {
-				t.Fatal(err)
-			}
-			handler := NewHandler(nil, WithPlanTimeout(time.Second), WithRecommendations(func(context.Context, planner.Request) (RecommendationSession, error) {
-				return RecommendationSession{Planner: p, Evaluate: road.visitCandidates, Ranking: ranking, PrivateVisits: tc.enabled}, nil
-			}))
+			handler := visitHandler(t, road, tc.enabled, time.Minute)
 			request := body
 			if tc.mixed {
 				request = `{"origin":{"latitude":57,"longitude":11},"intermediates":[{"latitude":57,"longitude":11.004}],"destination":{"latitude":57,"longitude":11.008},"additional_time_seconds":180}`
@@ -213,4 +224,202 @@ func TestPrivateVisitHTTP(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (road visitRoad) ReviewTargetsCurrent(ctx context.Context, targets []planner.MapZone) (bool, error) {
+	zones, err := road.ZonesInCorridor(ctx, nil, 0)
+	for _, target := range targets {
+		if !slices.ContainsFunc(zones, func(z corridor.Zone) bool {
+			return z.ID == target.ID && z.Name == target.Name && z.Latitude == target.Point.Latitude && z.Longitude == target.Point.Longitude
+		}) {
+			return false, nil
+		}
+	}
+	return true, err
+}
+
+func (road visitRoad) CurrentLoad(ctx context.Context) (planner.AccessLoad, error) {
+	load, err := road.clearAccess.CurrentLoad(ctx)
+	if road.stale != nil && *road.stale {
+		load.ID++
+	}
+	return load, err
+}
+
+func TestPrivateReviewHTTP(t *testing.T) {
+	synctest.Test(t, testPrivateReviewHTTP)
+}
+
+func testPrivateReviewHTTP(t *testing.T) {
+	const media = "application/vnd.turfgps.private-review+json"
+	const opt = editAccept + ", " + privateVisitsMedia + ", " + media
+	const journey = `{"origin":{"latitude":57,"longitude":11},"intermediates":[{"latitude":57,"longitude":11.004}],"destination":{"latitude":57,"longitude":11.008},"additional_time_seconds":180}`
+	const plan = "/recommendations"
+	const edit = plan + "/review"
+	var stale bool
+	road := visitRoad{zoneCopy: zoneCopy{held: true}, mixed: true, stale: &stale}
+	handler := visitHandler(t, road, true, time.Minute)
+	post := func(path, accept, body string, status int, typ string) string {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+		r.Header.Set("Accept", accept)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		got := w.Header().Get("Content-Type")
+		if w.Code != status || w.Header().Get("Cache-Control") != "no-store" || (typ != "" && got != typ) || (status == 204 && w.Body.Len() != 0 || status >= 400 && (got == media || strings.Contains(w.Body.String(), "token") || strings.Contains(w.Body.String(), "private_access"))) {
+			t.Fatalf("want %d %s, got %d %s", status, typ, w.Code, got)
+		}
+		return w.Body.String()
+	}
+	for _, accept := range []string{opt + ";q=0", opt + ";x=1", editAccept + ", " + privateVisitsMedia + ", */*", mapAccept + ", " + privateVisitsMedia + ", " + media} {
+		if strings.Contains(post(plan, accept, journey, 200, privateVisitsMedia), `"review"`) {
+			t.Fatal("unexpected session")
+		}
+	}
+	post(plan, editAccept+", "+media, journey, 422, "")
+	post(plan, strings.Replace(opt, routeMedia, "", 1), journey, 422, "")
+	type result struct {
+		Review    wireReview
+		RouteInfo []struct{ Map recommendationMap }
+	}
+	read := func(body string) result {
+		t.Helper()
+		var out result
+		if err := json.Unmarshal([]byte(body), &out); err != nil || len(out.RouteInfo) != 1 || out.RouteInfo[0].Map.PrivateAccess == nil || len(out.Review.Token) != 43 || len(out.Review.Routes) != 1 || !out.Review.Routes[0] || out.Review.Reserve != nil {
+			t.Fatal("invalid review response", err)
+		}
+		return out
+	}
+	start := post(plan, opt, journey, 200, media)
+	initial := read(start)
+	token := initial.Review.Token
+	other := read(post(plan, opt, journey, 200, media)).Review.Token
+	if token == other {
+		t.Fatal("shared token")
+	}
+	change := func(token string, rev int, action string) string {
+		return fmt.Sprintf(`{"token":"%s","revision":%d,"route":0,%s}`, token, rev, action)
+	}
+	const reject = `"action":"reject","zone":7`
+	first := change(token, 0, reject)
+	const verify = `"action":"verify"`
+	initialCheck := change(token, 0, verify)
+	post(edit, opt, initialCheck, 204, media)
+	for _, suffix := range []string{`,"zone":7`, `,"zone":null`, `,"act\u0069on":"verify"`, `,"revision":0`} {
+		post(edit, opt, change(token, 0, verify+suffix), 400, "")
+	}
+	post(edit, opt, strings.Replace(initialCheck, `"route":0`, `"route":1`, 1), 400, "")
+	for _, missing := range []string{routeMedia, privateVisitsMedia, media, "application/vnd.turfgps.review+json"} {
+		post(edit, strings.Replace(opt, missing, missing+";q=0", 1), initialCheck, 400, "")
+		post(edit, strings.Replace(opt, missing, missing+";q=0", 1), first, 400, "")
+	}
+	const reserve = opt + ", application/vnd.turfgps.reserve+json"
+	post(edit, reserve, change(token, 0, `"action":"accept","zone":7`), 400, "")
+	stale = true
+	post(edit, opt, initialCheck, 410, "")
+	post(edit, opt, first, 410, "")
+	stale = false
+	check := func(body string, rev int, removed int32) result {
+		t.Helper()
+		out := read(body)
+		m := out.RouteInfo[0].Map
+		original := initial.RouteInfo[0].Map
+		if out.Review.Token != token || out.Review.Revision != rev || out.Review.Removed != removed || out.Review.Suggested != 0 || out.Review.CanUndo != (removed != 0) || !reflect.DeepEqual(m.Legs, original.Legs) || !reflect.DeepEqual(m.PrivateAccess.Warnings, original.PrivateAccess.Warnings) || len(m.PrivateAccess.Warnings) != 1 {
+			t.Fatal("unexpected review metadata or warning change", rev)
+		}
+		return out
+	}
+	remaining := post(edit, reserve, first, 200, media)
+	one := check(remaining, 1, 7)
+	if v := one.RouteInfo[0].Map.PrivateAccess.Visits; len(v) != 1 || v[0].Zone != 8 || v[0].Mark != nil {
+		t.Fatal(v)
+	}
+	post(edit, opt, initialCheck, 409, "")
+	post(edit, opt, change(token, 1, verify), 204, media)
+	post(edit, opt, first, 409, "")
+	empty := post(edit, reserve, change(token, 1, `"action":"reject","zone":8`), 200, media)
+	check(empty, 2, 8)
+	post(edit, opt, change(token, 2, verify), 204, media)
+	for _, part := range []string{`"visits":[]`, `"zones":[]`, `"routes":[[]]`} {
+		if !strings.Contains(empty, part) {
+			t.Fatal("missing", part)
+		}
+	}
+	undo := change(token, 2, `"action":"undo"`)
+	post(edit, editAccept, undo, 400, "")
+	stale = true
+	post(edit, opt, undo, 410, "")
+	stale = false
+	back := post(edit, opt, undo, 200, media)
+	restored := check(back, 3, 0)
+	if !reflect.DeepEqual(one.RouteInfo, restored.RouteInfo) {
+		t.Fatal("undo changed map")
+	}
+	if read(post(edit, opt, change(other, 0, reject), 200, media)).Review.Token != other {
+		t.Fatal("token changed")
+	}
+	// Browser replay contains only a synthetic token, even during fixture generation.
+	const fixture = "../../../web/src/testdata/private-review.json"
+	frames := []string{start, remaining, empty, back}
+	for i, frame := range frames {
+		if strings.Count(frame, token) != 1 {
+			t.Fatal("unexpected session token count")
+		}
+		frames[i] = strings.Replace(strings.TrimSpace(frame), token, strings.Repeat("A", 43), 1)
+	}
+	replay := "[\n" + strings.Join(frames, ",\n") + "\n]\n"
+	want, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ReplaceAll(string(want), "\r\n", "\n") != replay {
+		t.Fatal("private review browser replay differs from handler responses")
+	}
+
+	// A one-stop budget leaves the other eligible visit for replacement.
+	limited := read(post(plan, opt, strings.Replace(journey, "180", "60", 1), 200, media))
+	visits := limited.RouteInfo[0].Map.PrivateAccess.Visits
+	if len(visits) != 1 {
+		t.Fatal("expected one initial visit", visits)
+	}
+	removed := visits[0].Zone
+	replaced := read(post(edit, opt, change(limited.Review.Token, 0, fmt.Sprintf(`"action":"reject","zone":%d`, removed)), 200, media))
+	replacement := replaced.RouteInfo[0].Map
+	if len(replacement.PrivateAccess.Visits) != 1 || replaced.Review.Removed != removed || replaced.Review.Suggested != replacement.PrivateAccess.Visits[0].Zone || replaced.Review.Suggested == removed || !reflect.DeepEqual(replacement.Legs, limited.RouteInfo[0].Map.Legs) {
+		t.Fatal("missing eligible replacement", replacement.PrivateAccess)
+	}
+	restoredReplacement := read(post(edit, opt, change(limited.Review.Token, 1, `"action":"undo"`), 200, media))
+	if !reflect.DeepEqual(restoredReplacement.RouteInfo, limited.RouteInfo) {
+		t.Fatal("replacement undo changed map")
+	}
+
+	handler = visitHandler(t, road, true, 30*time.Minute)
+	post(edit, opt, change(token, 3, verify), 410, "")
+	idle := read(post(plan, opt, journey, 200, media)).Review.Token
+	time.Sleep(29 * time.Minute)
+	post(edit, opt, change(idle, 0, verify), 204, media)
+	time.Sleep(time.Minute)
+	post(edit, opt, change(idle, 0, verify), 410, "")
+
+	handler = visitHandler(t, road, false, time.Minute)
+	post(plan, opt, journey, 422, "")
+	handler = visitHandler(t, road, true, 0)
+	if strings.Contains(post(plan, opt, journey, 200, privateVisitsMedia), `"review"`) {
+		t.Fatal("disabled store")
+	}
+
+	// Requesting both media types does not turn an ordinary token private.
+	road.unmarked = true
+	handler = visitHandler(t, road, true, time.Minute)
+	var ordinary result
+	plain := post(plan, opt, journey, 200, "application/json")
+	if json.Unmarshal([]byte(plain), &ordinary) != nil || len(ordinary.Review.Token) != 43 || strings.Contains(plain, "private_access") {
+		t.Fatal("expected ordinary session")
+	}
+	post(edit, opt, change(ordinary.Review.Token, 0, verify), 400, "")
+	if strings.Contains(post(edit, opt, change(ordinary.Review.Token, 0, reject), 200, "application/json"), "private_access") {
+		t.Fatal("unexpected private edit")
+	}
+
 }

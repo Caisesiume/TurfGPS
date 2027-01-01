@@ -12,6 +12,9 @@ func (z *ZoneReview) CheckReserve(ctx context.Context, rejectedZone, candidateZo
 	if err := z.check(ctx); err != nil {
 		return OfferWithheld, err
 	}
+	if z.IsPrivate() {
+		return OfferWithheld, nil
+	}
 	pos := slices.Index(z.selected.ids, rejectedZone)
 	if pos < 0 {
 		return OfferWithheld, ErrReviewChange
@@ -75,7 +78,7 @@ func (r *reviewIndex) reserveCandidate(candidateZone int32) (DetourCandidate, er
 }
 
 func (r *reviewIndex) reserveAccess(ctx context.Context, d DetourCandidate) (StopOffer, error) {
-	offer, err := r.base.checkReviewAccess(ctx, d, ReviewReserve, true)
+	offer, err := r.base.checkReviewAccess(ctx, d, ReviewReserve, checkReserveTraversal)
 	if err != nil || ctx.Err() != nil {
 		return OfferWithheld, reviewFailure(ctx, err)
 	}

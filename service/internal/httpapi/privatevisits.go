@@ -3,13 +3,19 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
-const privateVisitsMedia = "application/vnd.turfgps.private-visits+json"
+const (
+	privateVisitsMedia = "application/vnd.turfgps.private-visits+json"
+	privateReviewMedia = "application/vnd.turfgps.private-review+json"
+)
+
+func acceptsPrivateReview(h http.Header) bool {
+	return acceptsReview(h) && explicitlyAccepts(h, privateVisitsMedia) && explicitlyAccepts(h, privateReviewMedia)
+}
 
 func (s RecommendationSession) allowsPrivateVisits(h http.Header, placed int) bool {
 	return s.PrivateVisits && placed == 0 && explicitlyAccepts(h, routeMedia) && explicitlyAccepts(h, privateVisitsMedia)
@@ -83,38 +89,38 @@ func privateMarks(l planner.Leg) ([]privateMark, error) {
 	return marks, nil
 }
 
-func writePrivateReport(ctx context.Context, out *bytes.Buffer, offers []planner.PresentedAlternative, notice string, distances bool) error {
+func buildPrivateReport(ctx context.Context, offers []planner.PresentedAlternative, notice string, distances bool) (map[string]any, error) {
 	if len(offers) != 1 {
-		return errWarning
+		return nil, errWarning
 	}
 	a := offers[0]
 	visits, ok := a.PrivateVisits()
 	if !ok {
-		return errWarning
+		return nil, errWarning
 	}
 	access, err := encodePrivateAccess(a, visits)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var plain bytes.Buffer
 	if err := planner.WriteStopNotices(&plain)(ctx, offers, notice); err != nil {
-		return err
+		return nil, err
 	}
 	report, err := attachMaps(ctx, &plain, offers, 0, distances, access)
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
-		return errWarning
+		return nil, errWarning
 	}
-	return json.NewEncoder(out).Encode(report)
+	return report, nil
 }
 
 func encodePrivateAccess(a planner.PresentedAlternative, visits []planner.PrivateVisit) (*privateAccess, error) {
-	if a.JourneyUpper != nil || len(visits) == 0 || len(visits) != len(a.Stops) {
+	if a.JourneyUpper != nil || len(visits) != len(a.Stops) {
 		return nil, errWarning
 	}
-	access := &privateAccess{}
+	access := &privateAccess{Visits: make([]privateVisit, 0, len(visits))}
 	for i, l := range a.Journey.Legs {
 		if !l.Warned && len(l.Marked) == 0 {
 			continue

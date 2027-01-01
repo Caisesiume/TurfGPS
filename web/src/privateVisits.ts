@@ -22,11 +22,11 @@ function index(value: unknown): value is number {
 
 // The ordinary map validator has already matched zones to the ordered report stops.
 export function validatePrivateAccess(value: unknown, legs: { shape: Point[] }[],
-  zones: { id: number; stop: Point }[], stops: VisitZones[]): asserts value is PrivateAccess {
+  zones: { id: number; stop: Point }[], stops: VisitZones[], allowEmpty = false): asserts value is PrivateAccess {
   fields(value, 'warnings', 'visits')
   const { warnings, visits } = value
   check(Array.isArray(warnings) && warnings.length && Array.isArray(visits) &&
-    visits.length && visits.length === stops.length)
+    (allowEmpty || visits.length) && visits.length === stops.length)
   const byLeg = new Map<number, Mark[]>()
   let previous = -1
   for (const warning of warnings) {

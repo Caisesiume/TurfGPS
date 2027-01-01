@@ -67,9 +67,8 @@ func TestPrivateVisitsNoInferredProof(t *testing.T) {
 	leg := privateLegFixture()
 	a := planner.PresentedAlternative{Journey: planner.Journey{Legs: []planner.Leg{leg}, Locations: []planner.Point{leg.Shape[0], leg.Shape[2]}}, Stops: []planner.PresentedStop{{Stop: planner.Stop{Zone: 7, At: leg.Shape[1]}}}}
 	for _, offers := range [][]planner.PresentedAlternative{{a}, {a, a}, {a, {}}} {
-		var out bytes.Buffer
-		if err := writePrivateReport(t.Context(), &out, offers, "notice", false); !errors.Is(err, errWarning) || out.Len() != 0 {
-			t.Fatal(err, &out)
+		if out, err := buildPrivateReport(t.Context(), offers, "notice", false); !errors.Is(err, errWarning) || out != nil {
+			t.Fatal(err, out)
 		}
 	}
 }
@@ -143,9 +142,8 @@ func TestPrivateVisitsMixed(t *testing.T) {
 		}
 		a.Stops[1], visits[0], visits[1], a.Journey.Legs[1] = stop, first, last, clear
 	}
-	var out bytes.Buffer
-	if err := writePrivateReport(t.Context(), &out, []planner.PresentedAlternative{a}, "", false); !errors.Is(err, errWarning) || out.Len() != 0 {
-		t.Fatal(err, &out)
+	if out, err := buildPrivateReport(t.Context(), []planner.PresentedAlternative{a}, "", false); !errors.Is(err, errWarning) || out != nil {
+		t.Fatal(err, out)
 	}
 }
 

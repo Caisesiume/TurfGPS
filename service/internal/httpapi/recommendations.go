@@ -72,12 +72,12 @@ type RecommendationSession struct {
 	Evaluate      planner.EvaluatePromoted
 	Ranking       planner.AttributeRanking
 	Notices       planner.RecommendationView
-	PrivateVisits bool // Enable verified, read-only private visit reports.
+	PrivateVisits bool // Enable verified private visit reports.
 }
 
 type OpenRecommendations func(context.Context, planner.Request) (RecommendationSession, error)
 
-// WithRecommendations enables read-only reports independently of /journeys.
+// WithRecommendations enables reports independently of /journeys.
 // A deployment without an evidence provider must leave this unset.
 func WithRecommendations(open OpenRecommendations) Option {
 	return func(o *options) { o.recommendations = open }
@@ -91,11 +91,12 @@ var errWarning = errors.New("stop reports cannot convey private route warnings")
 func (s RecommendationSession) report(ctx context.Context, req planner.Request, header http.Header, reviews *reviewStore, bound planner.ReserveBound) ([]byte, string, error) {
 	var out bytes.Buffer
 	media := "application/json"
+	distances := explicitlyAccepts(header, walkDistanceMedia)
 	view := s.Notices
 	placed := len(req.PlacedStops)
 	view.Show = recommendationReport(&out, header, placed)
 	if acceptsReview(header) {
-		view.Show = startReview(&out, placed, reviews, bound, explicitlyAccepts(header, walkDistanceMedia))
+		view.Show = startReview(&out, placed, reviews, bound, distances)
 	}
 	if s.allowsPrivateVisits(header, placed) {
 		ordinary := view.Show
@@ -105,8 +106,23 @@ func (s RecommendationSession) report(ctx context.Context, req planner.Request, 
 			if !errors.Is(err, errWarning) {
 				return err
 			}
+			report, err := buildPrivateReport(ctx, offers, notice, distances)
+			if err != nil {
+				return err
+			}
 			media = privateVisitsMedia
-			return writePrivateReport(ctx, &out, offers, notice, explicitlyAccepts(header, walkDistanceMedia))
+			if acceptsPrivateReview(header) {
+				if z := planner.NewPrivateZoneReview(offers[0]); z != nil && z.IsPrivate() {
+					state := reviewState{routes: []*planner.ZoneReview{z}, notice: notice}
+					if err := attachReview(ctx, reviews, state, wireReview{Routes: []bool{true}}, report); err != nil {
+						return err
+					}
+					if report["review"] != nil {
+						media = privateReviewMedia
+					}
+				}
+			}
+			return json.NewEncoder(&out).Encode(report)
 		}
 	}
 	if err := s.Planner.PresentRankedRecommendations(ctx, req, s.Choose, s.Evaluate, s.Ranking, view); err != nil {

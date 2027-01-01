@@ -39,19 +39,38 @@ func NewZoneReview(a PresentedAlternative) *ZoneReview {
 
 // NewZoneReviewWithBound enables server-only reserve checks after priced options run out.
 func NewZoneReviewWithBound(a PresentedAlternative, bound ReserveBound) *ZoneReview {
+	return newZoneReview(a, bound, false)
+}
+
+// NewPrivateZoneReview accepts only proved singleton visits on the original warned drive.
+func NewPrivateZoneReview(a PresentedAlternative) *ZoneReview {
+	return newZoneReview(a, ReserveBound{}, true)
+}
+
+// IsPrivate identifies a review bound to the exact warned drive.
+func (z *ZoneReview) IsPrivate() bool {
+	return z != nil && z.index != nil && z.index.terms != nil && z.index.terms.drive != nil
+}
+
+func newZoneReview(a PresentedAlternative, bound ReserveBound, private bool) *ZoneReview {
 	r := a.review
 	if r == nil || r.terms == nil || r.base.road == nil || len(a.Stops) == 0 || len(a.Stops) != len(r.terms.original) {
 		return nil
 	}
-	road := r.base.road.Route
-	warned := func(l Leg) bool { return l.Warned || len(l.Marked) != 0 }
-	if !road.same(a.Base) || !road.same(a.Journey) || slices.ContainsFunc(road.Legs, warned) ||
-		slices.ContainsFunc(a.Base.Legs, warned) || slices.ContainsFunc(a.Journey.Legs, warned) {
+	if private != (r.terms.drive != nil) || !r.base.matchesReviewRoad(a.Base) || !r.base.matchesReviewRoad(a.Journey) || private != a.Base.hasReviewWarning() {
 		return nil
+	}
+	if private {
+		if _, ok := a.PrivateVisits(); !ok || a.Base.ordinary != r.terms.drive || len(a.Base.placed) != 0 {
+			return nil
+		}
+		if _, err := a.MapZones(); err != nil {
+			return nil
+		}
 	}
 	ids := make([]int32, 0, len(r.shown))
 	for i, s := range r.terms.original {
-		if a.Stops[i].Stop != s {
+		if a.Stops[i].Stop != s || private && (s.additional != nil || !r.privateOption(s, r.terms.zones)) {
 			return nil
 		}
 		for _, id := range s.ZoneIDs() {
@@ -172,7 +191,7 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 		index: z.index, bound: z.bound, selected: kept,
 		previous: &previous, removed: zoneID, suggested: suggested,
 	}
-	if suggested == 0 {
+	if suggested == 0 && !z.IsPrivate() {
 		next.reserve, err = next.firstReserve(ctx, current, retained)
 		if err != nil {
 			return nil, PresentedAlternative{}, err

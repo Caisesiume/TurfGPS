@@ -18,6 +18,7 @@ var ErrReviewBudget = errors.New("review selection exceeds the additional-time c
 // Only immutable search data survives presentation. In particular neither
 // the request's value function nor the display callback belongs to a review.
 type reviewTerms struct {
+	drive                *warnedDrive
 	budget               timeBudget
 	fastest              Journey
 	zones                promotedZones
@@ -65,10 +66,43 @@ func (r *reviewIndex) priced(id int32) (Stop, bool) {
 		c.matchesReviewUse(ReviewReplacement) && s.Uncertainty == c.uncertainty && s.Uncertainty.StoppingUnverified
 }
 
+// An edit retains classification evidence for exactly its own visits.
+// The original index and exclusion history are never exposed by the report.
+func (r *reviewIndex) provePrivate(a *PresentedAlternative) bool {
+	proof := &reviewIndex{reviewPool: r.reviewPool, shown: make(map[int32]int, len(a.Stops))}
+	for _, p := range a.Stops {
+		if p.additional != nil {
+			return false
+		}
+		proof.shown[p.Zone]++
+	}
+	a.privateProof = proof
+	_, ok := a.PrivateVisits()
+	return ok
+}
+
+func (r *reviewIndex) privateOption(s Stop, zones promotedZones) bool {
+	c := r.candidates[s.Zone].candidate
+	z := zones[s.Zone]
+	if z.ID != s.Zone || z.Name != c.zone.Name || z.Point != (Point{Latitude: c.zone.Latitude, Longitude: c.zone.Longitude}) {
+		return false
+	}
+	road := r.base.road.Route
+	return r.provePrivate(&PresentedAlternative{Base: road, Journey: road, Stops: []PresentedStop{{Stop: s}}})
+}
+
 func (r *reviewIndex) bindTerms(ctx context.Context, a Alternative, roads []Promotion, budget timeBudget, value ZoneValue, zones promotedZones, view RecommendationView) {
 	road := r.base.road.Route
-	if len(a.Stops) == 0 || !road.same(a.Journey) || slices.ContainsFunc(road.Legs, func(l Leg) bool { return l.Warned || len(l.Marked) != 0 }) {
+	if len(a.Stops) == 0 || !r.base.matchesReviewRoad(a.Base) || !r.base.matchesReviewRoad(a.Journey) {
 		return
+	}
+	var drive *warnedDrive
+	if road.hasReviewWarning() {
+		report, err := view.present(a, zones)
+		if err != nil || len(road.placed) != 0 || !r.provePrivate(&report) {
+			return
+		}
+		drive = road.ordinary
 	}
 	groups := make(map[int32]Stop)
 	for _, s := range a.Stops {
@@ -100,13 +134,18 @@ func (r *reviewIndex) bindTerms(ctx context.Context, a Alternative, roads []Prom
 		}
 	}
 	t := &reviewTerms{
-		original: slices.Clone(a.Stops), groups: groups, budget: budget, fastest: fastest, zones: zones,
+		drive: drive, original: slices.Clone(a.Stops), groups: groups, budget: budget, fastest: fastest, zones: zones,
 		unmapped: view.UnmappedApproachNotice, incomplete: view.IncompleteProfileNotice,
 		options: make(map[int32]reviewOption),
 	}
+	if drive != nil {
+		if _, err := t.assess(ctx, a); err != nil {
+			return
+		}
+	}
 	var stops []Stop
 	for _, id := range r.order {
-		if s, ok := r.priced(id); ok {
+		if s, ok := r.priced(id); ok && (drive == nil || r.privateOption(s, zones)) {
 			stops = append(stops, s)
 		}
 	}
@@ -178,7 +217,8 @@ func (r *reviewIndex) reviewReport(ctx context.Context, selection reviewSelectio
 		return empty, reviewFailure(ctx, err)
 	}
 	road := b.road.Route
-	if slices.ContainsFunc(road.Legs, func(l Leg) bool { return l.Warned || len(l.Marked) != 0 }) {
+	drive := r.terms.drive
+	if (drive != nil) != road.hasReviewWarning() || drive != nil && (road.ordinary != drive || len(road.placed) != 0 || len(selection.accepted) != 0) {
 		return empty, ErrReviewStale
 	}
 	ids := selection.pricedIDs()
@@ -195,8 +235,17 @@ func (r *reviewIndex) reviewReport(ctx context.Context, selection reviewSelectio
 	if err != nil {
 		return empty, err
 	}
+	mode := checkPositionOnly
+	if drive != nil {
+		mode = checkPrivateVisit
+	}
 	for _, id := range ids {
 		candidate := r.candidates[id]
+		if drive != nil {
+			if _, ok := t.options[id]; !ok || !r.privateOption(candidate.candidate.estimate.stop, t.zones) {
+				return empty, ErrReviewStale
+			}
+		}
 		s := candidate.candidate.estimate.stop
 		c := candidate.candidate
 		visit := reviewVisit{b, c.zone, c.reviewPosition, c.routeIndex, s}
@@ -207,7 +256,7 @@ func (r *reviewIndex) reviewReport(ctx context.Context, selection reviewSelectio
 		} else if previous, ok := checked[s.Zone]; ok && previous == visit {
 			continue
 		} else {
-			offer, err := b.CheckReviewAccess(ctx, candidate, ReviewReplacement)
+			offer, err := b.checkReviewAccess(ctx, candidate, ReviewReplacement, mode)
 			if err != nil || offer != OfferEligible {
 				return empty, reviewFailure(ctx, err)
 			}
@@ -238,6 +287,9 @@ func (r *reviewIndex) reviewReport(ctx context.Context, selection reviewSelectio
 			}
 		}
 		_, err = report.MapZones()
+		if drive != nil && !r.provePrivate(&report) {
+			return empty, ErrReviewStale
+		}
 	}
 	if err != nil {
 		return empty, ErrReviewStale
@@ -283,6 +335,14 @@ func (r *reviewIndex) reviewOrder(ctx context.Context, rejected int32, current, 
 		cost     time.Duration
 	}
 	var choices []choice
+	retained := make(map[int]bool)
+	if r.terms.drive != nil {
+		for id := range current {
+			if id != rejected {
+				retained[r.candidates[id].candidate.routeIndex] = true
+			}
+		}
+	}
 	for id, opt := range options {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -292,6 +352,9 @@ func (r *reviewIndex) reviewOrder(ctx context.Context, rejected int32, current, 
 		}
 		s, ok := r.priced(id)
 		if !ok {
+			continue
+		}
+		if r.terms.drive != nil && (retained[*s.routeVertex] || !r.privateOption(s, r.terms.zones)) {
 			continue
 		}
 		choices = append(choices, choice{
