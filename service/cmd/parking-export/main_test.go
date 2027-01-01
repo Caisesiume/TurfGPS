@@ -1,15 +1,17 @@
 package parkingexportcmd
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/parkingexport"
 )
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -61,12 +63,12 @@ func TestPublication(t *testing.T) {
 	if !strings.HasPrefix(string(turns), "turns-v1\t") || !strings.HasPrefix(string(review), "review-v1\t") {
 		t.Fatal("wrong artifacts")
 	}
-	want := map[string]any{"load": float64(42), "extract": args[value(args, "-extract")], "profile": "car", "tiles": "tiles", "partition": args[value(args, "-partition")],
+	want := map[string]any{"load": int64(42), "extract": args[value(args, "-extract")], "profile": "car", "tiles": "tiles", "partition": args[value(args, "-partition")],
 		"engine_sha256": args[value(args, "-engine-sha256")], "review_input_sha256": args[value(args, "-review-sha256")],
 		"turns_sha256": digest(turns), "review_sha256": digest(review)}
-	var got map[string]any
-	if err := json.Unmarshal(read("publication.json"), &got); err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("manifest mismatch: %v", err)
+	canonical, err := json.Marshal(want)
+	if err != nil || !bytes.Equal(read("publication.json"), append(canonical, '\n')) {
+		t.Fatalf("manifest byte mismatch: %v", err)
 	}
 	if err := Run(args); err == nil {
 		t.Fatal("republished over existing target")
@@ -132,5 +134,55 @@ func TestRefusal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPrivateReviewDrift(t *testing.T) {
+	args, out := fixture(t)
+	read := func(path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	if err := Run(args); err != nil {
+		t.Fatal(err)
+	}
+	v := parkingexport.Version{Load: 42, Extract: args[value(args, "-extract")], Profile: "car", Tiles: "tiles", Partition: args[value(args, "-partition")]}
+	path := args[value(args, "-review")]
+	original := read(path)
+	p := parkingexport.Pins{
+		Engine:      sha256.Sum256(read(args[value(args, "-engine")])),
+		ReviewInput: sha256.Sum256(original),
+		Turns:       sha256.Sum256(read(filepath.Join(out, "turns.tsv"))),
+		Review:      sha256.Sum256(read(filepath.Join(out, "review.tsv"))),
+	}
+	if !parkingexport.VerifyManifest(read(filepath.Join(out, "publication.json")), v, p) {
+		t.Fatal("original publication rejected")
+	}
+	for _, field := range []string{"reviewer", "source"} {
+		changed := bytes.ReplaceAll(original, []byte("private-"+field), []byte("private-new-"+field))
+		if err := os.WriteFile(path, changed, 0600); err != nil {
+			t.Fatal(err)
+		}
+		next := out + "-" + field
+		args[value(args, "-out")] = next
+		args[value(args, "-review-sha256")] = digest(changed)
+		if err := Run(args); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"turns.tsv", "review.tsv"} {
+			if !bytes.Equal(read(filepath.Join(out, name)), read(filepath.Join(next, name))) {
+				t.Fatalf("%s changed %s", field, name)
+			}
+		}
+		data := read(filepath.Join(next, "publication.json"))
+		updated := p
+		updated.ReviewInput = sha256.Sum256(changed)
+		if parkingexport.VerifyManifest(data, v, p) || !parkingexport.VerifyManifest(data, v, updated) {
+			t.Fatalf("%s drift not bound to input digest", field)
+		}
 	}
 }

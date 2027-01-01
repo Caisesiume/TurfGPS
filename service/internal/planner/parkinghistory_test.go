@@ -97,7 +97,7 @@ func TestParkingViaWayHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub := parkingPublication{version.Partition, sha256.Sum256(bundle.Review), sha256.Sum256(bundle.Turns)}
+	pub, files := testParkingPublication(t, version, engine, review, bundle)
 	leg := func(states ...parkingTurnState) warnedTraversal {
 		v := warnedTraversal{load: g.load, complete: true, turns: states}
 		for _, s := range states {
@@ -109,7 +109,7 @@ func TestParkingViaWayHistory(t *testing.T) {
 	check := func(base, before, after warnedTraversal) bool {
 		start := warnedStart{g.load, base.turns[0], before.turns[0]}
 		stop := warnedProofStop{pos, warnedJoin{load: g.load, original: pos, arrival: before.turns[1], departure: after.turns[0]}}
-		return g.provesPublishedBound(pub, bytes.NewReader(bundle.Review), bytes.NewReader(bundle.Turns), start, base, []warnedProofStop{stop}, []warnedTraversal{before, after})
+		return g.provesPublishedBound(pub, files.manifest, bytes.NewReader(bundle.Review), bytes.NewReader(bundle.Turns), start, base, []warnedProofStop{stop}, []warnedTraversal{before, after})
 	}
 	detour := leg(a, blockedIn, blockedOut, straight, x, y, exit)
 	direct := leg(b, in, out, left, exit)

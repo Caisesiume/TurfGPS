@@ -7,30 +7,39 @@ import (
 	"io"
 	"strconv"
 	"strings"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/parkingexport"
 )
 
 // Supplied independently by the trusted map build. In particular, never
 // compute the expected digests from files presented for this decision.
 type parkingPublication struct {
-	partition     string
-	review, turns [sha256.Size]byte
+	partition string
+	pins      parkingexport.Pins
 }
 
 // Check both publications on a copy. Failed or stale imports cannot leave
 // one half of a previous review attached to a later comparison.
-func (g warnedParkingGraph) provesPublishedBound(m parkingPublication, review, turns io.Reader, start warnedStart, base warnedTraversal, stops []warnedProofStop, drives []warnedTraversal) bool {
+func (g warnedParkingGraph) provesPublishedBound(m parkingPublication, manifest []byte, review, turns io.Reader, start warnedStart, base warnedTraversal, stops []warnedProofStop, drives []warnedTraversal) bool {
 	if review == nil || turns == nil || !g.complete || !g.origins.complete || m.partition != g.partition {
+		return false
+	}
+	v := parkingexport.Version{
+		Load: g.load.ID, Extract: g.load.SHA256, Profile: g.version.profile,
+		Tiles: g.version.tiles, Partition: m.partition,
+	}
+	if !parkingexport.VerifyManifest(manifest, v, m.pins) {
 		return false
 	}
 	h := sha256.New()
 	var ok bool
 	g.reviewed, ok = readParkingReview(io.TeeReader(review, h), g, m.partition)
-	if !ok || !bytes.Equal(h.Sum(nil), m.review[:]) || !g.matchesEntrances() {
+	if !ok || !bytes.Equal(h.Sum(nil), m.pins.Review[:]) || !g.matchesEntrances() {
 		return false
 	}
 	h.Reset()
 	g.published, ok = readParkingTurns(io.TeeReader(turns, h), g, m.partition)
-	return ok && bytes.Equal(h.Sum(nil), m.turns[:]) && g.provesBound(start, base, stops, drives)
+	return ok && bytes.Equal(h.Sum(nil), m.pins.Turns[:]) && g.provesBound(start, base, stops, drives)
 }
 
 // One bounded line at a time. Never allocate from the declared count.

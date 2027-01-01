@@ -1,12 +1,13 @@
 package planner
 
 import (
-	"crypto/sha256"
 	"errors"
 	"io"
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/parkingexport"
 )
 
 const sampleExtract = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -83,39 +84,42 @@ func TestParkingArtifactBound(t *testing.T) {
 		"2\t0\t2\t3\t0\t1\t1\t4\t0\t3\t5\t0\t1\t1\n" +
 		"4\t0\t3\t5\t0\t1\t1\t4\t0\t5\t3\t0\t1\t1\n" +
 		"4\t0\t5\t3\t0\t1\t1\t3\t0\t3\t4\t0\t1\t1\n"
-	manifest := parkingPublication{"cuts-A", sha256.Sum256([]byte(review)), sha256.Sum256([]byte(turns))}
+	version := parkingexport.Version{Load: 1, Extract: sampleExtract, Profile: "auto", Tiles: "tile-set", Partition: "cuts-A"}
+	trusted, files := testParkingPublication(t, version, "fixture-engine", "fixture-review", parkingexport.Bundle{
+		Review: []byte(review), Turns: []byte(turns),
+	})
 	check := func(m parkingPublication, entrances, legal string) bool {
-		return g.provesPublishedBound(m, strings.NewReader(entrances), strings.NewReader(legal), start, base, stops, drives)
+		return g.provesPublishedBound(m, files.manifest, strings.NewReader(entrances), strings.NewReader(legal), start, base, stops, drives)
 	}
-	if !check(manifest, review, turns) {
+	if !check(trusted, review, turns) {
 		t.Fatal("independent reviewed round trip failed")
 	}
 	if g.provesBound(start, base, stops, drives) {
 		t.Fatal("reused evidence after decision")
 	}
 	g.partition = "cuts-B"
-	if check(manifest, review, turns) {
+	if check(trusted, review, turns) {
 		t.Fatal("inventory for equal ranks but different cut positions")
 	}
 	g.partition = "cuts-A"
-	other := manifest
+	other := trusted
 	other.partition = "cuts-B"
 	if check(other, review, turns) {
 		t.Fatal("changed partition")
 	}
-	other = manifest
-	other.review[0] ^= 1
+	other = trusted
+	other.pins.Review[0] ^= 1
 	if check(other, review, turns) {
 		t.Fatal("unreviewed entrance artifact")
 	}
-	other = manifest
-	other.turns[0] ^= 1
+	other = trusted
+	other.pins.Turns[0] ^= 1
 	if check(other, review, turns) {
 		t.Fatal("replacement turn artifact")
 	}
 	// The file alone cannot manufacture a legal way back.
 	delete(g.legalTurns, out)
-	if check(manifest, review, turns) {
+	if check(trusted, review, turns) {
 		t.Fatal("no public exit")
 	}
 }
