@@ -36,15 +36,11 @@ func Compile(v Version, engine, review io.Reader, enginePin, reviewPin [32]byte)
 	if !v.valid() || engine == nil || review == nil {
 		return Bundle{}, errors.New("missing inputs or invalid build identity")
 	}
-	h := sha256.New()
-	states, turns, err := ReadTurns(io.TeeReader(engine, h), v)
+	states, turns, err := pinnedInventory(v, engine, enginePin)
 	if err != nil {
-		return Bundle{}, fmt.Errorf("engine inventory: %w", err)
+		return Bundle{}, err
 	}
-	if !bytes.Equal(h.Sum(nil), enginePin[:]) {
-		return Bundle{}, errors.New("engine digest mismatch")
-	}
-	h.Reset()
+	h := sha256.New()
 	entries, err := ReadReview(io.TeeReader(review, h), v, states)
 	if err != nil {
 		return Bundle{}, fmt.Errorf("entrance decisions: %w", err)
@@ -140,4 +136,36 @@ func parseState(fields []string) (State, error) {
 
 func (s State) row() string {
 	return fmt.Sprintf("%d\t%d\t%d\t%d\t%d\t%d\t%d", s.Way, s.Segment, s.From, s.To, s.Lo, s.Hi, s.History)
+}
+
+func pinnedInventory(v Version, engine io.Reader, enginePin [32]byte) (map[int]State, []Turn, error) {
+	if engine == nil {
+		return nil, nil, errors.New("missing engine inventory")
+	}
+	h := sha256.New()
+	states, turns, err := ReadTurns(io.TeeReader(engine, h), v)
+	if err != nil {
+		return nil, nil, fmt.Errorf("engine inventory: %w", err)
+	}
+	if !bytes.Equal(h.Sum(nil), enginePin[:]) {
+		return nil, nil, errors.New("engine digest mismatch")
+	}
+	return states, turns, nil
+}
+
+// Worksheet enumerates the pinned engine's full state space for human review.
+// Only independently reviewed directions may enter review-input-v1.
+func Worksheet(v Version, engine io.Reader, pin [32]byte) ([]byte, error) {
+	states, _, err := pinnedInventory(v, engine, pin)
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "%s%d\t%x\n", v.prefix("review-worksheet-v1"), len(states), pin)
+	fmt.Fprintln(&b, "state_id\tway\tsegment\tfrom\tto\tlo\thi\thistory\tpublic_entry\tpublic_exit\treviewer\tsource")
+	// ReadTurns verifies dense IDs, including states without successors.
+	for id := 1; id <= len(states); id++ {
+		fmt.Fprintf(&b, "%d\t%s\t\t\t\t\n", id, states[id].row())
+	}
+	return b.Bytes(), nil
 }
