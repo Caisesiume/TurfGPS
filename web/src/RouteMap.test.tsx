@@ -376,6 +376,82 @@ test('a full map keeps every coincident target selectable without stacking butto
   expect(pick).toHaveBeenCalledWith(zones[59]!.stop)
 })
 
+test.each([
+  [320, 176, 6, false, 8], [320, 176, 2, true, 8],
+  [390, 280, 6, true, 8], [412, 315.5, 6, true, 8],
+  [320, 176, 5, true, 10], // Panning alone would clip Start.
+] as const)('short drive keeps End clear at %i × %i with zone %i (focused %s)', (width, height, position, focused, end) => {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe() {
+      this.callback([{ contentRect: { width, height } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    disconnect() {}
+  })
+  try {
+    const point = (i: number) => ({ latitude: 57, longitude: 11 + i / 1000 })
+    const drive: Journey = {
+      locations: [point(0), point(end)], zone_data_stale: false,
+      legs: [
+        { shape: [0, 1, 2, 4].map(point), warned: true, marked: [{ kind: 'way', osm_type: 'w', osm_id: '1', from: 1, to: 2 }] },
+        { shape: [4, end === 10 ? 5 : 6, end].map(point), warned: false },
+      ],
+    }
+    const stop = point(position)
+    const zone = { id: 1, name: 'Park', ...stop, stop }
+    render(<RouteMap journey={drive} zones={[zone]} active={focused ? 0 : undefined} />)
+    const pin = screen.getByRole('button', { name: 'Zone 1, Park' })
+    const [x, y] = points('Leg 2').at(-1)!
+    expect(x! + 10).toBeLessThanOrEqual(width - 52)
+    expect(Math.hypot(parseFloat(pin.style.left) - x!, parseFloat(pin.style.top) - y!)).toBeGreaterThanOrEqual(32)
+    const startX = points('Leg 1')[0]![0]!
+    if (width === 320) expect(startX).toBeGreaterThan(10)
+    else expect(startX).toBeLessThan(0) // The other end can already be outside the focused view.
+    expect(x! - startX).toBeGreaterThanOrEqual(focused && end === 8 ? 200 : 195)
+    expect(points('Private stretch 1')).toEqual(points('Leg 1').slice(1, 3))
+    expect(screen.getByText('End')).toBeTruthy()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test.each([1, 7, 24])('protected crossing stays clear of %i zone badges on a narrow phone', count => {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe() {
+      this.callback([{ contentRect: { width: 320, height: 176 } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    disconnect() {}
+  })
+  try {
+    const point = (i: number) => ({ latitude: 57, longitude: 11 + i / 1000 })
+    const drive: Journey = {
+      locations: [point(0), point(8)], zone_data_stale: false,
+      legs: [
+        { shape: [0, 4.4, 4.8, 6].map(point), warned: true, marked: [{ kind: 'way', osm_type: 'w', osm_id: '1', from: 1, to: 2 }] },
+        { shape: [6, 8].map(point), warned: false },
+      ],
+    }
+    const zones = Array.from({ length: count }, (_, i) => ({ id: i + 1, name: 'Park', ...point(6), stop: point(6) }))
+    render(<RouteMap journey={drive} zones={zones} />)
+    const [a, b] = points('Private stretch 1')
+    const badges = screen.getAllByRole('button', { name: /^Zone \d+, Park/ })
+    expect(badges).toHaveLength(count)
+    const placed = badges.filter(pin => pin.style.left)
+    expect(placed.length).toBeGreaterThan(0)
+    if (count === 7) expect(placed).toHaveLength(7)
+    if (count === 24) expect(placed.length).toBeLessThan(24)
+    for (const pin of placed) {
+      const x = parseFloat(pin.style.left)
+      const y = parseFloat(pin.style.top)
+      const dx = Math.max(0, a![0]! - x, x - b![0]!)
+      expect(Math.hypot(dx, y - a![1]!)).toBeGreaterThan(24)
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 test('a nearby zone cannot cover its separate car stop on the overview', () => {
   const stop = { latitude: 0, longitude: 0.005 }
   const shape = [{ ...stop, longitude: 0 }, stop, { ...stop, longitude: 0.01 }]
