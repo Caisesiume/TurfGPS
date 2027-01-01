@@ -214,13 +214,15 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const lastSkipped = useRef(false)
 
   function revealVisit() {
-    // In the shared scroller, jumping to the visit would hide its zone identity.
-    const panel = privatePanel.current
-    if (panel && getComputedStyle(panel).overflowY === 'auto') {
-      revealPrivatePanel(panel)
-      return
-    }
-    visitList.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'start' })
+    const row = visitList.current?.querySelector('[aria-current="true"]')
+    row?.scrollIntoView?.({ block: 'nearest' })
+    const title = privateHeading.current
+    const panel = details.current
+    if (!title || !panel) return
+    // A sticky heading can cover the start of the selected visit. On short
+    // screens the heading scrolls with the list and takes priority instead.
+    if (getComputedStyle(title).position !== 'sticky') panel.scrollTop = 0
+    else if (row) panel.scrollTop -= Math.max(0, title.getBoundingClientRect().bottom - row.getBoundingClientRect().top)
   }
 
   function showZoneForKeyboard(event: React.FocusEvent<HTMLDivElement>) {
@@ -357,6 +359,19 @@ function SelectedRoute({ session, geometry, info, editor }: {
       <p><strong>Extra time · {addedTime(info.additionalTimeSeconds)}</strong> · {info.stretch ? 'Over time limit' : 'Within time limit'}</p>
     )
     const ready = !remaining.length && !session.proposal && !session.unavailable
+    const zoneHeading = (
+      <p ref={privateHeading} id={zoneId} aria-live="polite" aria-atomic="true"
+        className="private-heading text-sm font-semibold wrap-anywhere text-[#006451]">
+        {focused && selected && <>
+          Zone {active + 1} of {zones.length} · {selected.name} · {canKeep ? 'Pending' : 'Kept'}
+          {!visit?.reserve && <SelectedZoneFacts facts={selected.facts} />}
+          {selected.walk && <span className="block">Walk{selected.walk.outbound_metres !== undefined &&
+            ' · ' + walkDistance(selected.walk.outbound_metres) + ' to this zone'}
+            <span aria-hidden="true" className="scroll-cue">Scroll ↓</span>
+          </span>}
+        </>}
+      </p>
+    )
     const visits = access.visits.map(({ zone, leg, vertex, mark }, index): VerifiedVisit => {
       const { first, count, stop } = numbered[index]!
       return {
@@ -377,24 +392,14 @@ function SelectedRoute({ session, geometry, info, editor }: {
         <div ref={privatePanel} className="review-panel private-review mx-auto min-h-0 w-full max-w-xl basis-[50dvh] flex-col"
           onFocusCapture={event => {
             // The confirmation prompt receives focus even after scrolling to the last stop.
-            if (event.target.closest('[role=group], [data-use-route]')) revealPrivatePanel(event.currentTarget)
+            if (event.target.closest('[role=group][aria-describedby], [data-use-route]')) revealPrivatePanel(details.current ?? event.currentTarget)
           }}>
-          <p ref={privateHeading} id={zoneId} aria-live="polite" aria-atomic="true"
-            className="mx-4 shrink-0 text-sm font-semibold wrap-anywhere text-[#006451]">
-            {focused && selected && <>
-              Zone {active + 1} of {zones.length} · {selected.name} · {canKeep ? 'Pending' : 'Kept'}
-              {!visit?.reserve && <SelectedZoneFacts facts={selected.facts} />}
-              {selected.walk && <span className="block">Walk{selected.walk.outbound_metres !== undefined &&
-                ' · ' + walkDistance(selected.walk.outbound_metres) + ' to this zone'}
-                <span aria-hidden="true" className="scroll-cue">Scroll ↓</span>
-              </span>}
-            </>}
-          </p>
           <RouteConfirmation key={revision} journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}
             details={details} pending={!!pending || !!session.proposal} unavailable={session.unavailable}
             readyTime={ready && <div className="pb-1">{time}</div>}
             zoneReview={remaining.length ? {
               zoneId,
+              heading: zoneHeading,
               member: focused && group ? active - group.first : undefined,
               onOverview: returnToRoute,
               onReview: () => openDetails(active === undefined ? undefined : nextOutstanding(active)),

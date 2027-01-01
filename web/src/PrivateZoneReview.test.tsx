@@ -96,10 +96,17 @@ test('focused actions and one persistent announcement follow Keep across visits'
   keep.focus()
   const live = screen.getByText(/Zone 1 of 3 · Pier/).closest('[aria-live="polite"]')!
   expect(live.textContent).toContain('0 pts · 1 pts/h')
+  const details = screen.getByRole('region', { name: 'Stops and route details' })
+  const warning = screen.getByRole('alert')
+  expect(details.contains(live)).toBe(true)
+  expect(details.nextElementSibling).toBe(warning)
+  expect(warning.nextElementSibling).toBe(keep.parentElement)
   for (const name of ['Oak', 'Lake']) {
+    details.scrollTop = 100
     live.scrollTop = 60
     fireEvent.click(keep)
     expect(document.activeElement).toBe(keep)
+    expect(details.scrollTop).toBe(0)
     expect(live.scrollTop).toBe(0)
     expect(live.textContent).toContain(name)
     if (name === 'Oak') expect(live.textContent).toContain('10 pts · 2 pts/h · +30 s')
@@ -156,7 +163,7 @@ test('a later replacement and Undo reveal the selected visit with its update', a
 test('confirmation and Back restore the private warning and estimate on focus', () => {
   render(<RecommendedRoute report={groupedReport()} onEdit={vi.fn()} />)
   openConfirmation(3)
-  const panel = screen.getByRole('alert').closest('.private-review')!
+  const panel = screen.getByRole('region', { name: 'Stops and route details' })
   panel.scrollTop = 100
   button(confirm).focus()
   expect(panel.scrollTop).toBe(0)
