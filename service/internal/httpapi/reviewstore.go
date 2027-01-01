@@ -142,12 +142,8 @@ func (s *reviewStore) verify(ctx context.Context, q reviewRequest) error {
 	if len(routes) != 1 || routes[0] == nil || !routes[0].IsPrivate() || !q.allowsPrivate(session.state, routes[0]) {
 		return planner.ErrReviewChange
 	}
-	a, err := routes[0].Report(ctx)
-	if err != nil {
+	if err := routes[0].VerifyPrivateSelection(ctx); err != nil {
 		return err
-	}
-	if _, ok := a.PrivateVisits(); !ok {
-		return planner.ErrReviewStale
 	}
 
 	// Verification is not an edit and never renews the idle deadline.

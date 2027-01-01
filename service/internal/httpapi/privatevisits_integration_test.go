@@ -33,6 +33,7 @@ type visitRoad struct {
 	screened    int32
 	unreviewed  bool
 	bound       planner.ReserveBound
+	moved       *int32
 }
 
 var visitAt = planner.Point{Latitude: 57, Longitude: 11.002}
@@ -281,6 +282,9 @@ func TestPrivateVisitHTTP(t *testing.T) {
 func (road visitRoad) ReviewTargetsCurrent(ctx context.Context, targets []planner.MapZone) (bool, error) {
 	zones, err := road.ZonesInCorridor(ctx, nil, 0)
 	for _, target := range targets {
+		if road.moved != nil && *road.moved == target.ID {
+			return false, nil
+		}
 		if !slices.ContainsFunc(zones, func(z corridor.Zone) bool {
 			return z.ID == target.ID && z.Name == target.Name && z.Latitude == target.Point.Latitude && z.Longitude == target.Point.Longitude
 		}) {

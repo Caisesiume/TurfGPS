@@ -136,6 +136,24 @@ func reviewFailure(ctx context.Context, err error) error {
 	return ErrReviewStale
 }
 
+// VerifyPrivateSelection rechecks the warned drive and all selected visits.
+// Skip is local to the browser. Leave the stored offer intact for edits.
+func (z *ZoneReview) VerifyPrivateSelection(ctx context.Context) error {
+	if !z.IsPrivate() {
+		return ErrReviewChange
+	}
+	selection := *z
+	selection.reserve, selection.pending = 0, nil
+	report, err := selection.Report(ctx)
+	if err != nil {
+		return err
+	}
+	if _, ok := report.PrivateVisits(); !ok {
+		return ErrReviewStale
+	}
+	return nil
+}
+
 // Report rebuilds just this selection, without comparisons to other roads.
 func (z *ZoneReview) Report(ctx context.Context) (PresentedAlternative, error) {
 	_, report, err := z.verified(ctx, make(reviewChecks))
