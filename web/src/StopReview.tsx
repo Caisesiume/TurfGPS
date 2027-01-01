@@ -151,8 +151,8 @@ function reserveBound(value: unknown, proposal: boolean) {
 
 type PlacementEcho = Pick<ReturnType<typeof journeyRequest>, 'locations' | 'indices'>
 
-function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, hasPrivate = false, allowEmpty = false) {
-  if (!exactFields(value, 'legs', 'zones', ...(hasPrivate ? ['private_access'] : []), ...(placed ? ['locations', 'placed_stop_indices'] : []))) return false
+function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, privateMode: PrivateMode = false, allowEmpty = false) {
+  if (!exactFields(value, 'legs', 'zones', ...(privateMode ? ['private_access'] : []), ...(placed ? ['locations', 'placed_stop_indices'] : []))) return false
   const { legs, zones } = value
   if (!Array.isArray(zones) || !Array.isArray(legs) || !legs.length) return false
   if (placed) {
@@ -176,6 +176,8 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, 
     for (const id of [visit.zone, ...visit.additionalZones ?? []]) {
       const zone: unknown = zones[index++]
       if (!validZone(zone) || zone.id !== id) return false
+      // Editable shared visits require the checked distance for every prefix.
+      if (privateMode === 'review' && visit.additionalZones && zone.walk?.outbound_metres === undefined) return false
       if (stop && !!zone.walk !== (previous !== undefined)) return false
       if (zone.walk) {
         const { outbound, outbound_metres: metres } = zone.walk
@@ -192,7 +194,7 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, 
     }
   }
   if (index !== zones.length) return false
-  if (hasPrivate) validatePrivateAccess(value.private_access, legs, zones, visits, allowEmpty)
+  if (privateMode) validatePrivateAccess(value.private_access, legs, zones, visits, allowEmpty)
   return true
 }
 
@@ -233,6 +235,8 @@ export function checkedPrivateReview(report: Report) {
 }
 
 function validEditRoute(info: RouteInfo, visits: StopNotice[], mode: EditMode, suggested: number) {
+  // Rejection comparisons omit the replacement. It must own a separate visit.
+  if (mode === 'private' && suggested && !visits.some(v => v.zone === suggested && !v.additionalZones)) return false
   let bound = 0n
   for (const visit of visits) {
     if (visit.reserve === undefined) {
@@ -329,10 +333,10 @@ function readReport(text: string, source: 'file' | 'service', placed?: Placement
       (editable && data.review?.routes?.[0] !== true) ||
       !exactFields(data, 'routes', 'routeInfo', 'candidateLimitNotice', ...(editable ? ['review'] : [])) ||
       !exactFields(info, 'stretch', 'zoneDataStale', 'additionalTimeSeconds', 'map') ||
-      !data.routes[0]!.every(stop => exactFields(stop, 'zone', 'notices', ...(!editable && stop.additionalZones?.length ? ['additionalZones'] : []))))) {
+      !data.routes[0]!.every(stop => exactFields(stop, 'zone', 'notices', ...(stop.additionalZones?.length ? ['additionalZones'] : []))))) {
       throw new Error('Unsupported private report')
     }
-    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed, hasPrivate, finalRemoval))) {
+    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed, privateVisits, finalRemoval))) {
       throw new Error('Invalid route map')
     }
   }

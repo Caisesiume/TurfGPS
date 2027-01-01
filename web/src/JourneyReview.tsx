@@ -117,16 +117,28 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
               <li key={visitId} aria-current={activeVisit === index}
                 className="flex flex-wrap items-center gap-x-2 rounded-lg px-2 py-1 aria-current:bg-blue-50 aria-current:inset-ring-2 aria-current:inset-ring-[#2256dd]">
                 <p className="min-w-0 flex-1">
-                  Stop {index + 1} · <span className="font-medium">{zones.map(zone => zone.name).join(', ')}</span>{' '}
+                  Stop {index + 1} · <span className="font-medium">{zones.length > 1 && onReject && step !== 'confirmed'
+                    ? zones.length + ' zones' : zones.map(zone => zone.name).join(', ')}</span>{' '}
                   {privateRoadAssociation !== null && <span className="block text-sm text-slate-600">Requires private road</span>}
                 </p>
-                {onReject && step !== 'confirmed' && (
+                {onReject && step !== 'confirmed' && (zones.length === 1 ? (
                   <button type="button" disabled={pending} onClick={() => onReject(zones[0].id)}
                     aria-label={`Suggest another instead of ${zones[0].name} at stop ${index + 1}`}
                     className="min-h-11 rounded-full bg-[#f1f4f8] px-3 font-semibold text-[#2256dd] active:bg-blue-100 disabled:opacity-50">
                     Suggest another
                   </button>
-                )}
+                ) : (
+                  <div className="grid min-w-0 basis-full gap-1 py-1">
+                    {zones.map(({ id, name }, member) => (
+                      <button key={id} type="button" disabled={pending} onClick={() => onReject(id)}
+                        aria-label={`Suggest another instead of ${name} at stop ${index + 1} (${member + 1} of ${zones.length})`}
+                        className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl text-start wrap-anywhere active:bg-blue-100 disabled:opacity-50">
+                        <span>{name} <span className="text-slate-600">({member + 1} of {zones.length})</span></span>
+                        <span className="flex min-h-11 max-w-1/2 shrink-0 items-center rounded-full bg-[#f1f4f8] px-3 font-semibold text-[#2256dd]">Suggest another</span>
+                      </button>
+                    ))}
+                  </div>
+                ))}
                 {notices.map((notice, i) => <p key={i} className="basis-full whitespace-pre-line">{notice}</p>)}
               </li>
             ))}

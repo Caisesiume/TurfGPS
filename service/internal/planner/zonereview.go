@@ -42,7 +42,7 @@ func NewZoneReviewWithBound(a PresentedAlternative, bound ReserveBound) *ZoneRev
 	return newZoneReview(a, bound, false)
 }
 
-// NewPrivateZoneReview accepts only proved singleton visits on the original warned drive.
+// NewPrivateZoneReview accepts only proved visits on the original warned drive.
 func NewPrivateZoneReview(a PresentedAlternative) *ZoneReview {
 	return newZoneReview(a, ReserveBound{}, true)
 }
@@ -70,13 +70,13 @@ func newZoneReview(a PresentedAlternative, bound ReserveBound, private bool) *Zo
 	}
 	ids := make([]int32, 0, len(r.shown))
 	for i, s := range r.terms.original {
-		if a.Stops[i].Stop != s || private && (s.additional != nil || !r.privateOption(s, r.terms.zones)) {
+		if a.Stops[i].Stop != s {
 			return nil
 		}
 		for _, id := range s.ZoneIDs() {
 			member, priced := r.priced(id)
 			_, eligible := r.terms.options[id]
-			if !priced || !eligible || r.shown[id] != 1 {
+			if !priced || !eligible || r.shown[id] != 1 || private && !r.privateOption(member, r.terms.zones) {
 				return nil
 			}
 			if s.additional != nil {

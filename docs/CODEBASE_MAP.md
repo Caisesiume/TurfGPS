@@ -425,10 +425,14 @@ before showing the stripes, stop notices and single route confirmation.
 The confirmed view stays in memory. The Go handler and live browser tests
 share the sample response in `web/src/testdata/private-visits.json`.
 
-`planner.NewPrivateZoneReview` supports singleton visits on the same
-warned drive. Rejection, a priced replacement and one-step Undo recheck
+`planner.NewPrivateZoneReview` supports individual and shared visits on
+the same warned drive. Editing a shared visit requires negotiated walk
+distances. Each zone has its own action. Surviving members retain their
+order and checked walk prefixes. Replacements need a separate visit.
+The handler and browser replay `web/src/testdata/private-group.json`.
+Rejection, a priced replacement and one-step Undo recheck
 the selection, access evidence and time ceiling. Private reviews never
-propose or accept a reserve. Grouped visits stay read-only. Each edited
+propose or accept a reserve. Each edited
 response must retain the private review media type, route geometry,
 warnings and exact proof for every unchanged visit. Removing the last
 suggestion leaves the route warning and Undo available. Confirmation

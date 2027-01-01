@@ -118,6 +118,19 @@ func (r *reviewIndex) visitMembers(s Stop, ids []int32) ([]Stop, bool) {
 	if r == nil || (s.additional != nil && len(ids) < 2) {
 		return nil, false
 	}
+	original := s
+	if s.additional != nil {
+		if len(s.additional.paths) != len(ids) {
+			return nil, false
+		}
+		if r.rebuilt != nil {
+			var ok bool
+			original, ok = r.rebuilt[s]
+			if !ok {
+				return nil, false
+			}
+		}
+	}
 	members := make([]Stop, len(ids))
 	var previous ClassifiedCandidate
 	for i, id := range ids {
@@ -132,7 +145,7 @@ func (r *reviewIndex) visitMembers(s Stop, ids []int32) ([]Stop, bool) {
 				return nil, false
 			}
 		} else {
-			if !r.matchesPrefix(id, s) || (i > 0 && checkedSuffix(previous, d.candidate) == nil) {
+			if !r.matchesPrefix(id, original) || s.additional.paths[i] != m.path || (i > 0 && checkedSuffix(previous, d.candidate) == nil) {
 				return nil, false
 			}
 			previous = d.candidate

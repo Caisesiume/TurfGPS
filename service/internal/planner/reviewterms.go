@@ -71,10 +71,19 @@ func (r *reviewIndex) priced(id int32) (Stop, bool) {
 func (r *reviewIndex) provePrivate(a *PresentedAlternative) bool {
 	proof := &reviewIndex{reviewPool: r.reviewPool, shown: make(map[int32]int, len(a.Stops))}
 	for _, p := range a.Stops {
-		if p.additional != nil {
-			return false
+		for _, id := range p.ZoneIDs() {
+			proof.shown[id]++
 		}
-		proof.shown[p.Zone]++
+		if p.additional != nil && r.terms != nil {
+			original, ok := r.terms.groups[p.Zone]
+			if !ok {
+				return false
+			}
+			if proof.rebuilt == nil {
+				proof.rebuilt = make(map[Stop]Stop)
+			}
+			proof.rebuilt[p.Stop] = original
+		}
 	}
 	a.privateProof = proof
 	_, ok := a.PrivateVisits()
@@ -82,7 +91,11 @@ func (r *reviewIndex) provePrivate(a *PresentedAlternative) bool {
 }
 
 func (r *reviewIndex) privateOption(s Stop, zones promotedZones) bool {
-	c := r.candidates[s.Zone].candidate
+	d := r.candidates[s.Zone]
+	if s.access == AccessParkAndWalk && (d.prefix == nil || !r.base.prefixEligible(d)) {
+		return false
+	}
+	c := d.candidate
 	z := zones[s.Zone]
 	if z.ID != s.Zone || z.Name != c.zone.Name || z.Point != (Point{Latitude: c.zone.Latitude, Longitude: c.zone.Longitude}) {
 		return false

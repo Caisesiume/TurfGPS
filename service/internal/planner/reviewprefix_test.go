@@ -54,7 +54,7 @@ func TestPrefixReview(t *testing.T) {
 	}
 }
 
-func TestPrefixReviewRetainedGroup(t *testing.T) {
+func threeMemberPrefix(t *testing.T) (DetourBase, AccessChecks) {
 	b, checks := prefixFixture(t, "")
 	z := b.road.Zones[1]
 	far := Point{Latitude: z.Latitude, Longitude: z.Longitude}
@@ -86,6 +86,11 @@ func TestPrefixReviewRetainedGroup(t *testing.T) {
 	})
 	store.distances = func(_ AccessLoad, spans []WalkSpan) ([]float64, error) { return []float64{20, 10, 5}[:len(spans)], nil }
 	b.planner.markings = store
+	return b, checks
+}
+
+func TestPrefixReviewRetainedGroup(t *testing.T) {
+	b, checks := threeMemberPrefix(t)
 	shown := prefixReviewOffer(t, b, checks)
 	review := startZoneReview(t, shown)
 	for _, removed := range []int32{1, 2, 3} {

@@ -59,8 +59,9 @@ func newReviewPool(base DetourBase, singles []DetourCandidate) reviewPool {
 
 type reviewIndex struct {
 	reviewPool
-	shown map[int32]int
-	terms *reviewTerms
+	shown   map[int32]int
+	terms   *reviewTerms
+	rebuilt map[Stop]Stop // Edited group to its original evaluated prefix.
 }
 
 func (j Journey) hasReviewWarning() bool {
@@ -121,6 +122,12 @@ func (a PresentedAlternative) CheckReviewAccess(ctx context.Context, rejectedZon
 		}
 		if _, ok := r.terms.options[candidateZone]; !ok || !r.privateOption(c.candidate.estimate.stop, r.terms.zones) {
 			return OfferWithheld, nil
+		}
+		// As in reviewOrder, even one surviving capture keeps the visit occupied.
+		for id := range r.shown {
+			if id != rejectedZone && r.candidates[id].candidate.routeIndex == c.candidate.routeIndex {
+				return OfferWithheld, nil
+			}
 		}
 		return r.base.checkReviewAccess(ctx, c, use, checkPrivateVisit)
 	}

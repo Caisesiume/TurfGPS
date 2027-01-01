@@ -107,9 +107,7 @@ func TestPrivateVisitsRequireActualWay(t *testing.T) {
 	}
 }
 
-func mixedVisitReport(t *testing.T, warned int) PresentedAlternative {
-	t.Helper()
-	b, checks := prefixFixture(t, "")
+func mixedVisitRoad(b DetourBase, warned int) {
 	b.road.resolve = fixtureDrive
 	j := &b.road.Route
 	way := j.Legs[0].Edges[0].WayID
@@ -124,8 +122,15 @@ func mixedVisitReport(t *testing.T, warned int) PresentedAlternative {
 	j.ordinary = &warnedDrive{load: b.load, route: selectionCopy(*j)}
 	b.road.halfWidths = []float64{b.road.halfWidths[0], 0}
 	z := b.road.Zones[0]
-	z.ID, z.Latitude, z.Longitude = 3, direct.Latitude, direct.Longitude
+	z.ID, z.Latitude, z.Longitude = int32(len(b.road.Zones)+1), direct.Latitude, direct.Longitude
 	b.road.Zones = append(b.road.Zones, z)
+}
+
+func mixedVisitReport(t *testing.T, warned int) PresentedAlternative {
+	t.Helper()
+	b, checks := prefixFixture(t, "")
+	mixedVisitRoad(b, warned)
+	j := &b.road.Route
 	ds, err := CheckedPrefixRecommendations(checks, testTimings, nil, false)(t.Context(), b)
 	if err != nil {
 		t.Fatal(err)
