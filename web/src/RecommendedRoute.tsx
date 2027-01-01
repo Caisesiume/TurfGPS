@@ -169,6 +169,10 @@ function SelectedRoute({ session, geometry, info, editor }: {
   session: Session; geometry: RouteGeometry; info: Info
 }) {
   const { report, route, active, setActive, editable, edit, pending, error, revision } = session
+  const { zones } = geometry
+  const remaining = zones.flatMap((zone, index) => session.kept.has(zone.id) ? [] : [index])
+  const focused = !!geometry.private_access && !!remaining.length && active !== undefined && !session.proposal && !session.unavailable
+  const zoneId = useId()
   const visitList = useRef<HTMLOListElement>(null)
   const details = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -218,16 +222,13 @@ function SelectedRoute({ session, geometry, info, editor }: {
   useLayoutEffect(() => {
     const panel = details.current
     if (geometry.private_access) {
-      if (panel && (pending || error)) panel.scrollTop = 0
-      if (revision !== lastRevision.current || (session.skipped && !lastSkipped.current)) {
-        if (panel) panel.scrollTop = 0
-        const target = panel?.querySelector<HTMLElement>('[data-reserve-offer]') ?? panel
-        target?.focus({ preventScroll: true })
-      } else if (active !== undefined && !pending && (!error || moveFocus.current)) {
-        revealVisit()
-      } else if (panel && moveFocus.current) {
-        panel.scrollTop = 0
-      }
+      const changed = revision !== lastRevision.current || (session.skipped && !lastSkipped.current)
+      const offer = panel?.querySelector<HTMLElement>('[data-reserve-offer]')
+      if (changed) (offer ?? panel)?.focus({ preventScroll: true })
+      // During review the update and Undo travel with the selected visit.
+      // Otherwise the offer, verification status or error is above the list.
+      if (focused || (active !== undefined && !pending && !error && !session.proposal)) revealVisit()
+      else if (panel && (changed || pending || error || moveFocus.current)) panel.scrollTop = 0
       moveFocus.current = false
       lastRevision.current = revision
       lastSkipped.current = session.skipped
@@ -256,12 +257,10 @@ function SelectedRoute({ session, geometry, info, editor }: {
     if (!row && offer) panel.scrollTop += offer.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8
     const launcher = row ?? offer ?? review.current ?? heading.current
     launcher?.focus({ preventScroll: true })
-  }, [active, revision, pending, error, session.skipped, geometry.private_access])
+  }, [active, revision, pending, error, session.skipped, session.proposal, focused, geometry.private_access])
   const range = info.additionalTimeRangeSeconds
   const stops = report.routes[route]!
   const numbered = numberedStops(stops)
-  const { zones } = geometry
-  const remaining = zones.flatMap((zone, index) => session.kept.has(zone.id) ? [] : [index])
   const placed = geometry.placed_stop_indices?.length ?? 0
   const selected = active === undefined ? undefined : zones[active]
   function nextOutstanding(index: number) {
@@ -335,15 +334,21 @@ function SelectedRoute({ session, geometry, info, editor }: {
           else openDetails(index)
         }} />
         <div className="review-panel mx-auto flex! min-h-0 w-full max-w-xl basis-[50dvh] flex-col overflow-hidden!">
+          <p id={zoneId} aria-live="polite" aria-atomic="true"
+            className="mx-4 max-h-[30%]! shrink-0 overflow-y-auto! text-sm font-semibold wrap-anywhere text-[#006451]">
+            {focused && selected && <>
+              Zone {active + 1} of {zones.length} · {selected.name} · {canKeep ? 'Pending' : 'Kept'}
+              {selected.walk && <span className="block">Walk{selected.walk.outbound_metres !== undefined &&
+                ' · ' + walkDistance(selected.walk.outbound_metres) + ' to this zone'}</span>}
+            </>}
+          </p>
           <RouteConfirmation key={revision} journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}
             details={details} pending={!!pending || !!session.proposal} unavailable={session.unavailable}
             readyTime={ready && <div className="pb-1">{time}</div>}
             zoneReview={remaining.length ? {
-              feedback: selected && active !== undefined && <>
-                Zone {active + 1} of {zones.length} · {selected.name} · {canKeep ? 'Pending' : 'Kept'}
-                {selected.walk && <span className="block">Walk{selected.walk.outbound_metres !== undefined &&
-                  ' · ' + walkDistance(selected.walk.outbound_metres) + ' to this zone'}</span>}
-              </>,
+              zoneId,
+              member: focused && group ? active - group.first : undefined,
+              onOverview: returnToRoute,
               onReview: () => openDetails(active === undefined ? undefined : nextOutstanding(active)),
               onKeep: canKeep ? keepAndAdvance : undefined,
               reveal: revealVisit,

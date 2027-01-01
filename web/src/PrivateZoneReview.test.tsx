@@ -85,6 +85,57 @@ function openConfirmation(count: number) {
   fireEvent.click(button(useRoute))
 }
 
+test('focused actions and one persistent announcement follow Keep across visits', () => {
+  render(<RecommendedRoute report={groupedReport()} onEdit={vi.fn()} />)
+  fireEvent.click(button(/^Review zones$/))
+  const keep = button(/^Keep zone$/)
+  keep.focus()
+  const live = screen.getByText(/Zone 1 of 3 · Pier/).closest('[aria-live="polite"]')!
+  for (const name of ['Oak', 'Lake']) {
+    fireEvent.click(keep)
+    expect(document.activeElement).toBe(keep)
+    expect(live.textContent).toContain(name)
+    expect(screen.getAllByRole('button', { name: /Suggest another/ })).toHaveLength(1)
+    expect(button(new RegExp('Suggest another.*' + name)).parentElement).toBe(keep.parentElement)
+  }
+})
+
+test('focused rejection targets the second member and preserves it on retry', async () => {
+  const initial = groupedReport()
+  vi.mocked(editReview).mockRejectedValueOnce(new Error('Try again.'))
+  render(<RecommendedRoute report={initial} onEdit={vi.fn()} />)
+  fireEvent.click(button(/^Zone 2, Oak/))
+  const suggest = button(/Suggest another.*Oak at stop 1 \(2 of 2\)/)
+  fireEvent.click(suggest)
+  expect(editReview).toHaveBeenCalledWith(initial, 0, { action: 'reject', zone: 2, requestReserve: true }, expect.any(AbortSignal))
+  expect(suggest.disabled).toBe(true)
+  expect(button(/^Keep zone$/).disabled).toBe(true)
+  await screen.findByText('Try again.')
+  expect(button(/Suggest another.*Oak/).disabled).toBe(false)
+  expect(button(/^Keep zone$/).disabled).toBe(false)
+})
+
+test('a later replacement and Undo reveal the selected visit with its update', async () => {
+  const initial = report([1, 2])
+  vi.mocked(editReview).mockResolvedValueOnce(report([1, 3], 1, 2, 3)).mockResolvedValueOnce(report([1, 2], 2))
+  const original = HTMLElement.prototype.scrollIntoView
+  const reveal = vi.fn()
+  HTMLElement.prototype.scrollIntoView = reveal
+  try {
+    render(<RecommendedRoute report={initial} onEdit={vi.fn()} />)
+    fireEvent.click(button(/Suggest another.*Oak/))
+    for (const message of [/Suggested replacement.*Lake/, /Zone restored/]) {
+      const update = await screen.findByText(message)
+      const row = screen.getAllByRole('listitem')[1]!
+      expect(reveal.mock.contexts).toContain(row)
+      expect(row.contains(update)).toBe(true)
+      if (row.textContent?.includes('Lake')) fireEvent.click(within(row).getByRole('button', { name: 'Undo' }))
+    }
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original
+  }
+})
+
 test('skipping a shared member by pin wraps to it before explicit private confirmation', async () => {
   const initial = groupedReport()
   render(<RecommendedRoute report={initial} onEdit={vi.fn()} />)
@@ -138,6 +189,8 @@ test.each([1, 2])('rejects only private group member %i and restores the visit o
   expect(button(confirm).disabled).toBe(true)
   expect(await screen.findByText('Zone restored.')).toBeTruthy()
   expect(screen.queryByRole('button', { name: confirm })).toBeNull()
+  expect(screen.getAllByRole('button', { name: /Suggest another/ })).toEqual([button(members[removed - 1]!)])
+  fireEvent.click(button(/^All zones$/))
   for (const name of actions) expect(button(name).disabled).toBe(false)
   vi.mocked(verifyPrivateReview).mockResolvedValueOnce(undefined)
   openConfirmation(3)

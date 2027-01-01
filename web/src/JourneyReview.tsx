@@ -49,7 +49,9 @@ type ConfirmationProps = {
   update?: React.ReactNode
   readyTime?: React.ReactNode
   zoneReview?: {
-    feedback: React.ReactNode
+    zoneId: string
+    member?: number
+    onOverview: () => void
     onReview: () => void
     onKeep?: () => void
     reveal: () => void
@@ -98,7 +100,10 @@ export function RouteConfirmation(props: ConfirmationProps) {
 
 function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, details, pending, unavailable, verify, update, readyTime, zoneReview, onReject, children }: ConfirmationProps) {
   const warningId = useId()
-  const zoneId = useId()
+  const visit = activeVisit === undefined ? undefined : verifiedVisits?.[activeVisit]
+  const member = zoneReview?.member
+  const focused = !unavailable && member !== undefined && visit?.zones[member]
+  const overviewReject = !focused && onReject
   const current = crossings(journey)
   const [previous, setPrevious] = useState(current)
   const [step, setStep] = useState<Step>('review')
@@ -122,23 +127,19 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
         <section ref={details} aria-label="Stops and route details" tabIndex={0}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#2256dd]">
           {readyTime}
-          {step !== 'confirmed' && update}
+          {step !== 'confirmed' && !focused && update}
           {verifiedVisits.length > 0 && <ol ref={visitList} aria-label="Route stops" className="space-y-2">
             {verifiedVisits.map(({ visitId, zones, privateRoadAssociation, notices, reserve }, index) => (
               <li key={visitId} aria-current={activeVisit === index}
                 className="flex flex-wrap items-center gap-x-2 rounded-lg px-2 py-1 aria-current:bg-blue-50 aria-current:inset-ring-2 aria-current:inset-ring-[#2256dd]">
-                {activeVisit === index && zoneReview && (
-                  <p id={zoneId} aria-live="polite" aria-atomic="true" className="basis-full font-semibold text-[#006451]">
-                    {zoneReview.feedback}
-                  </p>
-                )}
+                {activeVisit === index && focused && update && <div className="basis-full">{update}</div>}
                 <p className="min-w-0 flex-1">
-                  Stop {index + 1} · {reserve && 'Reserve · '}<span className="font-medium">{zones.length > 1 && onReject && step !== 'confirmed'
+                  Stop {index + 1} · {reserve && 'Reserve · '}<span className="font-medium">{zones.length > 1 && overviewReject && step !== 'confirmed'
                     ? zones.length + ' zones' : zones.map(zone => zone.name).join(', ')}</span>{' '}
                   {privateRoadAssociation !== null && <span className="block text-sm text-slate-600">Requires private road</span>}
                 </p>
-                {onReject && step !== 'confirmed' && (zones.length === 1 ? (
-                  <button type="button" disabled={pending} onClick={() => onReject(zones[0].id)}
+                {overviewReject && step !== 'confirmed' && (zones.length === 1 ? (
+                  <button type="button" disabled={pending} onClick={() => overviewReject(zones[0].id)}
                     aria-label={`Suggest another instead of ${zones[0].name} at stop ${index + 1}`}
                     className="min-h-11 rounded-full bg-[#f1f4f8] px-3 font-semibold text-[#2256dd] active:bg-blue-100 disabled:opacity-50">
                     Suggest another
@@ -146,7 +147,7 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
                 ) : (
                   <div className="grid min-w-0 basis-full gap-1 py-1">
                     {zones.map(({ id, name }, member) => (
-                      <button key={id} type="button" disabled={pending} onClick={() => onReject(id)}
+                      <button key={id} type="button" disabled={pending} onClick={() => overviewReject(id)}
                         aria-label={`Suggest another instead of ${name} at stop ${index + 1} (${member + 1} of ${zones.length})`}
                         className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl text-start wrap-anywhere active:bg-blue-100 disabled:opacity-50">
                         <span>{name} <span className="text-slate-600">({member + 1} of {zones.length})</span></span>
@@ -160,6 +161,8 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
               </li>
             ))}
           </ol>}
+          {focused && zoneReview && <button type="button" disabled={pending} onClick={zoneReview.onOverview}
+            className={action + ' text-[#2256dd]'}>All zones</button>}
           {children}
         </section>
       )}
@@ -169,15 +172,26 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
       {unavailable ? (
         <p className="py-2 text-center font-semibold">This route can no longer be confirmed. Plan again.</p>
       ) : editing ? null : zoneReview ? (
-        <button type="button" disabled={pending} aria-describedby={activeVisit === undefined ? warningId : zoneId + ' ' + warningId}
-          className={primary + ' disabled:opacity-50'} onFocus={zoneReview.reveal}
-          onKeyDown={event => {
-            // Holding Enter must not keep the next zone automatically.
-            if (event.key === 'Enter' && event.repeat) event.preventDefault()
-          }}
-          onClick={zoneReview.onKeep ?? zoneReview.onReview}>
-          {zoneReview.onKeep ? 'Keep zone' : 'Review zones'}
-        </button>
+        <div className={focused && onReject ? 'grid grid-cols-2 gap-2 [&>button]:px-1' : undefined}>
+          <button type="button" disabled={pending} aria-describedby={focused ? zoneReview.zoneId + ' ' + warningId : warningId}
+            className={primary + ' disabled:opacity-50'} onFocus={zoneReview.reveal}
+            onKeyDown={event => {
+              // Holding Enter must not keep the next zone automatically.
+              if (event.key === 'Enter' && event.repeat) event.preventDefault()
+            }}
+            onClick={zoneReview.onKeep ?? zoneReview.onReview}>
+            {zoneReview.onKeep ? 'Keep zone' : 'Review zones'}
+          </button>
+          {focused && visit && activeVisit !== undefined && member !== undefined && onReject && (
+            <button type="button" disabled={pending} onClick={() => onReject(focused.id)}
+              aria-label={`Suggest another instead of ${focused.name} at stop ${activeVisit + 1}` +
+                (visit.zones.length > 1 ? ` (${member + 1} of ${visit.zones.length})` : '')}
+              aria-describedby={warningId} onFocus={zoneReview.reveal}
+              className={action + ' bg-[#f1f4f8] text-[#2256dd] active:bg-blue-100 disabled:opacity-50'}>
+              Suggest another
+            </button>
+          )}
+        </div>
       ) : step === 'confirmed' ? (
         <p role="status" className="py-2 text-center font-semibold">Route confirmed</p>
       ) : step === 'warning' ? (
