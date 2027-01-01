@@ -23,10 +23,11 @@ var (
 const maxReviewSessions = 32
 
 type reviewState struct {
-	disclosed int32 // Only the proposal actually sent at this revision.
-	routes    []*planner.ZoneReview
-	notice    string
-	placed    int
+	privateGroup bool  // Keep distance negotiation through removals and Undo.
+	disclosed    int32 // Only the proposal actually sent at this revision.
+	routes       []*planner.ZoneReview
+	notice       string
+	placed       int
 }
 
 func (state reviewState) clone() reviewState {
@@ -132,13 +133,13 @@ func (s *reviewStore) stillCurrent(ctx context.Context, token string, session *r
 	return nil
 }
 
-func (s *reviewStore) verify(ctx context.Context, token string, revision int) error {
+func (s *reviewStore) verify(ctx context.Context, token string, revision int, distances bool) error {
 	session, err := s.snapshot(ctx, token, revision)
 	if err != nil {
 		return err
 	}
 	routes := session.state.routes
-	if len(routes) != 1 || routes[0] == nil || !routes[0].IsPrivate() {
+	if (session.state.privateGroup && !distances) || len(routes) != 1 || routes[0] == nil || !routes[0].IsPrivate() {
 		return planner.ErrReviewChange
 	}
 	a, err := routes[0].Report(ctx)

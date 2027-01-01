@@ -7,6 +7,7 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -111,9 +112,11 @@ func (s RecommendationSession) report(ctx context.Context, req planner.Request, 
 				return err
 			}
 			media = privateVisitsMedia
-			if acceptsPrivateReview(header) {
+			// Editing a shared visit requires the measured walk for every capture.
+			grouped := slices.ContainsFunc(offers[0].Stops, func(s planner.PresentedStop) bool { return len(s.ZoneIDs()) > 1 })
+			if acceptsPrivateReview(header) && (!grouped || distances) {
 				if z := planner.NewPrivateZoneReview(offers[0]); z != nil && z.IsPrivate() {
-					state := reviewState{routes: []*planner.ZoneReview{z}, notice: notice}
+					state := reviewState{routes: []*planner.ZoneReview{z}, notice: notice, privateGroup: grouped}
 					if err := attachReview(ctx, reviews, state, wireReview{Routes: []bool{true}}, report); err != nil {
 						return err
 					}

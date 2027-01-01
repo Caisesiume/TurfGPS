@@ -118,7 +118,7 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 	}
 	selected := state.routes[q.route]
 	private := selected.IsPrivate()
-	if private && (!q.private || q.action == "accept") {
+	if private && (!q.private || q.action == "accept" || state.privateGroup && !q.distances) {
 		return reviewState{}, nil, planner.ErrReviewChange
 	}
 	var next *planner.ZoneReview
@@ -223,7 +223,7 @@ func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
 			if !q.private {
 				err = planner.ErrReviewChange
 			} else {
-				err = store.verify(ctx, q.token, q.revision)
+				err = store.verify(ctx, q.token, q.revision, q.distances)
 			}
 		} else if err == nil {
 			body, err = store.update(ctx, q.token, q.revision, func(state reviewState) (reviewState, []byte, error) {

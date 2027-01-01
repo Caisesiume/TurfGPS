@@ -46,6 +46,68 @@ const useRoute = /Use this route/
 const confirm = /I confirm taking/
 const reject = /Suggest another.*Pier/
 
+function groupedReport(revision = 0) {
+  const data = report([1, 2, 3], revision)
+  const map = data.routeInfo![0]!.map!
+  map.zones[1]!.stop = map.zones[0]!.stop
+  const group = { zone: 1, additionalZones: [2] }
+  data.routes[0]!.splice(0, 2, { ...group, notices: ['Check signs.'] })
+  map.private_access!.visits.splice(0, 2, { ...group, leg: 0, vertex: 1, mark: 0 })
+  return data
+}
+
+test.each([1, 2])('rejects only private group member %i and restores the visit on Undo', async removed => {
+  const initial = groupedReport()
+  const shortened = report([3 - removed, 3], 1, removed)
+  const map = shortened.routeInfo![0]!.map!
+  map.zones[0]!.stop = initial.routeInfo![0]!.map!.zones[0]!.stop
+  map.private_access!.visits[0]!.vertex = 1
+  const restored = groupedReport(2)
+  vi.mocked(editReview).mockResolvedValueOnce(shortened).mockResolvedValueOnce(restored)
+  render(<RecommendedRoute report={initial} onEdit={vi.fn()} />)
+  const members = [/Suggest another instead of Pier at stop 1 \(1 of 2\)/, /Suggest another instead of Oak at stop 1 \(2 of 2\)/]
+  const actions = [...members, /Suggest another instead of Lake at stop 2/]
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  fireEvent.click(button(useRoute))
+  fireEvent.click(button(members[removed - 1]!))
+  expect(editReview).toHaveBeenCalledWith(initial, 0, { action: 'reject', zone: removed }, expect.any(AbortSignal))
+  for (const name of [...actions, confirm, /Back to review/]) expect(button(name).disabled).toBe(true)
+  expect(await screen.findByText(/No replacement fits/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: confirm })).toBeNull()
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  expect(button(removed === 1 ? /Suggest another.*Oak/ : reject).disabled).toBe(false)
+  fireEvent.click(button(useRoute))
+  fireEvent.click(button(/Undo/))
+  expect(button(confirm).disabled).toBe(true)
+  expect(await screen.findByText('Zone restored.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: confirm })).toBeNull()
+  for (const name of actions) expect(button(name).disabled).toBe(false)
+  vi.mocked(verifyPrivateReview).mockResolvedValueOnce(undefined)
+  fireEvent.click(button(useRoute))
+  fireEvent.click(button(confirm))
+  expect(verifyPrivateReview).toHaveBeenCalledWith(restored, expect.any(AbortSignal))
+  for (const name of actions) expect(button(name).disabled).toBe(true)
+  expect(await screen.findByText('Route confirmed')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Suggest another|Undo/ })).toBeNull()
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  expect(screen.getByText('Pier, Oak')).toBeTruthy()
+})
+
+test('identical long names stay distinct and a read-only route has no rejection actions', () => {
+  const data = groupedReport()
+  const name = 'Långviksstrand'.repeat(5)
+  for (const zone of data.routeInfo![0]!.map!.zones.slice(0, 2)) zone.name = name
+  const { rerender } = render(<RecommendedRoute report={data} onEdit={vi.fn()} />)
+  for (const member of [1, 2]) {
+    const target = screen.getByRole('button', { name: `Suggest another instead of ${name} at stop 1 (${member} of 2)` })
+    expect(target.textContent).toContain(`${name} (${member} of 2)`)
+  }
+  const locked = { ...data, review: { ...data.review!, routes: [false] } }
+  rerender(<RecommendedRoute report={locked} onEdit={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: /Suggest another/ })).toBeNull()
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+})
+
 test('an untouched private review that expires at final confirmation requires replanning', async () => {
   const initial = report([1])
   vi.mocked(verifyPrivateReview).mockRejectedValueOnce(new ReviewUnavailableError('This review has expired. Replan your journey.'))

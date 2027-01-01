@@ -28,6 +28,7 @@ type visitRoad struct {
 	stale    *bool
 	unmarked bool
 	mixed    bool
+	grouped  bool
 }
 
 var visitAt = planner.Point{Latitude: 57, Longitude: 11.002}
@@ -62,6 +63,13 @@ func (road visitRoad) Crossings(_ context.Context, edges []planner.Edge) ([]plan
 }
 
 func (road visitRoad) ZonesInCorridor(context.Context, []corridor.Point, float64) ([]corridor.Zone, error) {
+	if road.grouped {
+		return []corridor.Zone{
+			{ID: 7, Name: "NearPark", Latitude: 57.00005, Longitude: visitAt.Longitude},
+			{ID: 8, Name: "MiddlePark", Latitude: 57.00010, Longitude: visitAt.Longitude},
+			{ID: 9, Name: "FarPark", Latitude: 57.00015, Longitude: visitAt.Longitude},
+		}, nil
+	}
 	zones := []corridor.Zone{{ID: 7, Name: "VisitPark", Latitude: visitAt.Latitude, Longitude: visitAt.Longitude}}
 	if road.mixed {
 		zones = append(zones, corridor.Zone{ID: 8, Name: "PublicPark", Latitude: clearVisitAt.Latitude, Longitude: clearVisitAt.Longitude})
@@ -109,6 +117,15 @@ func (road visitRoad) visitCandidates(ctx context.Context, b planner.DetourBase)
 			return planner.Stop{Zone: z.ID, At: pos.At, Time: time.Minute}, nil
 		},
 	}
+	if road.grouped {
+		threshold, err := planner.ParseGradientThreshold("1", "synthetic visit")
+		if err != nil {
+			return nil, err
+		}
+		checks.Walking = planner.WalkingModel{Threshold: threshold, ConfiguredMPS: 1, SegmentMPS: func(base, _ float64, _ string) float64 { return base }}
+		checks = checks.WithRouteServiceStops(visitGround).WithWalkTerrain(visitTerrain)
+		return planner.CheckedPrefixRecommendations(checks, visitTimings, nil, false)(ctx, b)
+	}
 	// The clear visit needs the retained classification from route discovery.
 	if road.mixed {
 		checks = checks.WithRouteServiceStops(visitGround)
@@ -140,7 +157,12 @@ func visitHandler(t *testing.T, road visitRoad, enabled bool, ttl time.Duration)
 	if err != nil {
 		t.Fatal(err)
 	}
-	width, err := planner.ParseCorridor("16", "840", "4", source)
+	capMetres, promotion := "840", 2
+	if road.grouped {
+		// Only the interior marked vertex lies within walking range.
+		capMetres, promotion = "32", 3
+	}
+	width, err := planner.ParseCorridor("16", capMetres, "4", source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +179,7 @@ func visitHandler(t *testing.T, road visitRoad, enabled bool, ttl time.Duration)
 		t.Fatal(err)
 	}
 	p, err := planner.New(road, road, road, road,
-		planner.EndsWithin(1), planner.AvoidUpTo(3), planner.WithPromotionCap(2, source),
+		planner.EndsWithin(1), planner.AvoidUpTo(3), planner.WithPromotionCap(promotion, source),
 		planner.WithCorridor(width), planner.WithDirectTolerance(direct),
 		planner.WithStoppingRoadPolicy(policy), planner.WithCeilingMultiplier(ceiling))
 	if err != nil {
@@ -261,16 +283,7 @@ func testPrivateReviewHTTP(t *testing.T) {
 	handler := visitHandler(t, road, true, time.Minute)
 	post := func(path, accept, body string, status int, typ string) string {
 		t.Helper()
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
-		r.Header.Set("Accept", accept)
-		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		got := w.Header().Get("Content-Type")
-		if w.Code != status || w.Header().Get("Cache-Control") != "no-store" || (typ != "" && got != typ) || (status == 204 && w.Body.Len() != 0 || status >= 400 && (got == media || strings.Contains(w.Body.String(), "token") || strings.Contains(w.Body.String(), "private_access"))) {
-			t.Fatalf("want %d %s, got %d %s", status, typ, w.Code, got)
-		}
-		return w.Body.String()
+		return privatePost(t, handler, path, accept, body, status, typ)
 	}
 	for _, accept := range []string{opt + ";q=0", opt + ";x=1", editAccept + ", " + privateVisitsMedia + ", */*", mapAccept + ", " + privateVisitsMedia + ", " + media} {
 		if strings.Contains(post(plan, accept, journey, 200, privateVisitsMedia), `"review"`) {
@@ -361,21 +374,7 @@ func testPrivateReviewHTTP(t *testing.T) {
 	}
 	// Browser replay contains only a synthetic token, even during fixture generation.
 	const fixture = "../../../web/src/testdata/private-review.json"
-	frames := []string{start, remaining, empty, back}
-	for i, frame := range frames {
-		if strings.Count(frame, token) != 1 {
-			t.Fatal("unexpected session token count")
-		}
-		frames[i] = strings.Replace(strings.TrimSpace(frame), token, strings.Repeat("A", 43), 1)
-	}
-	replay := "[\n" + strings.Join(frames, ",\n") + "\n]\n"
-	want, err := os.ReadFile(fixture)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.ReplaceAll(string(want), "\r\n", "\n") != replay {
-		t.Fatal("private review browser replay differs from handler responses")
-	}
+	checkPrivateReplay(t, fixture, token, start, remaining, empty, back)
 
 	// A one-stop budget leaves the other eligible visit for replacement.
 	limited := read(post(plan, opt, strings.Replace(journey, "180", "60", 1), 200, media))
@@ -421,5 +420,168 @@ func testPrivateReviewHTTP(t *testing.T) {
 	if strings.Contains(post(edit, opt, change(ordinary.Review.Token, 0, reject), 200, "application/json"), "private_access") {
 		t.Fatal("unexpected private edit")
 	}
+}
 
+func privatePost(t *testing.T, handler http.Handler, path, accept, body string, status int, typ string) string {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+	r.Header.Set("Accept", accept)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	got := w.Header().Get("Content-Type")
+	if w.Code != status || w.Header().Get("Cache-Control") != "no-store" || (typ != "" && got != typ) || (status == 204 && w.Body.Len() != 0 || status >= 400 && (got == privateReviewMedia || strings.Contains(w.Body.String(), "token") || strings.Contains(w.Body.String(), "private_access"))) {
+		t.Fatalf("want %d %s, got %d %s", status, typ, w.Code, got)
+	}
+	return w.Body.String()
+}
+
+func checkPrivateReplay(t *testing.T, fixture, token string, frames ...string) {
+	t.Helper()
+	for i, frame := range frames {
+		if strings.Count(frame, token) != 1 {
+			t.Fatal("unexpected session token count")
+		}
+		frames[i] = strings.Replace(strings.TrimSpace(frame), token, strings.Repeat("A", 43), 1)
+	}
+	replay := "[\n" + strings.Join(frames, ",\n") + "\n]\n"
+	want, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ReplaceAll(string(want), "\r\n", "\n") != replay {
+		t.Fatal("private review browser replay differs from handler responses")
+	}
+}
+
+// Each longer walk retraces the shorter one on the same synthetic service way.
+func (visitRoad) PedestrianPath(_ context.Context, from, to planner.Point) (planner.PedestrianPath, error) {
+	shape := []planner.Point{visitAt, {Latitude: 57.00005, Longitude: visitAt.Longitude}, {Latitude: 57.00010, Longitude: visitAt.Longitude}, {Latitude: 57.00015, Longitude: visitAt.Longitude}}
+	target := to
+	if to == visitAt {
+		target = from
+	}
+	shape = shape[:slices.Index(shape, target)+1]
+	if to == visitAt {
+		slices.Reverse(shape)
+	}
+	return planner.PedestrianPath{RequestedFrom: from, RequestedTo: to, Edges: []planner.Edge{{WayID: 9, Shape: shape}}}, nil
+}
+
+func (visitRoad) PedestrianWays(_ context.Context, load planner.AccessLoad, _ []int64) (planner.PedestrianWayBatch, error) {
+	return planner.PedestrianWayBatch{Load: load, Ways: map[int64]osmpbf.Way{9: {ID: 9, Tags: map[string]string{"highway": "service"}}}}, nil
+}
+
+func (visitRoad) WalkingDistances(_ context.Context, _ planner.AccessLoad, spans []planner.WalkSpan) ([]float64, error) {
+	return []float64{6, 6, 6}[:len(spans)], nil
+}
+
+func visitTerrain(_ context.Context, site planner.GroundSite, spans []planner.WalkSpan) (planner.WalkTerrain, error) {
+	e := planner.WalkTerrain{Site: site, Drivable: true, Connected: true, AreasClear: true, Structures: planner.StructuresClear, Barriers: planner.BarriersClear, KnownSurface: true, CompleteProfile: true}
+	for _, span := range spans {
+		grade := &planner.GroundGrade{Load: site.Load, Span: span, Source: "synthetic visit", StartMetres: new(float64), EndMetres: new(float64)}
+		e.Samples = append(e.Samples, planner.WalkSample{Span: span, Ground: grade, Surface: "paved"})
+	}
+	return e, nil
+}
+
+func visitTimings(context.Context, corridor.Zone, planner.StoppingPosition, planner.StoppingRoad, planner.AccessClass) (planner.StopComponents, error) {
+	return planner.StopComponents{Slowdown: time.Second, Rejoin: time.Second, Buffer: time.Second, ParkAndWalk: &planner.WalkComponents{ExitAndLock: time.Second, UnlockAndEnter: time.Second}}, nil
+}
+
+func TestPrivateGroupHTTP(t *testing.T) {
+	const plan = "/recommendations"
+	const opt = editAccept + ", " + walkDistanceMedia + ", " + privateVisitsMedia + ", " + privateReviewMedia
+	const journey = `{"origin":{"latitude":57,"longitude":11},"destination":{"latitude":57,"longitude":11.004},"additional_time_seconds":300}`
+	var stale bool
+	handler := visitHandler(t, visitRoad{zoneCopy: zoneCopy{held: true}, grouped: true, stale: &stale}, true, time.Minute)
+	plain := privatePost(t, handler, plan, editAccept+", "+privateVisitsMedia, journey, 200, privateVisitsMedia)
+	if !strings.Contains(plain, `"additionalZones":[8,9]`) || strings.Contains(plain, "review") {
+		t.Fatal("expected read-only group")
+	}
+	start := privatePost(t, handler, plan, opt, journey, 200, privateReviewMedia)
+	type response struct {
+		Review    wireReview
+		RouteInfo []struct{ Map recommendationMap }
+		Routes    [][]privateVisit
+	}
+	var token string
+	read := func(frame string, rev int, removed int32, additional ...int32) recommendationMap {
+		t.Helper()
+		var out response
+		if err := json.Unmarshal([]byte(frame), &out); err != nil {
+			t.Fatal(err)
+		}
+		if rev == 0 {
+			token = out.Review.Token
+		}
+		want := wireReview{Token: token, Revision: rev, Routes: []bool{true}, Removed: removed, CanUndo: removed != 0}
+		if len(token) != 43 || !reflect.DeepEqual(out.Review, want) || len(out.RouteInfo) != 1 || len(out.Routes) != 1 || len(out.Routes[0]) != 1 {
+			t.Fatal("unexpected group review", rev)
+		}
+		m := out.RouteInfo[0].Map
+		if m.PrivateAccess == nil || len(m.PrivateAccess.Warnings) != 1 || len(m.PrivateAccess.Visits) != 1 || len(m.Zones) != 1+len(additional) {
+			t.Fatal("missing group proof", rev)
+		}
+		visit := m.PrivateAccess.Visits[0]
+		if visit.Mark == nil || *visit.Mark != 0 || visit.Leg != 0 || visit.Vertex != 2 {
+			t.Fatal("wrong warned visit", rev)
+		}
+		for _, v := range []privateVisit{visit, out.Routes[0][0]} {
+			if v.Zone != 7 || !slices.Equal(v.AdditionalZones, additional) {
+				t.Fatal("wrong capture order", rev)
+			}
+		}
+		for i, id := range append([]int32{7}, additional...) {
+			z := m.Zones[i]
+			if z.ID != id || z.Walk == nil || z.Walk.OutboundMetres <= 0 || z.Walk.ReturnMetres != z.Walk.OutboundMetres {
+				t.Fatal("missing measured walk", id)
+			}
+		}
+		return m
+	}
+	initial := read(start, 0, 0, 8, 9)
+	edit := func(accept string, rev int, action string, status int) string {
+		t.Helper()
+		body := fmt.Sprintf(`{"token":"%s","revision":%d,"route":0,%s}`, token, rev, action)
+		typ := ""
+		if status < 400 {
+			typ = privateReviewMedia
+		}
+		return privatePost(t, handler, plan+"/review", accept, body, status, typ)
+	}
+	const reject = `"action":"reject","zone":8`
+	const verify = `"action":"verify"`
+	edit(editAccept, 0, reject, 400)
+	remaining := edit(opt, 0, reject, 200)
+	short := read(remaining, 1, 8, 9)
+	if !reflect.DeepEqual(short.Legs, initial.Legs) || !reflect.DeepEqual(short.PrivateAccess.Warnings, initial.PrivateAccess.Warnings) || !reflect.DeepEqual(short.Zones, []recommendationZone{initial.Zones[0], initial.Zones[2]}) {
+		t.Fatal("retained members or warning changed")
+	}
+	edit(opt, 1, verify, 204)
+	back := edit(opt, 1, `"action":"undo"`, 200)
+	if !reflect.DeepEqual(initial, read(back, 2, 0, 8, 9)) {
+		t.Fatal("undo changed map")
+	}
+	edit(opt, 1, verify, 409)
+	stale = true
+	edit(opt, 2, verify, 410)
+	stale = false
+	edit(opt, 2, verify, 204)
+	checkPrivateReplay(t, "../../../web/src/testdata/private-group.json", token, start, remaining, back)
+	withoutDistance := strings.Replace(opt, walkDistanceMedia, walkDistanceMedia+";q=0", 1)
+	if strings.Contains(privatePost(t, handler, plan, withoutDistance, journey, 200, privateVisitsMedia), "review") {
+		t.Fatal("unexpected token without measured walks")
+	}
+	edit(withoutDistance, 2, reject, 400)
+	edit(withoutDistance, 2, verify, 400)
+	// Even a singleton can Undo back to the original shared visit.
+	read(edit(opt, 2, reject, 200), 3, 8, 9)
+	one := read(edit(opt, 3, `"action":"reject","zone":9`, 200), 4, 9)
+	if !reflect.DeepEqual(one.Zones, initial.Zones[:1]) {
+		t.Fatal("last member changed")
+	}
+	edit(withoutDistance, 4, `"action":"undo"`, 400)
+	read(edit(opt, 4, `"action":"undo"`, 200), 5, 0, 9)
+	edit(opt, 5, verify, 204)
 }

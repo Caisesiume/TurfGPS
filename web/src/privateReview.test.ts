@@ -99,7 +99,7 @@ test('negotiates distinct read-only and editable initial private reports', async
   expect(() => initial(readOnly)).toThrow()
 })
 
-test('only proved nonempty singletons start private review', () => {
+test('empty, unproved or walkless grouped selections cannot start private review', () => {
   const grouped = payload([7, 8])
   grouped.routes = [[Object.assign(grouped.routes[0]![0]!, { additionalZones: [8] })]]
   const map = grouped.routeInfo[0]!.map
@@ -189,4 +189,114 @@ test('mixed replacement retains exact warning and unaffected visit proofs', asyn
     respond(bad)
     await expect(editReview(report, 0, action, signal)).rejects.toThrow()
   }
+})
+
+function grouped(ids: number[], revision = 0, removed = 0, suggested = 0) {
+  const body = payload([7, 8], revision, removed, suggested)
+  const map = body.routeInfo[0]!.map
+  const stop = point(2)
+  const members = { zone: ids[0]!, ...(ids.length > 1 ? { additionalZones: ids.slice(1) } : {}) }
+  Object.assign(body.routes[0]![0]!, members, { notices: ['Check parking'] })
+  Object.assign(map.private_access.visits[0]!, members)
+  const zones = ids.map(id => {
+    const distance = id - 5
+    const outbound = Array.from({ length: distance + 1 }, (_, i) => point(2 + i))
+    return { id, name: 'Walk ' + id, stop, ...outbound.at(-1)!,
+      walk: { outbound, return: [...outbound].reverse(), outbound_metres: distance, return_metres: distance } }
+  })
+  map.zones.splice(0, 1, ...zones)
+  return { body, map, zones }
+}
+
+test.each([7, 9, 11])('rejects member %i and restores the exact checked group on Undo', async zone => {
+  const ids = [7, 9, 11]
+  const report = initial(grouped(ids).body)
+  const remaining = grouped(ids.filter(id => id !== zone), 1, zone)
+  const post = respond(remaining.body)
+  const next = await editReview(report, 0, { ...reject, zone }, signal)
+  checkHeaders(post)
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toMatchObject({ action: 'reject', zone })
+  expect(next).toMatchObject(remaining.body)
+  const snapshot = { report, route: 0 }
+  const drift = grouped(ids, 2)
+  drift.zones.find(z => z.id === zone)!.name += ' changed'
+  respond(drift.body)
+  await expect(editReview(next, 0, undo, signal, snapshot)).rejects.toBeInstanceOf(ReviewUnavailableError)
+  const restored = grouped(ids, 2)
+  respond(restored.body)
+  expect(await editReview(next, 0, undo, signal, snapshot)).toMatchObject(restored.body)
+})
+
+test('editable groups require matching ordered proof and a priced prefix walk for every member', () => {
+  const ids = [7, 9, 11]
+  const wrong = grouped(ids)
+  Object.assign(wrong.map.private_access.visits[0]!, { additionalZones: [11, 9] })
+  const unpriced = grouped(ids)
+  Object.assign(unpriced.zones[1]!.walk, { outbound_metres: undefined, return_metres: undefined })
+  const fork = grouped(ids)
+  fork.zones[2]!.walk.outbound[1]!.longitude++
+  for (const bad of [wrong, unpriced, fork]) expect(() => initial(bad.body)).toThrow()
+})
+
+test('rejects forged retained walks, proof, notices and replacement groupings', async () => {
+  const report = initial(grouped([7, 9, 11]).body)
+  const next = () => grouped([7, 11], 1, 9)
+  const moved = next()
+  moved.map.private_access.visits[0]!.vertex = 4
+  const notice = next()
+  notice.body.routes[0]![0]!.notices = []
+  const changed = next()
+  Object.assign(changed.zones[1]!.walk, { outbound_metres: 20, return_metres: 20 })
+  const unpriced = next()
+  Object.assign(unpriced.zones[1]!.walk, { outbound_metres: undefined, return_metres: undefined })
+  const missing = next()
+  Object.assign(missing.map.private_access.visits[0]!, { additionalZones: undefined })
+  for (const bad of [moved, notice, changed, missing, unpriced, grouped([7, 10, 11], 1, 9, 10),
+    grouped([6, 7, 11], 1, 9, 6), grouped([7, 11, 12], 1, 9, 12)]) {
+    respond(bad.body)
+    await expect(editReview(report, 0, { ...reject, zone: 9 }, signal)).rejects.toBeInstanceOf(ReviewUnavailableError)
+  }
+})
+
+test('shortening to one member preserves its exact walk and Undo restores the previous revision', async () => {
+  const report = initial(grouped([7, 9, 11]).body)
+  respond(grouped([9, 11], 1, 7).body)
+  const pair = await editReview(report, 0, reject, signal)
+  const action = { ...reject, zone: 9 }
+  const drift = grouped([11], 2, 9)
+  drift.zones[0]!.walk.outbound[1]!.longitude++
+  respond(drift.body)
+  await expect(editReview(pair, 0, action, signal)).rejects.toBeInstanceOf(ReviewUnavailableError)
+  const single = grouped([11], 2, 9)
+  respond(single.body)
+  const next = await editReview(pair, 0, action, signal)
+  expect(next.routes).toEqual(single.body.routes)
+  const restored = grouped([9, 11], 3)
+  respond(restored.body)
+  const result = await editReview(next, 0, undo, signal, { report: pair, route: 0 })
+  expect(result).toMatchObject(restored.body)
+  const post = respond({})
+  post.mockResolvedValueOnce(new Response(null, { status: 204, headers: { 'Content-Type': media } }))
+  await verifyPrivateReview(result, signal)
+  expect(JSON.parse(String(post.mock.calls[0]![1].body))).toMatchObject({ action: 'verify', revision: 3 })
+})
+
+test('a separate replacement can leave a private group intact but cannot split its visit', async () => {
+  const report = initial(grouped([7, 9]).body)
+  const action = { ...reject, zone: 8 }
+  const replacement = grouped([7, 9], 1, 8, 10)
+  const other = payload([10])
+  replacement.body.routes[0]![1] = other.routes[0]![0]!
+  replacement.map.zones[2] = other.routeInfo[0]!.map.zones[0]!
+  replacement.map.private_access.visits[1] = other.routeInfo[0]!.map.private_access.visits[0]!
+  respond(replacement.body)
+  expect(await editReview(report, 0, action, signal)).toMatchObject(replacement.body)
+
+  // Both singleton proofs are valid at different occurrences of the same point.
+  const split = grouped([7, 9], 1, 8)
+  split.map.zones.pop()
+  split.body.routes = [[7, 9].map(zone => ({ zone, notices: [] }))]
+  split.map.private_access.visits = [7, 9].map((zone, i) => ({ zone, leg: 0, vertex: 2 + i * 2, mark: 0 }))
+  respond(split.body)
+  await expect(editReview(report, 0, action, signal)).rejects.toBeInstanceOf(ReviewUnavailableError)
 })

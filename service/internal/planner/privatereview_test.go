@@ -64,7 +64,7 @@ func checkPrivateEdit(t *testing.T, z *ZoneReview, a PresentedAlternative, err e
 	t.Helper()
 	visits, ok := a.PrivateVisits()
 	zones, mapErr := a.MapZones()
-	if err != nil || !z.IsPrivate() || !ok || visits == nil || !slices.Equal(visits, want) || mapErr != nil || len(zones) != len(want) || !a.Journey.sameCheckedDrive(z.index.terms.drive.route) || a.JourneyUpper != nil || NewPrivateZoneReview(a) != nil {
+	if err != nil || !z.IsPrivate() || !ok || visits == nil || !slices.Equal(visits, want) || mapErr != nil || len(zones) != len(z.selected.ids) || !a.Journey.sameCheckedDrive(z.index.terms.drive.route) || a.JourneyUpper != nil || NewPrivateZoneReview(a) != nil {
 		t.Fatalf("edit: %v, visits %v (%v), zones %v (%v)", err, visits, ok, zones, mapErr)
 	}
 	if proposal, err := z.ReserveProposal(t.Context()); proposal != nil || err != nil || z.RequiresReserveMedia(true) {
@@ -152,7 +152,7 @@ func TestPrivateReviewStale(t *testing.T) {
 func TestPrivateReviewUnsupported(t *testing.T) {
 	clean, _ := zoneReviewOffer(t)
 	if NewPrivateZoneReview(clean) != nil || NewPrivateZoneReview(mixedVisitReport(t, 0)) != nil || NewPrivateZoneReview(privateVisitReport(t)) != nil {
-		t.Fatal("clean, grouped or unindexed review")
+		t.Fatal("clean, unbound or unindexed review")
 	}
 	for name, change := range map[string]func(*PresentedAlternative){
 		"warning":       func(a *PresentedAlternative) { a.Base.Legs[0].Marked = nil },
@@ -224,8 +224,7 @@ func TestPrivateReviewIndexIdentity(t *testing.T) {
 	}
 }
 
-// The evaluated group stays read-only. Its independently priced fallback
-// can be reviewed as a singleton, including a swap at the same vertex.
+// An independent singleton fallback can swap at the vacated vertex.
 func TestPrivateReviewWalkFallback(t *testing.T) {
 	b, checks := prefixFixture(t, "")
 	b.road.resolve = fixtureDrive
@@ -237,8 +236,8 @@ func TestPrivateReviewWalkFallback(t *testing.T) {
 	j.Legs = []Leg{{Shape: shape, Edges: []Edge{{WayID: way, Shape: shape}}, Duration: time.Minute, Warned: true, Marked: []Marked{{Kind: "way", OSMType: "w", OSMID: way, To: 2}}}}
 	j.ordinary = &warnedDrive{load: b.load, route: selectionCopy(*j)}
 	grouped := prefixReviewOffer(t, b, checks)
-	if _, ok := grouped.PrivateVisits(); !ok || grouped.review.terms != nil || NewPrivateZoneReview(grouped) != nil {
-		t.Fatal("expected read-only group")
+	if _, ok := grouped.PrivateVisits(); !ok || NewPrivateZoneReview(grouped) == nil {
+		t.Fatal("expected editable group")
 	}
 	s, ok := grouped.review.priced(1)
 	if !ok {
@@ -264,5 +263,131 @@ func TestPrivateReviewWalkFallback(t *testing.T) {
 	a.review.candidates[1].candidate.estimate.stop.path.site.Load.ID++
 	if restored, _, err := next.Undo(t.Context()); restored != nil || err != ErrReviewStale {
 		t.Fatal("stale walk", err)
+	}
+}
+
+func privateGroupOffer(t *testing.T, warned int) PresentedAlternative {
+	t.Helper()
+	b, checks := threeMemberPrefix(t)
+	mixedVisitRoad(b, warned)
+	return prefixReviewOffer(t, b, checks)
+}
+
+func TestPrivateGroupReview(t *testing.T) {
+	for warned := range 2 {
+		a := privateGroupOffer(t, warned)
+		z := NewPrivateZoneReview(a)
+		if z == nil {
+			t.Fatal("verified group withheld", warned)
+		}
+		want := []PrivateVisit{{0, 1, -1}, {1, 1, -1}}
+		want[warned].Mark = 0
+		for _, id := range []int32{1, 2, 3} {
+			ids := slices.DeleteFunc([]int32{1, 2, 3}, func(i int32) bool { return i == id })
+			next, report, err := z.Reject(t.Context(), id)
+			checkPrivateEdit(t, next, report, err, want...)
+			end, _ := z.index.priced(ids[1])
+			replacement, _ := z.index.priced(4)
+			if !slices.Equal(report.Stops[0].ZoneIDs(), ids) || report.Stops[1].Stop != replacement || report.JourneyTotal != end.Time+takeoverTime(nil, false)+replacement.Time {
+				t.Fatal(report.Stops)
+			}
+			zones, _ := report.MapZones()
+			for i, member := range ids {
+				s, _ := z.index.priced(member)
+				if zones[i].ID != member || zones[i].path != s.path {
+					t.Fatal("lost member walk")
+				}
+			}
+			single, short, err := next.Reject(t.Context(), ids[0])
+			checkPrivateEdit(t, single, short, err, want...)
+			if short.Stops[0].Stop != end || short.JourneyTotal != end.Time+replacement.Time {
+				t.Fatal(short.Stops)
+			}
+			restored, full, err := next.Undo(t.Context())
+			checkPrivateEdit(t, restored, full, err, want[0])
+			if full.JourneyTotal != a.Stops[0].Time || !slices.Equal(full.Stops[0].ZoneIDs(), a.Stops[0].ZoneIDs()) {
+				t.Fatal(full.Stops)
+			}
+		}
+	}
+}
+
+func TestPrivateGroupStale(t *testing.T) {
+	for name, change := range map[string]func(*reviewIndex){
+		"outgoing target": func(r *reviewIndex) { r.base.planner.zones.(*promotionCopy).sets[0][1].Name += " moved" },
+		"later member":    func(r *reviewIndex) { r.base.planner.zones.(*promotionCopy).sets[0][2].Latitude++ },
+		"publication":     func(r *reviewIndex) { r.base.load.ID++ },
+		"price":           func(r *reviewIndex) { d := r.candidates[3]; d.candidate.estimate.stop.Time++; r.candidates[3] = d },
+		"walk proof":      func(r *reviewIndex) { d := r.candidates[2]; d.prefix = nil; r.candidates[2] = d },
+		"walk replay": func(r *reviewIndex) {
+			r.candidates[3].prefix.checks.Excluded = func(context.Context, corridor.Zone, StoppingPosition) (bool, error) { return true, nil }
+		},
+		"ceiling": func(r *reviewIndex) { r.terms.budget.ceiling.SetInt64(int64(r.terms.original[0].Time) - 1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := privateGroupOffer(t, 0)
+			z := NewPrivateZoneReview(a)
+			if z == nil {
+				t.Fatal("missing review")
+			}
+			change(z.index)
+			if next, report, err := z.Reject(t.Context(), 2); err != ErrReviewStale || next != nil || len(report.Stops) != 0 {
+				t.Fatal(next, err)
+			}
+		})
+	}
+}
+
+func TestPrivateGroupEditedProof(t *testing.T) {
+	for name, change := range map[string]func(*Stop){
+		"price":         func(s *Stop) { s.Time++ },
+		"path":          func(s *Stop) { s.additional.paths[1] = new(*s.additional.paths[1]) },
+		"missing paths": func(s *Stop) { s.additional.paths = nil },
+		"member":        func(s *Stop) { s.additional.ids[0] = 2 },
+		"copy":          func(s *Stop) { s.additional = new(*s.additional) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := privateGroupOffer(t, 1)
+			z := NewPrivateZoneReview(a)
+			next, report, err := z.Reject(t.Context(), 2)
+			checkPrivateEdit(t, next, report, err, PrivateVisit{0, 1, -1}, PrivateVisit{1, 1, 0})
+			change(&report.Stops[0].Stop)
+			if _, ok := report.PrivateVisits(); ok {
+				t.Fatal("accepted altered group")
+			}
+		})
+	}
+}
+
+func TestPrivateGroupReplacementBoundary(t *testing.T) {
+	b, checks := threeMemberPrefix(t)
+	mixedVisitRoad(b, 0)
+	other := b.road.Zones[0]
+	other.ID = 5
+	b.road.Zones = append(b.road.Zones, other)
+	a := prefixReviewOffer(t, b, checks)
+	z := NewPrivateZoneReview(a)
+	if z == nil || !slices.Equal(a.Stops[0].ZoneIDs(), []int32{1, 2, 3}) {
+		t.Fatal("missing group")
+	}
+	if _, ok := z.index.terms.options[5]; !ok {
+		t.Fatal("missing independent same-visit option")
+	}
+	if got, err := a.CheckReviewAccess(t.Context(), 2, 5, ReviewReplacement); err != nil || got != OfferWithheld {
+		t.Fatal("offered replacement at retained visit", got, err)
+	}
+	replacement, _ := z.index.priced(4)
+	ceiling := a.Stops[0].Time - takeoverTime(nil, false) + replacement.Time
+	for _, delta := range []time.Duration{0, -1} {
+		z.index.terms.budget.ceiling.SetInt64(int64(ceiling + delta))
+		next, report, err := z.Reject(t.Context(), 2)
+		want := []PrivateVisit{{0, 1, 0}}
+		if delta == 0 {
+			want = append(want, PrivateVisit{1, 1, -1})
+		}
+		checkPrivateEdit(t, next, report, err, want...)
+		if !slices.Equal(report.Stops[0].ZoneIDs(), []int32{1, 3}) || report.JourneyTotal > ceiling+delta {
+			t.Fatal(report.Stops)
+		}
 	}
 }

@@ -313,8 +313,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
             details={details} pending={!!pending} unavailable={session.unavailable}
             verify={report.review ? session.verify : undefined}
             update={report.review && <ReviewUpdate session={session} />}
-            onReject={editable && visits.every(visit => visit.zones.length === 1)
-              ? zone => edit({ action: 'reject', zone }) : undefined}>
+            onReject={editable ? zone => edit({ action: 'reject', zone }) : undefined}>
             <section aria-label="Route details" className="space-y-1 py-2 text-sm wrap-anywhere">
               {range ? <ReserveRange range={range} /> : (
                 <p><strong>Extra time · {addedTime(info.additionalTimeSeconds)}</strong> · {info.stretch ? 'Over time limit' : 'Within time limit'}</p>

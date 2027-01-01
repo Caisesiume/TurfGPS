@@ -4,6 +4,7 @@ import LiveJourney from './LiveJourney'
 import { apiBaseUrl } from './api'
 import verifiedReport from './testdata/private-visits.json?raw'
 import privateRevisions from './testdata/private-review.json?raw'
+import groupRevisions from './testdata/private-group.json?raw'
 
 afterEach(() => {
   cleanup()
@@ -66,6 +67,34 @@ function request(post: ReturnType<typeof setup>, index: number, path: string) {
   expect(init.method).toBe('POST')
   return JSON.parse(String(init.body))
 }
+
+test('one shared car stop retains its notice through a middle rejection, Undo and final server verification', async () => {
+  const post = setup(true)
+  const media = 'application/vnd.turfgps.private-review+json'
+  for (const body of JSON.parse(groupRevisions)) {
+    post.mockResolvedValueOnce(Response.json(body, { headers: { 'Content-Type': media } }))
+  }
+  post.mockResolvedValueOnce(new Response(null, { status: 204, headers: { 'Content-Type': media } }))
+  click(plan)
+  await screen.findByText('Requires private road')
+  click(/Suggest another instead of MiddlePark/)
+  await screen.findByText(/No replacement fits/)
+  expect(request(post, 1, '/recommendations/review')).toEqual({ token, revision: 0, route: 0, action: 'reject', zone: 8 })
+  expect(screen.queryByRole('button', { name: /Suggest another.*MiddlePark/ })).toBeNull()
+  button(/NearPark at stop 1 \(1 of 2\)/)
+  button(/FarPark at stop 1 \(2 of 2\)/)
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  click(/Undo/)
+  await screen.findByText('Zone restored.')
+  button(/MiddlePark at stop 1 \(2 of 3\)/)
+  click('Use this route')
+  click(/I confirm taking/)
+  await screen.findByText('Route confirmed')
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  screen.getByText('NearPark, MiddlePark, FarPark')
+  expect(screen.queryByRole('button', { name: /Suggest another|Undo/ })).toBeNull()
+  expect(request(post, 3, '/recommendations/review')).toEqual({ token, revision: 2, route: 0, action: 'verify' })
+})
 
 test('replays the HTTP review through the last rejection and Undo without losing the route warning', async () => {
   const post = setup('mixed')
