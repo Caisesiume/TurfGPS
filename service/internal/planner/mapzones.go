@@ -39,7 +39,19 @@ func (t WalkTrace) mapPath(site GroundSite) *checkedWalkPath {
 
 func (z MapZone) matchesPath() bool {
 	p := z.path
-	return p != nil && p.site.ZoneID == z.ID && p.site.Stop.At == z.Stop && p.site.Target == z.Point
+	if p == nil || p.site.ZoneID != z.ID || p.site.Stop.At != z.Stop || p.site.Target != z.Point {
+		return false
+	}
+	n := len(p.outbound)
+	if n < 2 || len(p.back) != n || p.outbound[0] != z.Stop || p.outbound[n-1] != z.Point {
+		return false
+	}
+	for i, point := range p.outbound {
+		if !validPoint(point) || point != p.back[n-1-i] {
+			return false
+		}
+	}
+	return true
 }
 
 // OutboundMetres reports the priced car-to-zone distance for this checked
@@ -124,10 +136,10 @@ func (a PresentedAlternative) MapZones() ([]MapZone, error) {
 			if id <= 0 || seen[id] || z.ID != id || strings.TrimSpace(z.Name) == "" || !validPoint(z.Point) || z.Stop != s.At || !validPoint(z.Stop) {
 				return nil, errors.New("invalid or ambiguous map zone")
 			}
-			if len(ids) == 1 && s.access == AccessParkAndWalk {
-				z.path = s.path
-			} else if s.access == AccessParkAndWalk && s.additional != nil && len(s.additional.paths) == len(ids) {
-				z.path = s.additional.paths[i]
+			if s.access == AccessParkAndWalk || s.walk.RoundTrip > 0 {
+				if !z.bindWalk(s.Stop, i, len(ids), a.review) {
+					return nil, errors.New("missing or mismatched walking path")
+				}
 			}
 			if s.ReserveUpperBound != 0 || s.Time != z.facts.stopTime {
 				z.facts = zoneFacts{}
@@ -137,4 +149,29 @@ func (a PresentedAlternative) MapZones() ([]MapZone, error) {
 		}
 	}
 	return out, nil
+}
+
+func (z *MapZone) bindWalk(s Stop, i, count int, review *reviewIndex) bool {
+	switch {
+	case count == 1:
+		z.path = s.path
+	case len(s.additional.paths) == count:
+		z.path = s.additional.paths[i]
+	default:
+		// Only the explicit between-zone validator builds chains without
+		// prefix paths or marginals. Its independent walks can start at
+		// different cars and must never be drawn as the shared trip.
+		if review == nil || s.additional.paths != nil || s.additional.marginals != nil {
+			return false
+		}
+		d := review.candidates[z.ID]
+		member := d.candidate.estimate.stop
+		if d.prefix != nil || (i == 0 && (s.path != member.path || s.At != member.At)) {
+			return false
+		}
+		individual := *z
+		individual.Stop, individual.path = member.At, member.path
+		return individual.matchesPath()
+	}
+	return z.matchesPath()
 }

@@ -121,7 +121,7 @@ func TestMapWalkBelongsToSelectedVisit(t *testing.T) {
 	target := Point{Latitude: 58, Longitude: 12}
 	zones := promotedZones{
 		1: {ID: 1, Name: "One", Point: target},
-		2: {ID: 2, Name: "Two", Point: home},
+		2: {ID: 2, Name: "Two", Point: target},
 	}
 	visit := func(s Stop) PresentedAlternative {
 		return PresentedAlternative{Stops: []PresentedStop{{Stop: s, mapZones: zones.forStop(s)}}}
@@ -149,31 +149,62 @@ func TestMapWalkBelongsToSelectedVisit(t *testing.T) {
 			t.Fatal(out, back)
 		}
 	}
-	missing, direct, shared, moved, changed := first, first, first, first, first
-	missing.path = nil
+	direct := first
 	direct.access = AccessDirectRoad
-	shared.additional = &walkCaptures{ids: []int32{2}}
-	moved.At = other
-	changed.Zone = 2
-	for _, s := range []Stop{missing, direct, shared, moved, changed} {
-		got, err := visit(s).MapZones()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, z := range got {
-			if out, back := z.Walk(); out != nil || back != nil {
-				t.Fatal(s, out, back)
-			}
-		}
-	}
-	z := zones[1]
-	z.Point = other
-	zones[1] = z
-	got, err := visit(first).MapZones()
-	if err != nil {
-		t.Fatal(err)
+	got, err := visit(direct).MapZones()
+	if err != nil || len(got) != 1 {
+		t.Fatal(got, err)
 	}
 	if out, back := got[0].Walk(); out != nil || back != nil {
 		t.Fatal(out, back)
 	}
+
+	reject := func(reason string, a PresentedAlternative) {
+		t.Helper()
+		if got, err := a.MapZones(); err == nil || got != nil {
+			t.Errorf("%s: returned %d zones, err %v", reason, len(got), err)
+		}
+	}
+	missing, shared, moved, changed := first, first, first, first
+	missing.path = nil
+	shared.additional = &walkCaptures{ids: []int32{2}}
+	moved.At = other
+	changed.Zone = 2
+	reject("missing path", visit(missing))
+	reject("missing shared paths", visit(shared))
+	reject("moved car", visit(moved))
+	reject("changed zone", visit(changed))
+
+	for reason, corrupt := range map[string]func(*checkedWalkPath){
+		"invalid coordinate": func(p *checkedWalkPath) { p.outbound[1].Latitude = 91; p.back[1] = p.outbound[1] },
+		"divergent return":   func(p *checkedWalkPath) { p.back[1] = other },
+		"missing outbound":   func(p *checkedWalkPath) { p.outbound = nil },
+		"short return":       func(p *checkedWalkPath) { p.back = p.back[:1] },
+		"outbound start":     func(p *checkedWalkPath) { p.outbound[0] = other },
+		"outbound end":       func(p *checkedWalkPath) { p.outbound[2] = other },
+		"return start":       func(p *checkedWalkPath) { p.back[0] = other },
+		"return end":         func(p *checkedWalkPath) { p.back[2] = other },
+	} {
+		s := makeStop(home)
+		corrupt(s.path)
+		reject(reason, visit(s))
+	}
+
+	shared.additional.marginals = []time.Duration{0, 0}
+	shared.additional.paths = []*checkedWalkPath{first.path, nil}
+	reject("missing second prefix", visit(shared))
+	shared.additional.paths[1] = second.path
+	reject("wrong second prefix", visit(shared))
+
+	reserve := missing
+	reserve.access = AccessUncertain
+	reserve.walk.RoundTrip = time.Second
+	a := visit(reserve)
+	a.Stops[0].ReserveUpperBound = time.Minute
+	reject("missing reserve walk", a)
+
+	z := zones[1]
+	z.Point = other
+	zones[1] = z
+	reject("moved target", visit(first))
 }
