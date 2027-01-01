@@ -1,4 +1,5 @@
-package main
+// Package parkingexportcmd publishes offline parking evidence.
+package parkingexportcmd
 
 import (
 	"crypto/sha256"
@@ -14,13 +15,6 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/parkingexport"
 )
 
-func main() {
-	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "parking-export:", err)
-		os.Exit(1)
-	}
-}
-
 func pin(s string) (p [32]byte, ok bool) {
 	if len(s) != hex.EncodedLen(len(p)) {
 		return p, false
@@ -29,7 +23,7 @@ func pin(s string) (p [32]byte, ok bool) {
 	return p, err == nil && hex.EncodeToString(p[:]) == s
 }
 
-func run(args []string) error {
+func Run(args []string) error {
 	var v parkingexport.Version
 	f := flag.NewFlagSet("parking-export", flag.ContinueOnError)
 	// Flag errors can echo arguments, including private paths.

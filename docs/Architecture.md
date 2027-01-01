@@ -1314,7 +1314,7 @@ or extra rows, ambiguity or disagreement with the checked graph.
 only with inputs and SHA-256 pins obtained through separate channels.
 
 ```sh
-go run ./cmd/parking-export -load "$LOAD_ID" -extract "$EXTRACT_SHA256" \
+go run ./cmd/turfgps parking-export -load "$LOAD_ID" -extract "$EXTRACT_SHA256" \
   -profile "$PROFILE" -tiles "$TILE_VERSION" -partition "$PARTITION" \
   -engine engine.tsv -engine-sha256 "$ENGINE_PIN" \
   -review decisions.tsv -review-sha256 "$DECISIONS_PIN" -out "$NEW_DIRECTORY"

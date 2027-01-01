@@ -21,6 +21,7 @@ import (
 
 	"github.com/Caisesiume/TurfGPS/service/cmd/coverage-preflight"
 	"github.com/Caisesiume/TurfGPS/service/cmd/obstacle-inventory"
+	"github.com/Caisesiume/TurfGPS/service/cmd/parking-export"
 	"github.com/Caisesiume/TurfGPS/service/internal/accessstore"
 	"github.com/Caisesiume/TurfGPS/service/internal/config"
 	"github.com/Caisesiume/TurfGPS/service/internal/httpapi"
@@ -154,6 +155,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "obstacle-inventory" {
 		if err := obstacleinventory.Run(os.Args[2:], os.Stdout); err != nil {
 			slog.Error("writing obstacle inventory", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "parking-export" {
+		if err := parkingexportcmd.Run(os.Args[2:]); err != nil {
+			slog.Error("exporting parking evidence", "error", err)
 			os.Exit(1)
 		}
 		return

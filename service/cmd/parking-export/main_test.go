@@ -1,4 +1,4 @@
-package main
+package parkingexportcmd
 
 import (
 	"crypto/sha256"
@@ -42,7 +42,7 @@ func value(args []string, flag string) int {
 
 func TestPublication(t *testing.T) {
 	args, out := fixture(t)
-	if err := run(args); err != nil {
+	if err := Run(args); err != nil {
 		t.Fatal(err)
 	}
 	files, err := os.ReadDir(out)
@@ -68,7 +68,7 @@ func TestPublication(t *testing.T) {
 	if err := json.Unmarshal(read("publication.json"), &got); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("manifest mismatch: %v", err)
 	}
-	if err := run(args); err == nil {
+	if err := Run(args); err == nil {
 		t.Fatal("republished over existing target")
 	}
 }
@@ -112,7 +112,7 @@ func TestRefusal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := run(args); err == nil || strings.Contains(err.Error(), "private-") {
+			if err := Run(args); err == nil || strings.Contains(err.Error(), "private-") {
 				t.Fatal("expected redacted failure")
 			}
 			after, err := os.ReadDir(dir)
