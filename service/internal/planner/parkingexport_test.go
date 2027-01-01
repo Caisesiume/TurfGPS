@@ -9,6 +9,24 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/parkingexport"
 )
 
+type parkingFiles struct {
+	parkingexport.Bundle
+	manifest []byte
+}
+
+func testParkingPublication(t *testing.T, v parkingexport.Version, engine, review string, b parkingexport.Bundle) (parkingPublication, parkingFiles) {
+	t.Helper()
+	pins := parkingexport.Pins{
+		Engine: sha256.Sum256([]byte(engine)), ReviewInput: sha256.Sum256([]byte(review)),
+		Turns: sha256.Sum256(b.Turns), Review: sha256.Sum256(b.Review),
+	}
+	data, err := parkingexport.Manifest(v, pins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parkingPublication{v.Partition, pins}, parkingFiles{b, data}
+}
+
 func TestParkingExportRoundTrip(t *testing.T) {
 	// Synthetic only. These independent inputs describe TestParkingArtifactBound.
 	// State 5 is an explicit dead end. States 3 and 4 traverse way 4 in opposite directions.
@@ -23,14 +41,14 @@ func TestParkingExportRoundTrip(t *testing.T) {
 		"entry\t1\t0\t1\t2\t0\t1\t1\tsynthetic-reviewer\tfixture-entry\n" +
 		"exit\t3\t0\t3\t4\t0\t1\t1\tsynthetic-reviewer\tfixture-exit\n"
 	version := parkingexport.Version{Load: 1, Extract: sampleExtract, Profile: "auto", Tiles: "tile-set", Partition: "cuts-A"}
-	publish := func(t *testing.T, v parkingexport.Version, states, decisions string) (parkingPublication, parkingexport.Bundle) {
+	publish := func(t *testing.T, v parkingexport.Version, states, decisions string) (parkingPublication, parkingFiles) {
 		t.Helper()
 		b, err := parkingexport.Compile(v, strings.NewReader(states), strings.NewReader(decisions),
 			sha256.Sum256([]byte(states)), sha256.Sum256([]byte(decisions)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return parkingPublication{v.Partition, sha256.Sum256(b.Review), sha256.Sum256(b.Turns)}, b
+		return testParkingPublication(t, v, states, decisions, b)
 	}
 
 	area := StopFeature{Kind: MappedParking, OSMType: "w", OSMID: 7, Restriction: NoRestrictionRecorded, SiteChecked: true}
@@ -62,14 +80,51 @@ func TestParkingExportRoundTrip(t *testing.T) {
 	stops := []warnedProofStop{{pos, warnedJoin{load: g.load, original: pos, arrival: in, departure: out}}}
 	start := warnedStart{g.load, site, site}
 	base, drives := leg(site), []warnedTraversal{leg(site, in), leg(out)}
-	check := func(m parkingPublication, b parkingexport.Bundle) bool {
-		return g.provesPublishedBound(m, bytes.NewReader(b.Review), bytes.NewReader(b.Turns), start, base, stops, drives)
+	check := func(m parkingPublication, b parkingFiles) bool {
+		return g.provesPublishedBound(m, b.manifest, bytes.NewReader(b.Review), bytes.NewReader(b.Turns), start, base, stops, drives)
 	}
-	manifest, bundle := publish(t, version, engine, review)
-	if !check(manifest, bundle) {
+	trusted, bundle := publish(t, version, engine, review)
+	if !check(trusted, bundle) {
 		t.Fatal("planner refused the synthetic publication")
 	}
 
+	t.Run("verify before reading artifacts", func(t *testing.T) {
+		stale := version
+		stale.Load++
+		data, err := parkingexport.Manifest(stale, trusted.pins)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, manifest := range [][]byte{nil, data} {
+			r, turns := bytes.NewReader(bundle.Review), bytes.NewReader(bundle.Turns)
+			if g.provesPublishedBound(trusted, manifest, r, turns, start, base, stops, drives) ||
+				r.Len() != len(bundle.Review) || turns.Len() != len(bundle.Turns) {
+				t.Fatal("used artifacts with missing or stale manifest")
+			}
+		}
+	})
+	t.Run("different engine pin", func(t *testing.T) {
+		other := trusted
+		other.pins.Engine[0] ^= 1
+		if check(other, bundle) {
+			t.Fatal("accepted publication from another engine inventory")
+		}
+	})
+	for _, field := range []string{"fixture-entry", "synthetic-reviewer"} {
+		t.Run("replacement "+field, func(t *testing.T) {
+			changed := strings.Replace(review, field, field+"-other", 1)
+			updated, replacement := publish(t, version, engine, changed)
+			if !bytes.Equal(bundle.Review, replacement.Review) || !bytes.Equal(bundle.Turns, replacement.Turns) {
+				t.Fatal("private review change affected sanitized output")
+			}
+			if bytes.Equal(bundle.manifest, replacement.manifest) || !check(updated, replacement) {
+				t.Fatal("expected a distinct publication valid under its own pins")
+			}
+			if check(trusted, replacement) {
+				t.Fatal("accepted replacement publication under prior pins")
+			}
+		})
+	}
 	t.Run("reversed entry arc", func(t *testing.T) {
 		reversed := strings.Replace(review, "entry\t1\t0\t1\t2", "entry\t1\t0\t2\t1", 1)
 		_, err := parkingexport.Compile(version, strings.NewReader(engine), strings.NewReader(reversed),
@@ -106,7 +161,7 @@ func TestParkingExportRoundTrip(t *testing.T) {
 				target = &changed.Turns
 			}
 			*target = bytes.Replace(*target, []byte("\n"), []byte("\r\n"), 1)
-			if check(manifest, changed) {
+			if check(trusted, changed) {
 				t.Fatal("accepted altered bytes under the original pins")
 			}
 		})

@@ -1333,9 +1333,15 @@ Keep this input private.
 
 The compiler stages `turns.tsv`, `review.tsv` and `publication.json`
 together. The JSON contains the build identity and input and output hashes.
-Convey the approved output pins and partition independently to the consumer.
-The compiler validates structure and consistency. It cannot certify the
-review or detect a source engine omitting an entire legal branch.
+Convey the approved input and output pins and the partition independently
+to the consumer. In particular, changing the private reviewer or source
+can leave both public TSVs unchanged. The offline planner reconstructs the
+canonical manifest from the graph version and the four trusted pins and
+requires an exact byte match, including the final LF. It then verifies
+both TSVs and the graph as before. A matching manifest cannot authenticate
+the publisher, certify the review or detect a source engine omitting an
+entire legal branch.
+
 **Checking the via-way fixture.** The Valhalla job checks a closed
 component of seven synthetic one-way roads in the actual build extract.
 It binds each continuous car route to directed source segments, including

@@ -4,10 +4,8 @@ package parkingexportcmd
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -59,16 +57,14 @@ func Run(args []string) error {
 	if errors.Join(err, engine.Close(), review.Close()) != nil {
 		return errors.New("evidence compilation failed, check version, inputs and pins")
 	}
-	manifest, err := json.Marshal(map[string]any{
-		"load": v.Load, "extract": v.Extract, "profile": v.Profile, "tiles": v.Tiles, "partition": v.Partition,
-		"engine_sha256": *engineHash, "review_input_sha256": *reviewHash,
-		"turns_sha256":  fmt.Sprintf("%x", sha256.Sum256(bundle.Turns)),
-		"review_sha256": fmt.Sprintf("%x", sha256.Sum256(bundle.Review)),
+	manifest, err := parkingexport.Manifest(v, parkingexport.Pins{
+		Engine: ep, ReviewInput: rp,
+		Turns: sha256.Sum256(bundle.Turns), Review: sha256.Sum256(bundle.Review),
 	})
 	if err != nil {
 		return errors.New("cannot encode publication")
 	}
-	return publish(*out, bundle, append(manifest, '\n'))
+	return publish(*out, bundle, manifest)
 }
 
 func publish(out string, b parkingexport.Bundle, manifest []byte) (err error) {
