@@ -121,7 +121,7 @@ test('rejects on selected route, then sends undo for route zero and verifies the
     method: 'POST', signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
     headers: {
       'Content-Type': 'application/json',
-      Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json',
+      Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json, application/vnd.turfgps.zone-facts+json',
     },
     body: JSON.stringify({ token, revision: 0, route: 1, action: 'reject', zone: 2 }),
   })
@@ -357,4 +357,73 @@ test('reject and Undo preserve checked distances for every unchanged zone', asyn
   await expect(editReview(next, 0, undo, signal, { report: start, route: 0 })).rejects.toThrow()
   reply(checked([1, 2], 2, 0, 50))
   await expect(editReview(next, 0, undo, signal, { report: start, route: 0 })).resolves.toMatchObject({ routes: start.routes })
+})
+
+test('shared rejection can change marginal time only and Undo restores all facts', async () => {
+  const facts = { takeoverPoints: 1, pointsPerHour: 0, typeId: 2, additionalTimeSeconds: '1' }
+  function shared(revision: number, values: unknown) {
+    const data = revision === 1 ? body([1], 1, 2) : body([1, 2], revision)
+    if (revision !== 1) {
+      data.routes[0]!.pop()
+      Object.assign(data.routes[0]![0]!, { additionalZones: [2] })
+    }
+    Object.assign(data.routeInfo[0]!.map.zones[0]!, { facts: values })
+    return data
+  }
+  const report = parse(JSON.stringify(shared(0, facts)), 'service', input)
+  for (const changed of [undefined, { ...facts, typeId: undefined }, { ...facts, takeoverPoints: 2 }, { ...facts, pointsPerHour: 1 }]) {
+    reply(shared(1, changed))
+    await expect(editReview(report, 0, reject, signal)).rejects.toThrow()
+  }
+  const updated = { ...facts, additionalTimeSeconds: '1.000000001' }
+  reply(shared(1, updated))
+  const next = await editReview(report, 0, reject, signal)
+  const snapshot = { report, route: 0 }
+  reply(shared(2, updated))
+  await expect(editReview(next, 0, undo, signal, snapshot)).rejects.toThrow()
+  reply(shared(2, facts))
+  expect(await editReview(next, 0, undo, signal, snapshot)).toMatchObject(shared(2, facts))
+})
+
+function pricedFirst<T extends { routeInfo: { map: { zones: object[] } }[] }>(data: T, additionalTimeSeconds = '1') {
+  Object.assign(data.routeInfo[0]!.map.zones[0]!, { facts: { takeoverPoints: 1, pointsPerHour: 0, additionalTimeSeconds } })
+  return data
+}
+
+test('reject preserves the exact marginal time of an unaffected singleton', async () => {
+  const start = parse(JSON.stringify(pricedFirst(body())), 'service', input)
+  reply(pricedFirst(body([1, 3], 1, 2), '999'))
+  await expect(editReview(start, 0, reject, signal)).rejects.toThrow(/plan/i)
+  reply(pricedFirst(body([1, 3], 1, 2)))
+  await expect(editReview(start, 0, reject, signal)).resolves.toMatchObject({ review: { removed: 2 } })
+})
+
+test('accept preserves retained marginal time to the nanosecond', async () => {
+  const start = parse(JSON.stringify(pricedFirst(body())), 'service', input)
+  reply(pricedFirst(offered({ ...proposal, zone: walking })))
+  const pending = await editReview(start, 0, opted, signal)
+  reply(pricedFirst(ranged([1, 8, 3], 2), '1.000000001'))
+  await expect(editReview(pending, 0, accept, signal)).rejects.toThrow(/plan/i)
+  reply(pricedFirst(ranged([1, 8, 3], 2)))
+  await expect(editReview(pending, 0, accept, signal)).resolves.toMatchObject({ review: { revision: 2 } })
+})
+
+test('a suggestion joining a visit can reprice only that visit', async () => {
+  const start = pricedFirst(body([1, 2, 3, 5]))
+  start.routes[0]!.pop()
+  Object.assign(start.routes[0]![2]!, { additionalZones: [5] })
+  const facts = { takeoverPoints: 1, pointsPerHour: 0, additionalTimeSeconds: '1' }
+  Object.assign(start.routeInfo[0]!.map.zones[2]!, { facts })
+  const report = parse(JSON.stringify(start), 'service', input)
+  const next = pricedFirst(body([1, 4, 3, 5], 1, 2, 4), '0.5')
+  next.routes[0] = [{ zone: 1, notices: [notice] }, { zone: 3, notices: [notice] }]
+  Object.assign(next.routes[0][0]!, { additionalZones: [4] })
+  Object.assign(next.routes[0][1]!, { additionalZones: [5] })
+  const retained = next.routeInfo[0]!.map.zones[2]!
+  Object.assign(retained, { facts: { ...facts, additionalTimeSeconds: '0.5' } })
+  reply(next)
+  await expect(editReview(report, 0, reject, signal)).rejects.toThrow(/plan/i)
+  Object.assign(retained, { facts })
+  reply(next)
+  await expect(editReview(report, 0, reject, signal)).resolves.toMatchObject({ review: { suggested: 4 } })
 })

@@ -4,7 +4,8 @@ import useZoneReview from './useZoneReview'
 import { addedTime, ReserveChoice, ReserveRange, ReserveWarning } from './ReserveChoice'
 import RouteMap from './RouteMap'
 import { RouteConfirmation, type VerifiedVisit } from './JourneyReview'
-import type { parse, RouteGeometry } from './StopReview'
+import { attributes } from './attributes'
+import type { MapZone, parse, RouteGeometry } from './StopReview'
 
 type Report = ReturnType<typeof parse>
 type Info = NonNullable<Report['routeInfo']>[number]
@@ -13,6 +14,28 @@ const secondary = 'grid min-h-11 min-w-11 place-items-center rounded-full bg-[#f
 // Intermediate steps retain focus while the panel resets to show the zone.
 // Pin keyboard actions inside that panel without changing short-screen touch scrolling.
 const navigation = 'flex bottom-0 has-[:focus-visible]:sticky bg-white py-1'
+
+function SelectedZoneFacts({ facts }: { facts: MapZone['facts'] }) {
+  if (!facts) return null
+  const { takeoverPoints, pointsPerHour, typeId, additionalTimeSeconds } = facts
+  const attribute = typeId === undefined ? undefined : attributes.get(typeId) ?? 'Type ' + typeId
+  const time = additionalTimeSeconds === undefined ? undefined : addedTime(additionalTimeSeconds)
+  return (
+    <span className="block text-sm font-medium wrap-anywhere tabular-nums">
+      <span aria-hidden="true">
+        {takeoverPoints} pts · {pointsPerHour} pts/h{attribute && ' · ' + attribute}
+          {time && <> · <span className="inline-block max-w-full wrap-anywhere">{time}</span></>}
+      </span>
+      <span className="sr-only">
+        <span>{takeoverPoints} takeover {takeoverPoints === 1 ? 'point' : 'points'}</span>,{' '}
+        <span>{pointsPerHour} {pointsPerHour === 1 ? 'point' : 'points'} per hour</span>
+        {attribute && ', ' + attribute}
+        {additionalTimeSeconds !== undefined && ', additional time ' + additionalTimeSeconds +
+          (additionalTimeSeconds === '1' ? ' second' : ' seconds')}
+      </span>
+    </span>
+  )
+}
 
 function walkDistance(metres: number) {
   if (metres < 1) return '<1 m'
@@ -164,6 +187,12 @@ function revealNotice(panel: HTMLElement, row: HTMLElement, footer: HTMLElement)
   else if (rect.bottom > bottom) panel.scrollTop += rect.bottom - bottom
 }
 
+function revealPrivatePanel(panel: HTMLElement) {
+  panel.scrollTop = 0
+  // On very short screens the map and minimum review height exceed the viewport.
+  panel.scrollIntoView?.({ block: 'nearest' })
+}
+
 function SelectedRoute({ session, geometry, info, editor }: {
   editor?: StopEditor
   session: Session; geometry: RouteGeometry; info: Info
@@ -173,6 +202,8 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const remaining = zones.flatMap((zone, index) => session.kept.has(zone.id) ? [] : [index])
   const focused = !!geometry.private_access && !!remaining.length && active !== undefined && !session.proposal && !session.unavailable
   const zoneId = useId()
+  const privatePanel = useRef<HTMLDivElement>(null)
+  const privateHeading = useRef<HTMLParagraphElement>(null)
   const visitList = useRef<HTMLOListElement>(null)
   const details = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -183,7 +214,15 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const lastSkipped = useRef(false)
 
   function revealVisit() {
-    visitList.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'start' })
+    const row = visitList.current?.querySelector('[aria-current="true"]')
+    row?.scrollIntoView?.({ block: 'nearest' })
+    const title = privateHeading.current
+    const panel = details.current
+    if (!title || !panel) return
+    // A sticky heading can cover the start of the selected visit. On short
+    // screens the heading scrolls with the list and takes priority instead.
+    if (getComputedStyle(title).position !== 'sticky') panel.scrollTop = 0
+    else if (row) panel.scrollTop -= Math.max(0, title.getBoundingClientRect().bottom - row.getBoundingClientRect().top)
   }
 
   function showZoneForKeyboard(event: React.FocusEvent<HTMLDivElement>) {
@@ -222,13 +261,17 @@ function SelectedRoute({ session, geometry, info, editor }: {
   useLayoutEffect(() => {
     const panel = details.current
     if (geometry.private_access) {
+      if (privateHeading.current) privateHeading.current.scrollTop = 0
       const changed = revision !== lastRevision.current || (session.skipped && !lastSkipped.current)
       const offer = panel?.querySelector<HTMLElement>('[data-reserve-offer]')
       if (changed) (offer ?? panel)?.focus({ preventScroll: true })
       // During review the update and Undo travel with the selected visit.
       // Otherwise the offer, verification status or error is above the list.
       if (focused || (active !== undefined && !pending && !error && !session.proposal)) revealVisit()
-      else if (panel && (changed || pending || error || moveFocus.current)) panel.scrollTop = 0
+      else if (panel && (changed || pending || error || moveFocus.current)) {
+        panel.scrollTop = 0
+        if (privatePanel.current) revealPrivatePanel(privatePanel.current)
+      }
       moveFocus.current = false
       lastRevision.current = revision
       lastSkipped.current = session.skipped
@@ -316,6 +359,19 @@ function SelectedRoute({ session, geometry, info, editor }: {
       <p><strong>Extra time · {addedTime(info.additionalTimeSeconds)}</strong> · {info.stretch ? 'Over time limit' : 'Within time limit'}</p>
     )
     const ready = !remaining.length && !session.proposal && !session.unavailable
+    const zoneHeading = (
+      <p ref={privateHeading} id={zoneId} aria-live="polite" aria-atomic="true"
+        className="private-heading text-sm font-semibold wrap-anywhere text-[#006451]">
+        {focused && selected && <>
+          Zone {active + 1} of {zones.length} · {selected.name} · {canKeep ? 'Pending' : 'Kept'}
+          {!visit?.reserve && <SelectedZoneFacts facts={selected.facts} />}
+          {selected.walk && <span className="block">Walk{selected.walk.outbound_metres !== undefined &&
+            ' · ' + walkDistance(selected.walk.outbound_metres) + ' to this zone'}
+            <span aria-hidden="true" className="scroll-cue">Scroll ↓</span>
+          </span>}
+        </>}
+      </p>
+    )
     const visits = access.visits.map(({ zone, leg, vertex, mark }, index): VerifiedVisit => {
       const { first, count, stop } = numbered[index]!
       return {
@@ -333,20 +389,17 @@ function SelectedRoute({ session, geometry, info, editor }: {
           if (index === active) revealVisit()
           else openDetails(index)
         }} />
-        <div className="review-panel mx-auto flex! min-h-0 w-full max-w-xl basis-[50dvh] flex-col overflow-hidden!">
-          <p id={zoneId} aria-live="polite" aria-atomic="true"
-            className="mx-4 max-h-[30%]! shrink-0 overflow-y-auto! text-sm font-semibold wrap-anywhere text-[#006451]">
-            {focused && selected && <>
-              Zone {active + 1} of {zones.length} · {selected.name} · {canKeep ? 'Pending' : 'Kept'}
-              {selected.walk && <span className="block">Walk{selected.walk.outbound_metres !== undefined &&
-                ' · ' + walkDistance(selected.walk.outbound_metres) + ' to this zone'}</span>}
-            </>}
-          </p>
+        <div ref={privatePanel} className="review-panel private-review mx-auto min-h-0 w-full max-w-xl basis-[50dvh] flex-col"
+          onFocusCapture={event => {
+            // The confirmation prompt receives focus even after scrolling to the last stop.
+            if (event.target.closest('[role=group][aria-describedby], [data-use-route]')) revealPrivatePanel(details.current ?? event.currentTarget)
+          }}>
           <RouteConfirmation key={revision} journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}
             details={details} pending={!!pending || !!session.proposal} unavailable={session.unavailable}
             readyTime={ready && <div className="pb-1">{time}</div>}
             zoneReview={remaining.length ? {
               zoneId,
+              heading: zoneHeading,
               member: focused && group ? active - group.first : undefined,
               onOverview: returnToRoute,
               onReview: () => openDetails(active === undefined ? undefined : nextOutstanding(active)),
@@ -398,6 +451,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
                   <h3 ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-tight wrap-anywhere">{selected.name}</h3>
                   {editable && <strong className="text-sm text-slate-600">{session.kept.has(selected.id) ? 'Kept' : 'Pending'}</strong>}
                 </div>
+                {!visit?.reserve && <SelectedZoneFacts facts={selected.facts} />}
               </div>
             ) : (
               <div>
@@ -516,8 +570,8 @@ function RouteSession({ report: initial, onEdit, editor }: Props) {
   const info = report.routeInfo![route]!
   const hasWalk = info.map!.zones.some(zone => zone.walk)
   return (
-    <section aria-label="Route with zones" className={'route-review fixed inset-0 z-50 flex flex-col bg-white text-[#112337] ' +
-      (info.map!.private_access ? 'overflow-hidden' : 'overflow-y-auto')}>
+    <section aria-label="Route with zones" className={'route-review fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337] ' +
+      (info.map!.private_access ? 'private-route' : '')}>
       <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
         <button type="button" autoFocus aria-label={editor?.editing ? 'Cancel placement' : 'Back to edit'} className={secondary} onClick={editor?.editing ? editor.cancel : onEdit}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

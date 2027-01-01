@@ -50,6 +50,7 @@ type ConfirmationProps = {
   readyTime?: React.ReactNode
   zoneReview?: {
     zoneId: string
+    heading: React.ReactNode
     member?: number
     onOverview: () => void
     onReview: () => void
@@ -126,6 +127,7 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
       {verifiedVisits && (
         <section ref={details} aria-label="Stops and route details" tabIndex={0}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#2256dd]">
+          {zoneReview?.heading}
           {readyTime}
           {step !== 'confirmed' && !focused && update}
           {verifiedVisits.length > 0 && <ol ref={visitList} aria-label="Route stops" className="space-y-2">
@@ -204,7 +206,7 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
           </button>
         </div>
       ) : (
-        <button type="button" disabled={pending} autoFocus={step === 'returned'} aria-describedby={warningId} className={primary + ' disabled:opacity-50'} onClick={() => setStep('warning')}>
+        <button type="button" disabled={pending} data-use-route autoFocus={step === 'returned'} aria-describedby={warningId} className={primary + ' disabled:opacity-50'} onClick={() => setStep('warning')}>
           Use this route
         </button>
       )}

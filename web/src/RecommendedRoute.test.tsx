@@ -33,8 +33,10 @@ function review(sharedNotices = [shared], summit = 'Summit', withWalk = false) {
         map: {
           legs: [{ shape: [start, quay] }, { shape: [quay, park] }, { shape: [park, end] }],
           zones: [
-            { id: 810, name: 'Pier', ...quay, stop: quay },
-            { id: 102, name: 'Beacon', ...quay, latitude: 57.0005, stop: quay },
+            { id: 810, facts: { takeoverPoints: 0, pointsPerHour: 0, additionalTimeSeconds: '0' },
+              name: 'Pier', ...quay, stop: quay },
+            { id: 102, facts: { takeoverPoints: 185, pointsPerHour: 4, typeId: 23, additionalTimeSeconds: '61.000000001' },
+              name: 'Beacon', ...quay, latitude: 57.0005, stop: quay },
             { id: 526, name: 'Oak', ...park, stop: park },
           ],
         },
@@ -128,6 +130,21 @@ test.each(['Overview', 'Back to route'])('returns keyboard focus to Review zones
   chooser().focus()
   refresh()
   expect(document.activeElement).toBe(chooser())
+})
+
+test('announces selected facts even when stale and clears them for missing metadata', () => {
+  review()
+  expect(screen.queryByText(/pts/)).toBeNull()
+  click('Review zones')
+  const live = screen.getByRole('heading', { name: 'Pier' }).closest('[aria-live="polite"]')!
+  expect(live.textContent).toContain('0 pts · 0 pts/h · 0 min')
+  expect(screen.getByText(/Zone data is stale/)).toBeTruthy()
+  click('Next zone')
+  expect(live.textContent).toContain('185 pts · 4 pts/h · Summit · +1 min 1.000000001 s')
+  expect(screen.getByText('185 takeover points')).toBeTruthy()
+  expect(screen.getByText('4 points per hour')).toBeTruthy()
+  click('Next zone')
+  expect(live.textContent).not.toMatch(/pts|Summit|min/)
 })
 
 test('tapping Review zones and Overview needs no prior button focus', () => {

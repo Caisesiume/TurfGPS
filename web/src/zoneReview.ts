@@ -46,21 +46,29 @@ function sameDrive(a: RouteGeometry, b: RouteGeometry) {
 
 // Compare visits in order, ignoring only the one changed zone on each side.
 // Use numeric tuples so JSON member order cannot change a checked walk.
-function zoneIdentity(zone: MapZone) {
+function zoneIdentity(zone: MapZone, allowRepricing = false) {
+  const facts = zone.facts
   const coordinates = ({ latitude, longitude }: Point) => [latitude, longitude]
   return [zone.id, zone.name, coordinates(zone), coordinates(zone.stop),
     zone.walk?.outbound.map(coordinates), zone.walk?.return.map(coordinates),
-    zone.walk?.outbound_metres, zone.walk?.return_metres]
+    zone.walk?.outbound_metres, zone.walk?.return_metres,
+    facts?.takeoverPoints, facts?.pointsPerHour, facts?.typeId, allowRepricing ? undefined : facts?.additionalTimeSeconds]
 }
 
-function visits(report: Report, route: number, omit = 0) {
+function sharedVisit(report: Report, route: number, id?: number) {
+  if (!id) return []
+  const visit = report.routes[route]!.find(v => v.zone === id || v.additionalZones?.includes(id))
+  return visit?.additionalZones ? [visit.zone, ...visit.additionalZones] : []
+}
+
+function visits(report: Report, route: number, omit?: number, repriced?: ReadonlySet<number>) {
   const { zones, private_access } = report.routeInfo![route]!.map!
   let index = 0
   return report.routes[route]!.flatMap((visit, i) => {
     const proof = private_access?.visits[i]
     const kept = [visit.zone, ...visit.additionalZones ?? []].flatMap(id => {
       const zone = zones[index++]!
-      return id === omit ? [] : [zoneIdentity(zone)]
+      return id === omit ? [] : [zoneIdentity(zone, repriced?.has(id))]
     })
     return kept.length ? [{ kept, proof: proof && [proof.leg, proof.vertex, proof.mark], notices: visit.notices, bound: visit.reserve?.upperBoundSeconds }] : []
   })
@@ -70,13 +78,15 @@ function matchesRejection(before: Report, route: number, after: Report, removed:
   const review = after.review!
   const original = before.routeInfo![route]!.map!
   const updated = after.routeInfo![0]!.map!
+  // Only visits losing or gaining a member can reprice their remaining zones.
+  const repriced = new Set([...sharedVisit(before, route, removed), ...sharedVisit(after, 0, review.suggested)])
   return review.removed === removed && review.canUndo &&
     original.zones.some(zone => zone.id === removed) &&
     !original.zones.some(zone => zone.id === review.suggested) &&
     sameDrive(original, updated) &&
     before.candidateLimitNotice === after.candidateLimitNotice &&
     before.routeInfo![route]!.zoneDataStale === after.routeInfo![0]!.zoneDataStale &&
-    JSON.stringify(visits(before, route, removed)) === JSON.stringify(visits(after, 0, review.suggested))
+    JSON.stringify(visits(before, route, removed, repriced)) === JSON.stringify(visits(after, 0, review.suggested, repriced))
 }
 
 function matchesAcceptance(before: Report, after: Report) {

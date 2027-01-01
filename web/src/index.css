@@ -34,14 +34,14 @@ button:not(:disabled), select {
     min-height: 11rem;
   }
 
-  .review-panel {
+  .review-panel:where(:not(.private-review)) {
     display: block;
     max-height: 46dvh;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
-  .review-panel:not(.zone-details) > * {
+  .review-panel:not(.zone-details, .private-review) > * {
     max-height: none;
     overflow: visible;
   }
@@ -72,5 +72,103 @@ button:not(:disabled), select {
 
   .review-panel {
     max-height: none;
+  }
+}
+
+.private-route {
+  container-type: size;
+}
+
+.private-review {
+  display: flex;
+}
+
+.private-heading {
+  position: sticky;
+  top: 0;
+  background: white;
+  max-height: 50%;
+  overflow-y: auto;
+}
+
+.scroll-cue {
+  display: none;
+}
+
+/* Only the details scroll. Reserve space for the warning and actions
+   at their actual wrapped height, even with enlarged text. */
+@container (height < 50rem) {
+  .private-route .review-map {
+    flex: 1 0 auto;
+    min-height: 0;
+  }
+
+  .private-route .review-map > :first-child {
+    min-height: calc(8.75rem + 16px);
+  }
+
+  .private-heading {
+    display: flow-root;
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .scroll-cue {
+    display: block;
+    float: right;
+    color: #475569;
+    font-size: .75rem;
+  }
+}
+
+@container (height <= 31rem) and (width < 34rem) {
+  .private-route > header {
+    padding-block: env(safe-area-inset-top) 0;
+  }
+
+  /* Keep the map's three controls and the crossing selector at 44px
+     while leaving text sized by the user's root font. */
+  .private-route > header,
+  .private-route .review-map > :last-child,
+  .private-route .review-map > :first-child > :last-child {
+    --spacing: 4px;
+  }
+
+  .private-route .review-map > :last-child {
+    padding-top: 0;
+  }
+
+  .private-route .review-map > :first-child {
+    min-height: 144px;
+  }
+
+  .private-route .review-map > :first-child > :last-child {
+    top: 4px;
+    gap: 4px;
+  }
+
+  .private-review > div {
+    padding: 0 .5rem max(6px, env(safe-area-inset-bottom));
+    gap: 4px;
+  }
+
+  .private-review > div > section {
+    min-height: 3rem;
+  }
+
+  .private-review > div > section:has(.private-heading:not(:empty)) {
+    min-height: 4.5rem;
+  }
+
+  .private-heading,
+  .private-heading > span,
+  .private-review > div > [role=alert],
+  .private-review > div > :last-child button {
+    line-height: 1.125rem;
+  }
+
+  .private-review > div > :last-child button {
+    padding-block: 4px;
   }
 }

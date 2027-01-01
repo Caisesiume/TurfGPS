@@ -101,6 +101,9 @@ func priceGroups(ctx context.Context, candidates []DetourCandidate, groups []Wal
 		if left >= 0 {
 			continue
 		}
+		if group.prefix {
+			shared.candidate.estimate.stop.recordPrefixMarginals(group.zones, selected, takeover)
+		}
 		shared.individuals = make([]DetourCandidate, len(group.zones))
 		for i, id := range group.zones {
 			shared.individuals[i] = selected[id]

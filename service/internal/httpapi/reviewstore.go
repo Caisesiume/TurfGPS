@@ -23,6 +23,7 @@ var (
 const maxReviewSessions = 32
 
 type reviewState struct {
+	facts        bool  // Keep the negotiated zone shape through edits and Undo.
 	privateGroup bool  // Keep distance negotiation through removals and Undo.
 	disclosed    int32 // Only the proposal actually sent at this revision.
 	routes       []*planner.ZoneReview
@@ -139,7 +140,7 @@ func (s *reviewStore) verify(ctx context.Context, q reviewRequest) error {
 		return err
 	}
 	routes := session.state.routes
-	if len(routes) != 1 || routes[0] == nil || !routes[0].IsPrivate() || !q.allowsPrivate(session.state, routes[0]) {
+	if q.facts != session.state.facts || len(routes) != 1 || routes[0] == nil || !routes[0].IsPrivate() || !q.allowsPrivate(session.state, routes[0]) {
 		return planner.ErrReviewChange
 	}
 	if err := routes[0].VerifyPrivateSelection(ctx); err != nil {

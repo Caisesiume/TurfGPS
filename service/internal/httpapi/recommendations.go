@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"mime"
 	"net/http"
 	"slices"
@@ -92,12 +93,12 @@ var errWarning = errors.New("stop reports cannot convey private route warnings")
 func (s RecommendationSession) report(ctx context.Context, req planner.Request, header http.Header, reviews *reviewStore, bound planner.ReserveBound) ([]byte, string, error) {
 	var out bytes.Buffer
 	media := "application/json"
-	distances := explicitlyAccepts(header, walkDistanceMedia)
+	features := requestedMapFeatures(header)
 	view := s.Notices
 	placed := len(req.PlacedStops)
 	view.Show = recommendationReport(&out, header, placed)
 	if acceptsReview(header) {
-		view.Show = startReview(&out, placed, reviews, bound, distances)
+		view.Show = startReview(&out, placed, reviews, bound, features)
 	}
 	if s.allowsPrivateVisits(header, placed) {
 		ordinary := view.Show
@@ -107,16 +108,16 @@ func (s RecommendationSession) report(ctx context.Context, req planner.Request, 
 			if !errors.Is(err, errWarning) {
 				return err
 			}
-			report, err := buildPrivateReport(ctx, offers, notice, distances)
+			report, err := buildPrivateReport(ctx, offers, notice, features)
 			if err != nil {
 				return err
 			}
 			media = privateVisitsMedia
 			// Editing a shared visit requires the measured walk for every capture.
 			grouped := slices.ContainsFunc(offers[0].Stops, func(s planner.PresentedStop) bool { return len(s.ZoneIDs()) > 1 })
-			if acceptsPrivateReview(header) && (!grouped || distances) {
+			if acceptsPrivateReview(header) && (!grouped || features.distances) {
 				if z := planner.NewPrivateZoneReviewWithBound(offers[0], bound); z != nil && z.IsPrivate() {
-					state := reviewState{routes: []*planner.ZoneReview{z}, notice: notice, privateGroup: grouped}
+					state := reviewState{routes: []*planner.ZoneReview{z}, notice: notice, privateGroup: grouped, facts: features.facts}
 					if err := attachReview(ctx, reviews, state, wireReview{Routes: []bool{true}}, report); err != nil {
 						return err
 					}
@@ -152,9 +153,20 @@ func safeReport(out *bytes.Buffer) func(context.Context, []planner.PresentedAlte
 // must continue to receive the location-free report.
 func recommendationReport(out *bytes.Buffer, header http.Header, placed int) func(context.Context, []planner.PresentedAlternative, string) error {
 	if explicitlyAccepts(header, routeMedia) {
-		return mappedReport(out, placed, explicitlyAccepts(header, walkDistanceMedia))
+		return mappedReport(out, placed, requestedMapFeatures(header))
 	}
 	return safeReport(out)
+}
+
+type mapFeatures struct {
+	distances, facts bool
+}
+
+func requestedMapFeatures(h http.Header) mapFeatures {
+	return mapFeatures{
+		distances: explicitlyAccepts(h, walkDistanceMedia),
+		facts:     explicitlyAccepts(h, "application/vnd.turfgps.zone-facts+json"),
+	}
 }
 
 const walkDistanceMedia = "application/vnd.turfgps.walk-distance+json"
@@ -186,12 +198,35 @@ type recommendationWalk struct {
 	Return         []wirePoint `json:"return"`
 }
 
+type zoneFacts struct {
+	TakeoverPoints        int16  `json:"takeoverPoints"`
+	PointsPerHour         int16  `json:"pointsPerHour"`
+	TypeID                *int16 `json:"typeId,omitempty"`
+	AdditionalTimeSeconds string `json:"additionalTimeSeconds,omitempty"`
+}
+
+func encodeZoneFacts(z planner.MapZone) *zoneFacts {
+	f, ok := z.ReviewFacts()
+	if !ok {
+		return nil
+	}
+	out := &zoneFacts{TakeoverPoints: f.TakeoverPoints, PointsPerHour: f.PointsPerHour, TypeID: f.TypeID}
+	if f.AdditionalTime != nil {
+		// Match planner.journeySeconds without rounding through float64.
+		seconds := big.NewRat(int64(*f.AdditionalTime), int64(time.Second))
+		digits, _ := seconds.FloatPrec()
+		out.AdditionalTimeSeconds = seconds.FloatString(digits)
+	}
+	return out
+}
+
 type recommendationZone struct {
 	ID   int32  `json:"id"`
 	Name string `json:"name"`
 	wirePoint
-	Stop wirePoint           `json:"stop"`
-	Walk *recommendationWalk `json:"walk,omitempty"`
+	Stop  wirePoint           `json:"stop"`
+	Walk  *recommendationWalk `json:"walk,omitempty"`
+	Facts *zoneFacts          `json:"facts,omitempty"`
 }
 
 type recommendationMap struct {
@@ -208,7 +243,7 @@ func validMapPoint(p planner.Point) bool {
 	return p.Latitude >= -90 && p.Latitude <= 90 && p.Longitude >= -180 && p.Longitude <= 180
 }
 
-func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone, placed int, distances bool) (*recommendationMap, error) {
+func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone, placed int, features mapFeatures) (*recommendationMap, error) {
 	if len(j.Legs) == 0 || len(j.Legs)+1 != len(j.Locations) {
 		return nil, errRouteMap
 	}
@@ -241,7 +276,10 @@ func encodeRecommendationMap(j planner.Journey, zones []planner.MapZone, placed 
 		if err != nil {
 			return nil, err
 		}
-		if distances && zone.Walk != nil {
+		if features.facts {
+			zone.Facts = encodeZoneFacts(z)
+		}
+		if features.distances && zone.Walk != nil {
 			if metres, ok := z.OutboundMetres(); ok {
 				// Checked returns retrace every outbound span, including mapped joins.
 				zone.Walk.OutboundMetres, zone.Walk.ReturnMetres = metres, metres
@@ -265,9 +303,9 @@ func encodeRecommendationZone(z planner.MapZone) (recommendationZone, error) {
 
 // Run the same whole-report private-access check and notice writer before
 // attaching geometry. Keep every notice field, including exact time strings.
-func mappedReport(out *bytes.Buffer, placed int, distances bool) func(context.Context, []planner.PresentedAlternative, string) error {
+func mappedReport(out *bytes.Buffer, placed int, features mapFeatures) func(context.Context, []planner.PresentedAlternative, string) error {
 	return func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
-		report, err := buildMappedReport(ctx, offers, notice, placed, distances)
+		report, err := buildMappedReport(ctx, offers, notice, placed, features)
 		if err != nil {
 			return err
 		}
@@ -275,15 +313,15 @@ func mappedReport(out *bytes.Buffer, placed int, distances bool) func(context.Co
 	}
 }
 
-func buildMappedReport(ctx context.Context, offers []planner.PresentedAlternative, notice string, placed int, distances bool) (map[string]any, error) {
+func buildMappedReport(ctx context.Context, offers []planner.PresentedAlternative, notice string, placed int, features mapFeatures) (map[string]any, error) {
 	var plain bytes.Buffer
 	if err := safeReport(&plain)(ctx, offers, notice); err != nil {
 		return nil, err
 	}
-	return attachMaps(ctx, &plain, offers, placed, distances, nil)
+	return attachMaps(ctx, &plain, offers, placed, features, nil)
 }
 
-func attachMaps(ctx context.Context, plain *bytes.Buffer, offers []planner.PresentedAlternative, placed int, distances bool, access *privateAccess) (map[string]any, error) {
+func attachMaps(ctx context.Context, plain *bytes.Buffer, offers []planner.PresentedAlternative, placed int, features mapFeatures, access *privateAccess) (map[string]any, error) {
 	var report map[string]any
 	dec := json.NewDecoder(plain)
 	dec.UseNumber()
@@ -303,7 +341,7 @@ func attachMaps(ctx context.Context, plain *bytes.Buffer, offers []planner.Prese
 		if !ok {
 			return nil, errRouteMap
 		}
-		m, err := encodeRecommendationMap(offer.Journey, zones, placed, distances)
+		m, err := encodeRecommendationMap(offer.Journey, zones, placed, features)
 		if err != nil {
 			return nil, err
 		}

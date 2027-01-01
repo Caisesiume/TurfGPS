@@ -6,6 +6,7 @@ export type MapZone = Point & {
   id: number
   name: string
   stop: Point
+  facts?: { takeoverPoints: number; pointsPerHour: number; typeId?: number; additionalTimeSeconds?: string }
   walk?: { outbound: Point[]; return: Point[]; outbound_metres?: number; return_metres?: number }
 }
 export type RouteGeometry = {
@@ -132,9 +133,23 @@ function validWalk(value: unknown, stop: Point, target: Point): value is NonNull
       (!i || !samePoint(p, outbound[i - 1]!)))
 }
 
-function validZone(zone: unknown): zone is MapZone {
+function validFacts(value: unknown) {
+  if (!value || typeof value !== 'object') return false
+  const typed = Object.hasOwn(value, 'typeId')
+  const timed = Object.hasOwn(value, 'additionalTimeSeconds')
+  if (!exactFields(value, 'takeoverPoints', 'pointsPerHour', ...(typed ? ['typeId'] : []),
+    ...(timed ? ['additionalTimeSeconds'] : []))) return false
+  const int16 = (n: unknown, min: number) => typeof n === 'number' && Number.isInteger(n) && n >= min && n <= 32767
+  return int16(value.takeoverPoints, 0) && int16(value.pointsPerHour, 0) &&
+    (!typed || int16(value.typeId, 1)) && (!timed || (durationNanos(value.additionalTimeSeconds) ?? -1n) >= 0n)
+}
+
+function validZone(zone: unknown, allowFacts = false): zone is MapZone {
   const hasWalk = !!zone && Object.hasOwn(zone, 'walk')
-  return exactFields(zone, 'id', 'name', 'latitude', 'longitude', 'stop', ...(hasWalk ? ['walk'] : [])) &&
+  const hasFacts = allowFacts && !!zone && Object.hasOwn(zone, 'facts')
+  return exactFields(zone, 'id', 'name', 'latitude', 'longitude', 'stop',
+    ...(hasWalk ? ['walk'] : []), ...(hasFacts ? ['facts'] : [])) &&
+    (!hasFacts || validFacts(zone.facts)) &&
     typeof zone.name === 'string' && !!zone.name.trim() && typeof zone.id === 'number' &&
     Number.isSafeInteger(zone.id) && zone.id > 0 && coordinates(zone) && validPoint(zone.stop) &&
     (!hasWalk || validWalk(zone.walk, zone.stop, zone))
@@ -175,7 +190,7 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, 
     let previousMetres = 0
     for (const id of [visit.zone, ...visit.additionalZones ?? []]) {
       const zone: unknown = zones[index++]
-      if (!validZone(zone) || zone.id !== id) return false
+      if (!validZone(zone, !visit.reserve) || zone.id !== id) return false
       // Editable shared visits require the checked distance for every prefix.
       if (privateMode === 'review' && visit.additionalZones && zone.walk?.outbound_metres === undefined) return false
       if (stop && !!zone.walk !== (previous !== undefined)) return false
@@ -201,23 +216,33 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, 
 // Count members outside JSON strings so escaped duplicate keys cannot hide a
 // conflicting echo. Unlike journey data, notices and zone names may contain colons.
 function decodeServiceReport(text: string, placed: boolean, requestedReserve: boolean) {
+  let factsCount = 0
   let members = 0
   let invalidInteger = false
   let privateCount = 0
   let bindingCount = 0
   const report = JSON.parse(text, function (this: unknown, key, value: unknown, context?: { source?: string }) {
+    if (key === 'facts') factsCount++
     if (key === 'private_access') privateCount++
     if (key === 'privateVisit') bindingCount++
     if (!requestedReserve && (key === 'reserve' || key === 'additionalTimeRangeSeconds')) throw new Error('Unsolicited reserve')
     if (value && typeof value === 'object' && !Array.isArray(value)) members += Object.keys(value).length
-    if (typeof value === 'number' && (Array.isArray(this) || ['revision', 'removed', 'suggested', 'id', 'zone', 'leg', 'mark', 'vertex', 'from', 'to'].includes(key)) &&
+    if (typeof value === 'number' && (Array.isArray(this) || ['revision', 'removed', 'suggested', 'id', 'zone', 'leg', 'mark', 'vertex', 'from', 'to',
+      'takeoverPoints', 'pointsPerHour', 'typeId'].includes(key)) &&
       !/^\d+$/.test(context?.source ?? '')) {
       invalidInteger = true
     }
     return value
   })
   if (members !== text.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length - 1) throw new Error('Duplicate field')
-  if (invalidInteger && (placed || privateCount || report?.review !== undefined)) throw new Error('Invalid report integer')
+  if (invalidInteger && (factsCount || placed || privateCount || report?.review !== undefined)) throw new Error('Invalid report integer')
+  if (factsCount) {
+    // Notice-only and legacy report envelopes tolerate extra fields. Facts must belong to mapped zones.
+    for (const info of report.routeInfo ?? []) {
+      for (const zone of info?.map?.zones ?? []) if (zone && Object.hasOwn(zone, 'facts')) factsCount--
+    }
+    if (factsCount) throw new Error('Misplaced zone facts')
+  }
   if (bindingCount && (bindingCount !== 1 || !privateCount || !report?.review?.reserve?.privateVisit)) {
     throw new Error('Misplaced private visit')
   }
@@ -337,7 +362,10 @@ function readReport(text: string, source: 'file' | 'service', placed?: Placement
     delete data.review
     for (const { map } of data.routeInfo ?? []) {
       if (map?.private_access !== undefined) throw new Error('Private access in file')
-      if (Array.isArray(map?.zones)) for (const zone of map.zones) delete zone?.walk
+      if (Array.isArray(map?.zones)) for (const zone of map.zones) {
+        delete zone?.walk
+        delete zone?.facts
+      }
     }
   }
   if (placed && !data.routeInfo?.length) throw new Error('Missing route map')

@@ -24,7 +24,7 @@ test('requests route JSON and never retries a private crossing as notice-only', 
   expect(request).toHaveBeenCalledTimes(1)
   const [url, init] = request.mock.calls[0]!
   expect(url).toBe(apiBaseUrl + '/recommendations')
-  expect(new Headers(init.headers).get('Accept')).toBe('application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json')
+  expect(new Headers(init.headers).get('Accept')).toBe('application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json, application/vnd.turfgps.zone-facts+json')
 })
 
 test('keeps ordered shared walks, empty routes and notice-only fallbacks', () => {
@@ -138,7 +138,7 @@ test('accepts paired checked distances only on live walks and rejects inconsiste
   const measured = (outbound_metres: unknown, return_metres = outbound_metres) => ({ outbound_metres, return_metres })
   function payload(fields: object) {
     return report({ legs, zones: [
-      { ...zones[0], ...first, walk: { outbound: [origin, first], return: [first, origin], ...measured(10) } },
+      { ...zones[0], ...first, facts: { takeoverPoints: 0, pointsPerHour: 1 }, walk: { outbound: [origin, first], return: [first, origin], ...measured(10) } },
       { ...zones[1], ...last, walk: { outbound: [origin, first, last], return: [last, first, origin], ...fields } },
       zones[2],
     ] })
@@ -151,4 +151,27 @@ test('accepts paired checked distances only on live walks and rejects inconsiste
     expect(() => parse(payload(fields), 'service')).toThrow()
   }
   expect(() => parse(text.replaceAll('25.75', '1e999'), 'service')).toThrow()
+})
+
+test('only service map zones expose exact optional facts', () => {
+  const facts = { takeoverPoints: 0, pointsPerHour: 32767, typeId: 1, additionalTimeSeconds: '9223372036.854775807' }
+  const payload = (facts: unknown) => report({ legs, zones: [{ ...zones[0], facts }, ...zones.slice(1)] })
+  const raw = payload(facts)
+  expect(parse(raw).routeInfo![0]!.map!.zones[0]).not.toHaveProperty('facts')
+  expect(parse(raw, 'service').routeInfo![0]!.map!.zones[0]!.facts).toEqual(facts)
+  for (const change of [{ typeId: undefined, additionalTimeSeconds: undefined },
+    { typeId: 32767, pointsPerHour: 0, additionalTimeSeconds: '0' }]) {
+    expect(() => parse(payload({ ...facts, ...change }), 'service')).not.toThrow()
+  }
+  for (const invalid of [null, [], {}, { ...facts, extra: true },
+    ...['pointsPerHour', 'takeoverPoints', 'typeId'].flatMap(key =>
+      [-1, 32768, 0.5, '1', null].map(value => ({ ...facts, [key]: value }))),
+    { ...facts, typeId: 0 }, { ...facts, takeoverPoints: undefined }, { ...facts, pointsPerHour: undefined },
+    ...[0, null, '-1', '-0', '00', '1.0', '9223372036.854775808'].map(additionalTimeSeconds => ({ ...facts, additionalTimeSeconds })),
+  ]) expect(() => parse(payload(invalid), 'service')).toThrow()
+  for (const text of [raw.replace('"typeId":1', '"typeId":1.0000000000000001'),
+    raw.replace('"facts"', '"fac\\u0074s":null,"facts"'), raw.replace('"typeId"', '"typeId":2,"typeId"'),
+    report().replace('"zone":7', '"zone":7,"facts":' + JSON.stringify(facts))]) {
+    expect(() => parse(text, 'service')).toThrow()
+  }
 })

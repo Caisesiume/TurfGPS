@@ -481,6 +481,30 @@ additional time, attribute order and optional walking limits only on submit.
 Use the configured API origin. Editing clears the report and cancels pending
 work. Mapped reports include the drive line and zone markers.
 
+**Selected zone details (#276, #532).** The browser adds
+`application/vnd.turfgps.zone-facts+json` to `Accept` throughout review.
+The session keeps this choice through edits, Undo and private verification.
+Each eligible mapped zone can carry `facts` with takeover points, points
+per hour and an optional type ID from the planning snapshot. A zero score
+is valid. The existing staleness notice still applies. Files, proposed
+reserves and accepted reserves supply no facts to the display.
+
+`service/internal/planner/zonefacts.go` prices each capture on the
+selected drive. For a single capture the cost is the stop time. For a
+checked shared walk it is the time saved by removing that capture,
+repricing the surviving walk when either endpoint changes. These amounts
+need not add up to the route total. The API omits `additionalTimeSeconds`
+when the planner lacks a price. `web/src/RecommendedRoute.tsx` shows
+the selected zone's details beside its name during review.
+
+To check a private shared walk, replay `web/src/testdata/private-group-facts.json`
+as in `LiveJourney.replay.test.tsx`. Removing MiddlePark changes FarPark
+from 36 to 48 seconds. Keep prices for unrelated visits unchanged. At
+320 × 480 with normal and 125% text, keep the zones, open the confirmation
+prompt, tab to confirm and return to review. Check that the selected
+zone's details and the warning at confirmation clear the action buttons,
+and that returning to review brings the warning and estimate back into view.
+
 **Local browser comparison (#389).** With the sample running, leave
 `VITE_API_BASE_URL` unset and run
 `npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort`

@@ -26,8 +26,10 @@ test.each([
       zones: [
         { id: 5, name: 'Pier', ...pier, stop: car, walk: {
           outbound_metres: metres, return_metres: metres, outbound: [car, pier], return: [pier, car] } },
-        { id: 9, name: 'Hill', ...hill, stop: car, walk: { outbound_metres: 225, return_metres: 225, outbound: [car, hill], return: [hill, car] } },
-        { id: 3, name: 'Park', ...park, stop: car, walk: { outbound_metres: 1250, return_metres: 1250, outbound: [car, hill, park], return: [park, hill, car] } },
+        { id: 9, facts: { takeoverPoints: 12, pointsPerHour: 3, typeId: 32767 },
+          name: 'Hill', ...hill, stop: car, walk: { outbound_metres: 225, return_metres: 225, outbound: [car, hill], return: [hill, car] } },
+        { id: 3, facts: { takeoverPoints: 25, pointsPerHour: 0, additionalTimeSeconds: '120' },
+          name: 'Park', ...park, stop: car, walk: { outbound_metres: 1250, return_metres: 1250, outbound: [car, hill, park], return: [park, hill, car] } },
         { id: 8, name: 'Oak', ...end, stop: end },
       ],
     } }],
@@ -41,7 +43,9 @@ test.each([
   expect(details.queryByText(/each way/)?.textContent ?? null).toBe(label)
   for (const name of ['Hill', 'Park']) {
     click('Next zone')
-    expect(details.getByRole('heading', { name })).toBeTruthy()
+    const live = details.getByRole('heading', { name }).closest('[aria-live]')!
+    expect(live.textContent).toContain(name === 'Hill' ? '12 pts · 3 pts/h · Type 32767' : '25 pts · 0 pts/h · +2 min')
+    if (name === 'Hill') expect(live.textContent).not.toMatch(/min|unavailable/)
     expect(details.getByText('Walk toward zones 2–3 in order, then return to the car.')).toBeTruthy()
     expect(details.getByText('1.25 km each way')).toBeTruthy()
     expect(details.getByText(notice)).toBeTruthy()

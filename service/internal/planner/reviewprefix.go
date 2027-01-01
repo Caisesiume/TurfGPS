@@ -130,6 +130,7 @@ func (r *reviewIndex) prefixStop(ctx context.Context, ids []int32, original Stop
 	}
 	s := shared.candidate.estimate.stop
 	s.additional.paths = paths
+	s.recordPrefixMarginals(ids, r.candidates, first.prefix.takeover)
 	return s, nil
 }
 
