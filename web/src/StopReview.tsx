@@ -151,7 +151,7 @@ function reserveBound(value: unknown, proposal: boolean) {
 
 type PlacementEcho = Pick<ReturnType<typeof journeyRequest>, 'locations' | 'indices'>
 
-function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, hasPrivate = false) {
+function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, hasPrivate = false, allowEmpty = false) {
   if (!exactFields(value, 'legs', 'zones', ...(hasPrivate ? ['private_access'] : []), ...(placed ? ['locations', 'placed_stop_indices'] : []))) return false
   const { legs, zones } = value
   if (!Array.isArray(zones) || !Array.isArray(legs) || !legs.length) return false
@@ -192,7 +192,7 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, 
     }
   }
   if (index !== zones.length) return false
-  if (hasPrivate) validatePrivateAccess(value.private_access, legs, zones, visits)
+  if (hasPrivate) validatePrivateAccess(value.private_access, legs, zones, visits, allowEmpty)
   return true
 }
 
@@ -220,7 +220,17 @@ function decodeServiceReport(text: string, placed: boolean, requestedReserve: bo
   return report
 }
 
-type EditMode = 'legacy' | 'reserve' | 'accept'
+type PrivateMode = boolean | 'review'
+type EditMode = 'legacy' | 'reserve' | 'accept' | 'private'
+
+// Private edits must start from the exact service report that passed validation.
+const privateReports = new WeakMap<Report, string>()
+export function checkedPrivateReview(report: Report) {
+  const validated = privateReports.get(report)
+  if (validated === undefined && !report.routeInfo?.some(info => info.map?.private_access)) return false
+  if (validated !== JSON.stringify(report)) throw new Error('Unverified private review')
+  return true
+}
 
 function validEditRoute(info: RouteInfo, visits: StopNotice[], mode: EditMode, suggested: number) {
   let bound = 0n
@@ -268,7 +278,7 @@ function validReview(report: Report, edit?: EditMode) {
   })
 }
 
-export function parse(text: string, source: 'file' | 'service' = 'file', input?: Input, privateVisits = false) {
+export function parse(text: string, source: 'file' | 'service' = 'file', input?: Input, privateVisits: PrivateMode = false) {
   const request = source === 'service' && input && input.placements !== undefined
     ? journeyRequest(input) : undefined
   const report = readReport(text, source, request?.indices.length ? request : undefined, undefined, privateVisits)
@@ -280,10 +290,11 @@ export function parse(text: string, source: 'file' | 'service' = 'file', input?:
 
 export function parseReviewEdit(text: string, previous: RouteGeometry, mode: EditMode = 'legacy') {
   const placed = previous.locations && { locations: previous.locations, indices: previous.placed_stop_indices! }
-  return readReport(text, 'service', placed, mode)
+  if (!!previous.private_access !== (mode === 'private')) throw new Error('Private review mismatch')
+  return readReport(text, 'service', placed, mode, mode === 'private' && 'review')
 }
 
-function readReport(text: string, source: 'file' | 'service', placed?: PlacementEcho, edit?: EditMode, privateVisits = false) {
+function readReport(text: string, source: 'file' | 'service', placed?: PlacementEcho, edit?: EditMode, privateVisits: PrivateMode = false) {
   const report: Partial<Report> | null = source === 'service'
     ? decodeServiceReport(text, !!placed, edit === 'reserve' || edit === 'accept') : JSON.parse(text)
   if (!Array.isArray(report?.routes) || typeof report.candidateLimitNotice !== 'string' ||
@@ -312,18 +323,23 @@ function readReport(text: string, source: 'file' | 'service', placed?: Placement
   if (source === 'service' && data.routeInfo && (placed || data.routeInfo.some(info => info.map !== undefined))) {
     const info = data.routeInfo[0]
     const hasPrivate = info?.map?.private_access !== undefined
-    if (hasPrivate && (privateVisits !== true || placed || edit || data.routes.length !== 1 ||
-      !exactFields(data, 'routes', 'routeInfo', 'candidateLimitNotice') ||
+    const editable = privateVisits === 'review'
+    const finalRemoval = edit === 'private' && !!data.review?.removed && !data.review.suggested
+    if (hasPrivate && ((!editable && privateVisits !== true) || placed || data.routes.length !== 1 ||
+      (editable && data.review?.routes?.[0] !== true) ||
+      !exactFields(data, 'routes', 'routeInfo', 'candidateLimitNotice', ...(editable ? ['review'] : [])) ||
       !exactFields(info, 'stretch', 'zoneDataStale', 'additionalTimeSeconds', 'map') ||
-      !data.routes[0]!.every(stop => exactFields(stop, 'zone', 'notices', ...(stop.additionalZones?.length ? ['additionalZones'] : []))))) {
+      !data.routes[0]!.every(stop => exactFields(stop, 'zone', 'notices', ...(!editable && stop.additionalZones?.length ? ['additionalZones'] : []))))) {
       throw new Error('Unsupported private report')
     }
-    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed, hasPrivate))) {
+    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed, hasPrivate, finalRemoval))) {
       throw new Error('Invalid route map')
     }
   }
   if ((edit || data.review !== undefined) && !validReview(data, edit)) throw new Error('Invalid review')
-  return { ...data, source, reasons: explanations(data, source) }
+  const result = { ...data, source, reasons: explanations(data, source) }
+  if (privateVisits === 'review') privateReports.set(result, JSON.stringify(result))
+  return result
 }
 
 export function Visits({ report }: { report: ReturnType<typeof parse> }) {

@@ -12,7 +12,7 @@ type PrivateVisit struct{ Leg, Vertex, Mark int }
 func (a PresentedAlternative) PrivateVisits() ([]PrivateVisit, bool) {
 	drive := a.Journey.ordinary
 	if drive == nil || drive != a.Base.ordinary || drive.load.ID <= 0 || drive.load.SHA256 == "" ||
-		len(a.Stops) == 0 || a.JourneyUpper != nil || len(drive.route.Locations) != len(drive.route.Legs)+1 ||
+		(len(a.Stops) == 0 && a.privateProof == nil) || a.JourneyUpper != nil || len(drive.route.Locations) != len(drive.route.Legs)+1 ||
 		!a.Base.sameCheckedDrive(drive.route) || !a.Journey.sameCheckedDrive(drive.route) {
 		return nil, false
 	}
@@ -28,6 +28,9 @@ func (a PresentedAlternative) PrivateVisits() ([]PrivateVisit, bool) {
 	}
 
 	r := a.review
+	if a.privateProof != nil {
+		r = a.privateProof
+	}
 	if r != nil && (r.base.road == nil || r.base.load != drive.load || r.base.road.Route.ordinary != drive ||
 		!r.base.road.Route.sameCheckedDrive(drive.route)) {
 		return nil, false
@@ -99,9 +102,12 @@ func (drive *warnedDrive) visitAccess(s Stop) (PrivateVisit, bool) {
 	return PrivateVisit{}, false
 }
 
+func (n *DrivingStop) singleWay() bool {
+	return n != nil && n.NodeID == 0 && len(n.JoinedWays) == 0 && len(n.admitted) == 0
+}
+
 func (s Stop) reportableVisit() bool {
-	n := s.network
-	return s.routeVertex != nil && n != nil && n.NodeID == 0 && len(n.JoinedWays) == 0 && len(n.admitted) == 0 &&
+	return s.routeVertex != nil && s.network.singleWay() &&
 		s.Time > 0 && !s.Uncertainty.CoordinateBorderline && (s.access == AccessDirectRoad || s.access == AccessParkAndWalk)
 }
 

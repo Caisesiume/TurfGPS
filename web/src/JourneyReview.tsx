@@ -40,6 +40,10 @@ type ConfirmationProps = {
   verifiedVisits?: readonly VerifiedVisit[]
   activeVisit?: number
   visitList?: React.Ref<HTMLOListElement>
+  details?: React.Ref<HTMLElement>
+  pending?: boolean
+  update?: React.ReactNode
+  onReject?: (zone: number) => void
   children?: React.ReactNode
 }
 
@@ -81,7 +85,7 @@ export function RouteConfirmation(props: ConfirmationProps) {
   return <PrivateReview key={route} {...props} />
 }
 
-function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, children }: ConfirmationProps) {
+function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, details, pending, update, onReject, children }: ConfirmationProps) {
   const warningId = useId()
   const current = crossings(journey)
   const [previous, setPrevious] = useState(current)
@@ -95,43 +99,51 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
   }
 
   return (
-    <div className={verifiedVisits?.length
+    <div className={verifiedVisits
       ? 'flex min-h-0 flex-1 flex-col gap-2 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] wrap-anywhere [&>*:not(:first-child)]:shrink-0'
       : 'mx-auto max-h-[50dvh] w-full max-w-xl shrink-0 space-y-2 overflow-y-auto overscroll-contain px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]'}>
-      {verifiedVisits?.length ? (
-        <div role="region" aria-label="Stops and route details" tabIndex={0}
+      {verifiedVisits && (
+        <section ref={details} aria-label="Stops and route details" tabIndex={0}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#2256dd]">
-          <ol ref={visitList} aria-label="Route stops" className="space-y-2">
+          {step !== 'confirmed' && update}
+          {verifiedVisits.length > 0 && <ol ref={visitList} aria-label="Route stops" className="space-y-2">
             {verifiedVisits.map(({ visitId, zones, privateRoadAssociation, notices }, index) => (
               <li key={visitId} aria-current={activeVisit === index}
-                className="rounded-lg px-2 py-1 aria-current:bg-blue-50 aria-current:inset-ring-2 aria-current:inset-ring-[#2256dd]">
-                <p>
+                className="flex flex-wrap items-center gap-x-2 rounded-lg px-2 py-1 aria-current:bg-blue-50 aria-current:inset-ring-2 aria-current:inset-ring-[#2256dd]">
+                <p className="min-w-0 flex-1">
                   Stop {index + 1} · <span className="font-medium">{zones.map(zone => zone.name).join(', ')}</span>{' '}
-                  {privateRoadAssociation !== null && <span className="text-sm text-slate-600">Requires private road</span>}
+                  {privateRoadAssociation !== null && <span className="block text-sm text-slate-600">Requires private road</span>}
                 </p>
-                {notices.map((notice, i) => <p key={i} className="whitespace-pre-line">{notice}</p>)}
+                {onReject && step !== 'confirmed' && (
+                  <button type="button" disabled={pending} onClick={() => onReject(zones[0].id)}
+                    aria-label={`Suggest another instead of ${zones[0].name} at stop ${index + 1}`}
+                    className="min-h-11 rounded-full bg-[#f1f4f8] px-3 font-semibold text-[#2256dd] active:bg-blue-100 disabled:opacity-50">
+                    Suggest another
+                  </button>
+                )}
+                {notices.map((notice, i) => <p key={i} className="basis-full whitespace-pre-line">{notice}</p>)}
               </li>
             ))}
-          </ol>
+          </ol>}
           {children}
-        </div>
-      ) : null}
+        </section>
+      )}
       <p role="alert" id={warningId} className="bg-white text-sm font-medium leading-snug text-slate-800">
         {caution}
       </p>
       {editing ? null : step === 'confirmed' ? (
         <p role="status" className="py-2 text-center font-semibold">Route confirmed</p>
       ) : step === 'warning' ? (
-        <div className={verifiedVisits?.length ? 'grid grid-cols-[1fr_2fr] gap-2 [&>button]:px-2' : 'grid gap-2 sm:grid-cols-[1fr_2fr]'} role="group" aria-label="Confirm route" aria-describedby={warningId}>
+        <div className={verifiedVisits ? 'grid grid-cols-[1fr_2fr] gap-2 [&>button]:px-2' : 'grid gap-2 sm:grid-cols-[1fr_2fr]'} role="group" aria-label="Confirm route" aria-describedby={warningId}>
           <button type="button" autoFocus className={primary} onClick={() => setStep('returned')}>
             Back to review
           </button>
-          <button type="button" aria-describedby={warningId} className={action + ' bg-[#efeff8] text-[#393555] hover:bg-[#e2e2f1]'} onClick={() => setStep('confirmed')}>
+          <button type="button" disabled={pending} aria-describedby={warningId} className={action + ' bg-[#efeff8] text-[#393555] hover:bg-[#e2e2f1] disabled:opacity-50'} onClick={() => setStep('confirmed')}>
             I confirm taking this route across private property
           </button>
         </div>
       ) : (
-        <button type="button" autoFocus={step === 'returned'} aria-describedby={warningId} className={primary} onClick={() => setStep('warning')}>
+        <button type="button" disabled={pending} autoFocus={step === 'returned'} aria-describedby={warningId} className={primary + ' disabled:opacity-50'} onClick={() => setStep('warning')}>
           Use this route
         </button>
       )}

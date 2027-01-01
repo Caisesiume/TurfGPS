@@ -1,0 +1,154 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { fetchRecommendations } from './api'
+import { parse } from './StopReview'
+import { editReview } from './zoneReview'
+
+const media = 'application/vnd.turfgps.private-review+json'
+const legacy = 'application/vnd.turfgps.private-visits+json'
+const signal = new AbortController().signal
+const reject = { action: 'reject', zone: 7, requestReserve: true } as const
+const undo = { action: 'undo' } as const
+const point = (n: number) => ({ latitude: 57, longitude: 11 + n / 1000 })
+const input = { origin: point(0), intermediates: [point(4)], destination: point(8) }
+const shape = (...indices: number[]) => ({ shape: indices.map(point) })
+function payload(ids = [7], revision = 0, removed = 0, suggested = 0) {
+  const legs = [shape(0, 1, 2, 3, 2, 4), shape(4, 5, 6, 7, 8)]
+  const warnings = [{ leg: 0, marked: [{ kind: 'way', osm_type: 'w', osm_id: '9', from: 1, to: 5 }] }]
+  const visits = ids.map(zone => zone === 7
+    ? { zone, leg: 0, vertex: 2, mark: 0 }
+    : { zone, leg: 1, vertex: zone - 7, mark: null })
+  const zones = visits.map(({ zone: id, leg, vertex }) => {
+    const stop = legs[leg]!.shape[vertex]!
+    return { id, name: 'Park ' + id, ...stop, stop }
+  })
+  const map = { legs, zones, private_access: { warnings, visits } }
+  return {
+    routes: [ids.map(zone => ({ zone, notices: [] }))], candidateLimitNotice: '',
+    routeInfo: [{ map, stretch: false, zoneDataStale: false, additionalTimeSeconds: String(ids.length * 60) }],
+    review: { token: 'A'.repeat(43), revision, removed, suggested, canUndo: !!removed, routes: [true] },
+  }
+}
+const initial = (body: unknown = payload()) => parse(JSON.stringify(body), 'service', input, 'review')
+function respond(data: unknown, type = media) {
+  const post = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => Response.json(data, { headers: { 'Content-Type': type } }))
+  vi.stubGlobal('fetch', post)
+  return post
+}
+afterEach(() => { vi.unstubAllGlobals() })
+function checkHeaders(post: ReturnType<typeof respond>) {
+  const accept = new Headers(post.mock.calls[0]![1].headers).get('Accept')!
+  for (const type of [media, legacy, 'application/vnd.turfgps.review+json', 'application/vnd.turfgps.route+json']) {
+    expect(accept.split(', ')).toContain(type)
+  }
+  expect(accept).not.toContain('reserve')
+}
+
+test('negotiates distinct read-only and editable initial private reports', async () => {
+  const post = respond(payload())
+  const result = await fetchRecommendations(input, '3', signal, true)
+  checkHeaders(post)
+  expect(result.privateVisits).toBe('review')
+  expect(parse(result.text!, 'service', input, result.privateVisits).review?.routes).toEqual([true])
+  expect(() => parse(result.text!, 'service', input, true)).toThrow()
+  expect((await fetchRecommendations(input, '3', signal)).error).toBeTruthy()
+  const at = point(2)
+  expect((await fetchRecommendations({ ...input, placements: [{ at, after: 0, accessConfirmedAt: at }] },
+    '3', signal, true)).error).toBeTruthy()
+  expect(new Headers(post.mock.calls.at(-1)![1].headers).get('Accept')).not.toContain('private')
+  const readOnly = { ...payload(), review: undefined }
+  respond(readOnly, legacy)
+  expect((await fetchRecommendations(input, '3', signal, true)).privateVisits).toBe(true)
+  expect(() => initial(readOnly)).toThrow()
+})
+
+test('only proved nonempty singletons start private review', () => {
+  const grouped = payload([7, 8])
+  grouped.routes = [[Object.assign(grouped.routes[0]![0]!, { additionalZones: [8] })]]
+  const map = grouped.routeInfo[0]!.map
+  map.zones[1]!.stop = point(2)
+  map.private_access.visits = [Object.assign(map.private_access.visits[0]!, { additionalZones: [8] })]
+  expect(() => initial(grouped)).toThrow()
+  expect(() => initial(payload([]))).toThrow()
+  const disabled = payload()
+  disabled.review.routes = [false]
+  expect(() => initial(disabled)).toThrow()
+  const missing = payload()
+  missing.routeInfo[0]!.map.private_access.warnings = []
+  expect(() => initial(missing)).toThrow()
+})
+
+test('rejects unsolicited authority and changes to a validated report before sending', async () => {
+  const post = respond(payload([], 1, 7))
+  const report = initial()
+  report.routeInfo![0]!.map!.private_access!.visits[0]!.vertex = 4
+  await expect(editReview(report, 0, reject, signal)).rejects.toThrow()
+  const readOnly = parse(JSON.stringify({ ...payload(), review: undefined }), 'service', input, true)
+  readOnly.review = payload().review
+  await expect(editReview(readOnly, 0, reject, signal)).rejects.toThrow()
+  expect(post).not.toHaveBeenCalled()
+})
+
+test('last rejection keeps the warning and Undo restores the original occurrence', async () => {
+  const report = initial()
+  const missing = payload([], 1, 7)
+  missing.routeInfo[0]!.map.private_access.warnings = []
+  respond(missing)
+  await expect(editReview(report, 0, reject, signal)).rejects.toThrow()
+  const post = respond(payload([], 1, 7))
+  const empty = await editReview(report, 0, reject, signal)
+  checkHeaders(post)
+  expect(empty).toMatchObject(payload([], 1, 7))
+  const snapshot = { report, route: 0 }
+  const drift = payload([7], 2)
+  drift.routeInfo[0]!.map.private_access.visits[0]!.vertex = 4
+  respond(drift)
+  await expect(editReview(empty, 0, undo, signal, snapshot)).rejects.toThrow()
+  const restored = respond(payload([7], 2))
+  expect(await editReview(empty, 0, undo, signal, snapshot)).toMatchObject(payload([7], 2))
+  checkHeaders(restored)
+  report.routeInfo![0]!.map!.private_access!.visits[0]!.vertex = 4
+  const forged = respond(drift)
+  await expect(editReview(empty, 0, undo, signal, snapshot)).rejects.toThrow()
+  expect(forged).not.toHaveBeenCalled()
+})
+
+test('a proved marked replacement for a clean stop can be undone', async () => {
+  const report = initial(payload([8]))
+  respond(payload([7], 1, 8, 7))
+  const next = await editReview(report, 0, { ...reject, zone: 8 }, signal)
+  expect(next).toMatchObject(payload([7], 1, 8, 7))
+  const post = respond(payload([8], 2))
+  await expect(editReview(next, 0, { action: 'accept', zone: 7 }, signal)).rejects.toThrow()
+  await expect(editReview(next, 0, undo, signal, { report: initial(payload([8])), route: 0 })).rejects.toThrow()
+  expect(post).not.toHaveBeenCalled()
+  expect(await editReview(next, 0, undo, signal, { report, route: 0 })).toMatchObject(payload([8], 2))
+})
+
+test('mixed replacement retains exact warning and unaffected visit proofs', async () => {
+  const report = initial(payload([7, 8]))
+  const action = { ...reject, zone: 8 }
+  const next = () => payload([7, 9], 1, 8, 9)
+  respond(next())
+  expect(await editReview(report, 0, action, signal)).toMatchObject(next())
+  for (const type of [legacy, 'application/json']) {
+    respond(next(), type)
+    await expect(editReview(report, 0, action, signal)).rejects.toThrow()
+  }
+  const downgrade = next()
+  respond({ ...downgrade, routeInfo: [{ ...downgrade.routeInfo[0],
+    map: { ...downgrade.routeInfo[0]!.map, private_access: undefined } }] })
+  await expect(editReview(report, 0, action, signal)).rejects.toThrow()
+  const moved = next()
+  moved.routeInfo[0]!.map.private_access.visits[0]!.vertex = 4
+  const changed = next()
+  changed.routeInfo[0]!.map.private_access.warnings[0]!.marked[0]!.osm_id = '10'
+  const detour = next()
+  detour.routeInfo[0]!.map.legs[1]!.shape[1] = point(10)
+  const unproved = next()
+  unproved.routeInfo[0]!.map.private_access.visits[1]!.vertex = 1
+  for (const bad of [moved, changed, detour, unproved, payload([7, 9, 10], 1, 8, 9),
+    { ...next(), review: { ...next().review, reserve: {} } }]) {
+    respond(bad)
+    await expect(editReview(report, 0, action, signal)).rejects.toThrow()
+  }
+})

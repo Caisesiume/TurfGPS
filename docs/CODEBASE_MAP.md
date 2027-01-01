@@ -403,18 +403,19 @@ in `Accept`. The optional `review` object supplies a token, revision and a
 `routes` array of editability flags in report order.
 Without a session or for a noneditable route, the report remains read-only.
 
-**Private visits (#276 AC14, RD-109).** Only the initial live form also
-requests `application/vnd.turfgps.private-visits+json`. A server with
-`RecommendationSession.PrivateVisits` enabled may return this media type
-for one read-only route with a verified visit sequence. Production leaves
-it disabled. The usual refusal for an unproved warning is HTTP 422.
+**Private visits (#276 AC14, RD-109).** The live form requests
+`application/vnd.turfgps.private-visits+json` for one read-only route
+and additionally opts into `application/vnd.turfgps.private-review+json`
+for a verified editing session. Both require
+`RecommendationSession.PrivateVisits`. Production leaves it disabled.
+The usual refusal for an unproved warning is HTTP 422.
 
 `planner.PresentedAlternative.PrivateVisits` checks the unchanged ordinary
 drive, classified visit, driving way and interior vertex. A private visit
 must sit strictly inside a proved marked way. An unaffected visit needs
 a separately checked leg without marks. Each grouped visit binds every
-capture to its original priced group in order. Ambiguous visits, detours
-and edits remain withheld.
+capture to its original priced group in order. Ambiguous visits and
+detours remain withheld.
 `httpapi/privatevisits.go` preserves all marks in leg order. The visit
 references use zero-based leg, vertex and mark indices. A proved clean
 visit has an explicit `null` mark. Groups include `additionalZones` in
@@ -423,6 +424,16 @@ decimal strings. The client checks the response type and visit bindings
 before showing the stripes, stop notices and single route confirmation.
 The confirmed view stays in memory. The Go handler and live browser tests
 share the sample response in `web/src/testdata/private-visits.json`.
+
+`planner.NewPrivateZoneReview` supports singleton visits on the same
+warned drive. Rejection, a priced replacement and one-step Undo recheck
+the selection, access evidence and time ceiling. Private reviews never
+propose or accept a reserve. Grouped visits stay read-only. Each edited
+response must retain the private review media type, route geometry,
+warnings and exact proof for every unchanged visit. Removing the last
+suggestion leaves the route warning and Undo available. Confirmation
+resets on a changed revision. The HTTP handler and browser replay share
+the four responses in `web/src/testdata/private-review.json`.
 
 `service/cmd/turfgps/terrain.go` supplies the default 30-minute idle period
 or a positive `TURFGPS_REVIEW_IDLE_TIMEOUT` override. The in-memory store

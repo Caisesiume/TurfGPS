@@ -10,13 +10,21 @@ const (
 	ReviewReserve
 )
 
+type reviewAccessMode uint8
+
+const (
+	checkPositionOnly reviewAccessMode = iota
+	checkReserveTraversal
+	checkPrivateVisit
+)
+
 // CheckReviewAccess filters system picks by position access only. Passing
 // grants no permission to display, accept, price or serve a stop.
 func (b DetourBase) CheckReviewAccess(ctx context.Context, c DetourCandidate, use ReviewUse) (StopOffer, error) {
-	return b.checkReviewAccess(ctx, c, use, false)
+	return b.checkReviewAccess(ctx, c, use, checkPositionOnly)
 }
 
-func (b DetourBase) checkReviewAccess(ctx context.Context, c DetourCandidate, use ReviewUse, traversal bool) (StopOffer, error) {
+func (b DetourBase) checkReviewAccess(ctx context.Context, c DetourCandidate, use ReviewUse, mode reviewAccessMode) (StopOffer, error) {
 	if ctx == nil {
 		return OfferWithheld, ErrAccessUnchecked
 	}
@@ -25,6 +33,9 @@ func (b DetourBase) checkReviewAccess(ctx context.Context, c DetourCandidate, us
 	}
 	if b.road == nil || c.road != b.road {
 		return OfferWithheld, ErrNotCorresponding
+	}
+	if use == ReviewReserve && b.road.Route.hasReviewWarning() {
+		return OfferWithheld, nil
 	}
 	if c.individuals != nil || !c.candidate.matchesReviewUse(use) {
 		return OfferWithheld, nil
@@ -39,7 +50,7 @@ func (b DetourBase) checkReviewAccess(ctx context.Context, c DetourCandidate, us
 	if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
 		return OfferWithheld, err
 	}
-	offer, err := b.reviewPositionOffer(ctx, c.candidate, source, traversal)
+	offer, err := b.reviewPositionOffer(ctx, c.candidate, source, mode)
 	if err != nil {
 		return OfferWithheld, err
 	}
@@ -72,7 +83,7 @@ func (c ClassifiedCandidate) matchesReviewUse(use ReviewUse) bool {
 	}
 }
 
-func (b DetourBase) reviewPositionOffer(ctx context.Context, c ClassifiedCandidate, source stoppingWays, traversal bool) (StopOffer, error) {
+func (b DetourBase) reviewPositionOffer(ctx context.Context, c ClassifiedCandidate, source stoppingWays, mode reviewAccessMode) (StopOffer, error) {
 	// Rediscover with fresh evidence, including parking on other visits.
 	// A different feature, road or vertex cannot replace the original.
 	checks := AccessChecks{road: publishedRoad(source, b.load)}
@@ -85,7 +96,7 @@ func (b DetourBase) reviewPositionOffer(ctx context.Context, c ClassifiedCandida
 			return OfferWithheld, ErrAccessUnchecked
 		}
 	}
-	if traversal && c.uncertainty.CoordinateBorderline {
+	if mode == checkReserveTraversal && c.uncertainty.CoordinateBorderline {
 		if !c.reserveTraversalOK() {
 			return OfferWithheld, nil
 		}
@@ -96,5 +107,8 @@ func (b DetourBase) reviewPositionOffer(ctx context.Context, c ClassifiedCandida
 		return OfferWithheld, err
 	}
 
+	if mode == checkPrivateVisit && !car.singleWay() {
+		return OfferWithheld, nil
+	}
 	return b.roadOffers().atVisit(pos.At, index).selectOffer(ctx, *pos, car)
 }

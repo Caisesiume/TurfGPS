@@ -14,6 +14,12 @@ export const recommendationHeaders = {
   Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json',
 }
 
+export const privateReviewMedia = 'application/vnd.turfgps.private-review+json'
+export const privateReviewHeaders = {
+  ...recommendationHeaders,
+  Accept: [recommendationHeaders.Accept, privateVisitMedia, privateReviewMedia].join(', '),
+}
+
 // Convert decimal minutes without rounding through a JS floating-point number.
 export function seconds(minutes: string) {
   const raw = minutes.trim().replace(',', '.')
@@ -65,9 +71,7 @@ export async function fetchRecommendations(journey: RecommendationJourney, minut
   const canReviewPrivate = privateVisits && !journey.placements?.length
   const response = await fetch(`${apiBaseUrl}/recommendations`, {
     method: 'POST',
-    headers: canReviewPrivate
-      ? { ...recommendationHeaders, Accept: recommendationHeaders.Accept + ', ' + privateVisitMedia }
-      : recommendationHeaders,
+    headers: canReviewPrivate ? privateReviewHeaders : recommendationHeaders,
     body: `${fields.slice(0, -1)},"additional_time_seconds":${budget}}`,
     signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
   })
@@ -76,6 +80,9 @@ export async function fetchRecommendations(journey: RecommendationJourney, minut
   if (response.status === 504 || response.status === 408) return { error: 'The request timed out. Try again.' }
   if (!response.ok) return { error: 'Could not get recommendations. Check your input and try again.' }
   const media = response.headers.get('Content-Type')?.split(';')[0]
+  if (canReviewPrivate && media === privateReviewMedia && response.status === 200) {
+    return { text: await response.text(), privateVisits: 'review' as const }
+  }
   if (canReviewPrivate && media === privateVisitMedia && response.status === 200) {
     return { text: await response.text(), privateVisits: true as const }
   }

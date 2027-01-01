@@ -121,9 +121,11 @@ function reviewMessage({ report, route, pending, active, skipped, undidReserve }
   if (undidReserve) return 'Reserve removed.'
   if (!review.removed) return review.canUndo ? 'Reserve accepted.' : 'Zone restored.'
   if (review.reserve && !report.routeInfo![route]!.zoneDataStale) return
+  if (!review.suggested && report.routeInfo![route]!.map!.private_access) return 'Zone removed. No replacement fits.'
   if (!review.suggested) return 'Zone removed. No replacement fits. Zones with uncertain timing are unavailable.'
   const info = report.routeInfo![route]!
   const zones = info.map!.zones
+  if (info.map!.private_access) return 'Suggested replacement · ' + zones.find(zone => zone.id === review.suggested)!.name
   if (active !== undefined && zones[active]!.id === review.suggested) {
     return info.additionalTimeRangeSeconds ? 'Suggested replacement' : 'Suggested replacement · Route extra time ' + addedTime(info.additionalTimeSeconds)
   }
@@ -209,6 +211,12 @@ function SelectedRoute({ session, geometry, info, editor }: {
 
   useLayoutEffect(() => {
     const panel = details.current
+    if (geometry.private_access) {
+      if (panel && (pending || error)) panel.scrollTop = 0
+      if (revision !== lastRevision.current) panel?.focus({ preventScroll: true })
+      lastRevision.current = revision
+      return
+    }
     if (session.skipped && !pending && !error) moveFocus.current = true
     if (revision !== lastRevision.current) {
       lastRevision.current = revision
@@ -232,7 +240,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
     if (!row && offer) panel.scrollTop += offer.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8
     const launcher = row ?? offer ?? review.current ?? heading.current
     launcher?.focus({ preventScroll: true })
-  }, [active, revision, pending, error, session.skipped])
+  }, [active, revision, pending, error, session.skipped, geometry.private_access])
   const range = info.additionalTimeRangeSeconds
   const stops = report.routes[route]!
   const numbered = numberedStops(stops)
@@ -300,7 +308,10 @@ function SelectedRoute({ session, geometry, info, editor }: {
           visitList.current?.children[stopIndex(index)]?.scrollIntoView?.({ block: 'start' })
         }} />
         <div className="review-panel mx-auto flex! min-h-0 w-full max-w-xl basis-[50dvh] flex-col overflow-hidden!">
-          <RouteConfirmation journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}>
+          <RouteConfirmation key={revision} journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}
+            details={details} pending={!!pending} update={report.review && <ReviewUpdate session={session} />}
+            onReject={editable && visits.every(visit => visit.zones.length === 1)
+              ? zone => edit({ action: 'reject', zone }) : undefined}>
             <section aria-label="Route details" className="space-y-1 py-2 text-sm wrap-anywhere">
               {range ? <ReserveRange range={range} /> : (
                 <p><strong>Extra time · {addedTime(info.additionalTimeSeconds)}</strong> · {info.stretch ? 'Over time limit' : 'Within time limit'}</p>
@@ -448,7 +459,7 @@ export default function RecommendedRoute(props: Props) {
   const [solve, setSolve] = useState({ token, index: 0 })
   if (solve.token !== token) setSolve({ token, index: solve.index + 1 })
   if (props.report.routeInfo?.[0]?.map?.private_access) {
-    return <RouteSession key="private" report={props.report} onEdit={props.onEdit} />
+    return <RouteSession key={'private-' + solve.index} report={props.report} onEdit={props.onEdit} />
   }
   return <RouteSession key={solve.index} {...props} />
 }

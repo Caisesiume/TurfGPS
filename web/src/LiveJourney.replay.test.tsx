@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import LiveJourney from './LiveJourney'
 import { apiBaseUrl } from './api'
 import verifiedReport from './testdata/private-visits.json?raw'
+import privateRevisions from './testdata/private-review.json?raw'
 
 afterEach(() => {
   cleanup()
@@ -40,12 +41,13 @@ const plan = 'Plan journey'
 const drive = 'Review driving route'
 const edit = (name: string, value: number) => fireEvent.change(screen.getByLabelText(name), { target: { value: String(value) } })
 
-function setup(direct = false) {
+function setup(direct: boolean | 'mixed' = false) {
   const post = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
   vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
     url.startsWith('/tiles/') ? Promise.resolve(new Response(null, { status: 404 })) : post(url, init))
   render(<LiveJourney />)
-  const points = direct ? [origin, point(11.004)] : [origin, second, first, origin]
+  const points = direct === 'mixed' ? [origin, point(11.004), point(11.008)] :
+    direct ? [origin, point(11.004)] : [origin, second, first, origin]
   for (const [i, location] of points.entries()) {
     const label = i === 0 ? 'Origin' : i === points.length - 1 ? 'Destination' : 'Intermediate ' + i
     if (i && i < points.length - 1) click('Add intermediate destination')
@@ -64,6 +66,44 @@ function request(post: ReturnType<typeof setup>, index: number, path: string) {
   expect(init.method).toBe('POST')
   return JSON.parse(String(init.body))
 }
+
+test('replays the HTTP review through the last rejection and Undo without losing the route warning', async () => {
+  const post = setup('mixed')
+  const media = 'application/vnd.turfgps.private-review+json'
+  for (const body of JSON.parse(privateRevisions)) {
+    post.mockResolvedValueOnce(Response.json(body, { headers: { 'Content-Type': media } }))
+  }
+  click(plan)
+  await screen.findByText('Requires private road')
+  click('Use this route')
+  click(/Suggest another.*VisitPark/)
+  await screen.findByText(/No replacement fits/)
+  expect(screen.queryByText('Requires private road')).toBeNull()
+  expect(screen.queryByRole('button', { name: /I confirm taking/ })).toBeNull()
+  click(/Suggest another.*PublicPark/)
+  await screen.findByRole('button', { name: /Undo/ })
+  expect(screen.queryByRole('button', { name: /Suggest another/ })).toBeNull()
+  screen.getByLabelText('Private stretch 1')
+  click(/Undo/)
+  await screen.findByText('Zone restored.')
+  button(/Suggest another.*PublicPark/)
+  expect(screen.queryByText('Requires private road')).toBeNull()
+  click('Use this route')
+  click(/I confirm taking/)
+  screen.getByText('Route confirmed')
+  screen.getByLabelText('Private stretch 1')
+  expect(post).toHaveBeenCalledTimes(4)
+  for (const [, init] of post.mock.calls) {
+    const accept = new Headers(init.headers).get('Accept')
+    expect(accept).toContain(media)
+    expect(accept).not.toContain('reserve+json')
+  }
+  for (const [revision, zone] of [7, 8, undefined].entries()) {
+    expect(request(post, revision + 1, '/recommendations/review')).toEqual({
+      token, revision, route: 0, action: zone ? 'reject' : 'undo', zone,
+    })
+  }
+})
 
 test('only an initial live plan negotiates a verified private visit and preserves its notice after confirmation', async () => {
   const post = setup().mockResolvedValueOnce(Response.json({

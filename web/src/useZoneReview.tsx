@@ -27,7 +27,8 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   const unavailable = error instanceof ReviewUnavailableError
   const editable = !unavailable && !!review?.routes[route]
 
-  const proposal = editable && !report.routeInfo?.[route]?.zoneDataStale ? review?.reserve : undefined
+  const info = report.routeInfo?.[route]
+  const proposal = editable && !info?.map?.private_access && !info?.zoneDataStale ? review?.reserve : undefined
 
   function dismissReserve() {
     if (!review || request.current) return

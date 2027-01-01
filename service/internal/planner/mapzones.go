@@ -66,7 +66,7 @@ type promotedZones map[int32]MapZone
 func promotedMapZones(base Journey, roads []Promotion) promotedZones {
 	var zones promotedZones
 	for _, road := range roads {
-		if !base.same(road.Route) {
+		if base.ordinary != road.Route.ordinary || !base.sameCheckedDrive(road.Route) {
 			continue
 		}
 		if zones != nil {

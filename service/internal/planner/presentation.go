@@ -35,6 +35,7 @@ type PresentedAlternative struct {
 	Stops        []PresentedStop
 	Base         Journey
 	review       *reviewIndex
+	privateProof *reviewIndex // Edited visits only. Cannot start another review.
 }
 
 // RecommendationView supplies design-owned text and displays one result.

@@ -63,12 +63,21 @@ type reviewIndex struct {
 	terms *reviewTerms
 }
 
+func (j Journey) hasReviewWarning() bool {
+	return slices.ContainsFunc(j.Legs, func(l Leg) bool { return l.Warned || len(l.Marked) != 0 })
+}
+
+func (b DetourBase) matchesReviewRoad(j Journey) bool {
+	road := b.road.Route
+	return j.ordinary == road.ordinary && j.sameCheckedDrive(road) && (j.ordinary == nil || j.ordinary.load == b.load)
+}
+
 // Match after curation, before any public slice reaches the view.
 func indexReview(a Alternative, pools []reviewPool) *reviewIndex {
 	var match *reviewPool
 	for i := range pools {
 		pool := &pools[i]
-		if pool.base.road == nil || !a.Base.same(pool.base.road.Route) {
+		if pool.base.road == nil || !pool.base.matchesReviewRoad(a.Base) {
 			continue
 		}
 		if match != nil {
@@ -105,6 +114,15 @@ func (a PresentedAlternative) CheckReviewAccess(ctx context.Context, rejectedZon
 	c := r.candidates[candidateZone]
 	if c.road == nil {
 		return OfferWithheld, nil
+	}
+	if r.base.road != nil && r.base.road.Route.hasReviewWarning() {
+		if use != ReviewReplacement || NewPrivateZoneReview(a) == nil {
+			return OfferWithheld, nil
+		}
+		if _, ok := r.terms.options[candidateZone]; !ok || !r.privateOption(c.candidate.estimate.stop, r.terms.zones) {
+			return OfferWithheld, nil
+		}
+		return r.base.checkReviewAccess(ctx, c, use, checkPrivateVisit)
 	}
 	return r.base.CheckReviewAccess(ctx, c, use)
 }
