@@ -232,6 +232,18 @@ func reviewPost(t *testing.T, h http.Handler, initialRoutes int, extraAccept ...
 		if (status != http.StatusOK || !slices.Contains(extraAccept, zoneFactsMedia)) && strings.Contains(w.Body.String(), `"facts"`) {
 			t.Fatalf("%s status %d unexpectedly disclosed zone facts", path, status)
 		}
+		if path == "/recommendations/review" {
+			switch status {
+			case http.StatusGone:
+				if w.Body.String() != "review expired; plan again\n" {
+					t.Fatal("stale review response must contain only the expiry message")
+				}
+			case http.StatusGatewayTimeout:
+				if w.Body.String() != "review request expired\n" {
+					t.Fatal("timed out review response must contain only the timeout message")
+				}
+			}
+		}
 		var got liveReviewReport
 		if status == http.StatusOK {
 			if strings.Contains(w.Body.String(), "reserve-bound-fixture") {
@@ -455,14 +467,23 @@ type parkingReviewMap struct {
 	zoneReviewMap
 	carNode              int64
 	resolved, membership bool
+	parkingEvidenceChange
+}
+
+type parkingEvidenceChange struct {
+	nodeNamed, siteNamed bool
+	wayErr, siteErr      error
 }
 
 var eastParking = planner.Point{Latitude: 59, Longitude: 18.001}
 
 func (m *parkingReviewMap) StoppingWay(ctx context.Context, load planner.AccessLoad, id int64) (planner.StoppingWayEvidence, error) {
+	if m.wayErr != nil {
+		return planner.StoppingWayEvidence{}, m.wayErr
+	}
 	w, err := m.zoneReviewMap.StoppingWay(ctx, load, id)
 	w.ParkingNodes = append(w.ParkingNodes, planner.ParkingNode{
-		ID: 88, At: eastParking, Restriction: planner.NoRestrictionRecorded, SiteChecked: true,
+		ID: 88, At: eastParking, Restriction: planner.NoRestrictionRecorded, SiteChecked: true, NamedByMarkedSite: m.nodeNamed,
 	})
 	return w, err
 }
@@ -477,7 +498,61 @@ func (m *parkingReviewMap) ResolveDrivingStop(ctx context.Context, p planner.Sto
 
 func (m *parkingReviewMap) ParkingSite(_ context.Context, load planner.AccessLoad, kind string, id int64) (bool, error) {
 	m.membership = load == (planner.AccessLoad{ID: m.load, SHA256: clearSHA256}) && kind == "n" && id == 88
-	return !m.membership, nil
+	return !m.membership || m.siteNamed, m.siteErr
+}
+
+func TestLiveParkingEvidenceReplay(t *testing.T) {
+	const reject = `"action":"reject","zone":7`
+	const undo = `"action":"undo"`
+	for _, tc := range []struct {
+		name   string
+		change parkingEvidenceChange
+		status int
+	}{
+		{"node membership", parkingEvidenceChange{nodeNamed: true}, 410},
+		{"site membership", parkingEvidenceChange{siteNamed: true}, 410},
+		{"way error", parkingEvidenceChange{wayErr: fmt.Errorf("way unavailable")}, 410},
+		{"site error", parkingEvidenceChange{siteErr: fmt.Errorf("site unavailable")}, 410},
+		{"site deadline", parkingEvidenceChange{siteErr: context.DeadlineExceeded}, 504},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &parkingReviewMap{zoneReviewMap: zoneReviewMap{
+				sameWayParking: sameWayParking{parkingReportMap{highway: "service", marked: true}}, load: 1,
+			}, carNode: 88}
+			post := reviewPost(t, zoneReviewHandler(t, reportInputsWithMap(t, m).Planner, true), 1, zoneFactsMedia)
+			first := post("/recommendations", reviewSearch, 200)
+			// Retry the identical request after restoring only the evidence.
+			replay := func(revision int, action string) liveReviewReport {
+				t.Helper()
+				const path = "/recommendations/review"
+				body := fmt.Sprintf(`{"token":%q,"revision":%d,"route":0,%s}`, first.Review.Token, revision, action)
+				m.parkingEvidenceChange = tc.change
+				post(path, body, tc.status)
+				m.parkingEvidenceChange = parkingEvidenceChange{}
+				return post(path, body, 200)
+			}
+			check := func(r liveReviewReport, rev int, zone reviewZone, kind int16, seconds string) {
+				t.Helper()
+				zone.Facts = &reviewFacts{TypeID: kind, AdditionalTimeSeconds: seconds}
+				if r.Review.Token == "" || r.Review.Token != first.Review.Token || r.Review.Revision != rev ||
+					len(r.Routes[0]) != 1 || r.Routes[0][0].Zone != zone.ID ||
+					!reflect.DeepEqual(r.RouteInfo[0].Map.Zones, []reviewZone{zone}) {
+					t.Fatalf("want revision %d with verified visit to %s, got revision %d zones %+v", rev, zone.Name, r.Review.Revision, r.RouteInfo[0].Map.Zones)
+				}
+			}
+			check(first, 0, westZone, 6, "84")
+			next := replay(0, reject)
+			check(next, 1, eastZone, 8, "114")
+			if next.Review.Suggested != 8 || !next.Review.CanUndo {
+				t.Fatal("missing parking replacement or Undo")
+			}
+			back := replay(1, undo)
+			check(back, 2, westZone, 6, "84")
+			if back.Review.CanUndo || !reflect.DeepEqual(back.RouteInfo, first.RouteInfo) || !reflect.DeepEqual(back.Routes, first.Routes) {
+				t.Fatal("Undo did not restore original visit")
+			}
+		})
+	}
 }
 
 func TestLiveParkingReplacement(t *testing.T) {
