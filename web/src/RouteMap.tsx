@@ -267,13 +267,13 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
   function projectToScreen(p: XY, camera: View) {
     return { x: width / 2 + (p.x - camera.x) * camera.scale, y: height / 2 + (p.y - camera.y) * camera.scale }
   }
-  // On short drives the focused view can still show both endpoints.
+  // Protect each visible endpoint, even if the other end is off screen.
   // Leave the 10px pin radius plus a small gap beside the controls.
   if (detail && detail.scale > overview.scale && focus && !selectedWalk) {
     const camera = detail
-    const ends = [stops[0]!, stops.at(-1)!].map(p => projectToScreen(p, camera))
+    const ends = [stops[0]!, stops.at(-1)!].map(p => projectToScreen(p, camera)).filter(onScreen)
     const shift = Math.max(0, ...ends.filter(p => !clearOfControls(p, 12, 10)).map(p => p.x + 12 - controlsLeft))
-    if (shift && ends.every(p => onScreen(p) && p.x - shift >= 28) &&
+    if (shift && ends.every(p => p.x - shift >= 28) &&
       [focus.stop, focus.point].every(p => projectToScreen(p, camera).x - shift >= 48)) {
       detail = { ...camera, x: camera.x + shift / camera.scale }
     }
