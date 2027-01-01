@@ -147,27 +147,48 @@ test('kept pins reveal individual facts at a shared stop without changing consen
   expect(screen.getAllByText('Requires private road')).toHaveLength(1)
   screen.getByText('This route includes private property. Please reconsider this route.')
   expect(post).toHaveBeenCalledTimes(1)
-  const reveal = vi.fn()
-  row.scrollIntoView = reveal
+  const panel = screen.getByRole('region', { name: 'Stops and route details' })
+  panel.scrollTop = 56
   click(/I confirm taking/)
   await screen.findByText('Route confirmed')
-  expect(reveal).not.toHaveBeenCalled()
-  click(/^Zone 3, FarPark/)
-  expect(reveal).toHaveBeenCalled()
-  // A taller confirmed visit must reveal its name even after scrolling and reselecting.
-  const panel = screen.getByRole('region', { name: 'Stops and route details' })
+  expect(panel.scrollTop).toBe(0)
+  screen.getByText('Extra time · +1 min 53 s')
+  expect(row.textContent).not.toMatch(/Zone 1 of 3|pts|to this zone/)
+  // Reselect the pre-confirmation pin, then switch within the same oversized visit.
   Object.defineProperty(panel, 'clientHeight', { value: 94 })
   Object.defineProperty(row, 'offsetHeight', { value: 110 })
   panel.getBoundingClientRect = () => new DOMRect(0, 277, 300, 94)
   row.getBoundingClientRect = () => new DOMRect(0, 277 + 40 - panel.scrollTop, 300, 110)
-  for (const pin of [/^Zone 1, NearPark/, /^Zone 2, MiddlePark/, /^Zone 2, MiddlePark/]) {
+  const near = button(/^Zone 1, NearPark/)
+  near.focus()
+  panel.scrollTop = 56
+  fireEvent.click(near, { detail: 0 })
+  expect(document.activeElement).toBe(near)
+  expect(panel.scrollTop).toBe(40)
+  expect(row.textContent).toContain('Zone 1 of 3 · NearPark')
+  expect(row.textContent).toContain('117 pts · 0 pts/h · Water Zone · +24 s')
+  expect(row.textContent).toContain('6 m to this zone')
+  for (let tap = 0; tap < 2; tap++) {
     panel.scrollTop = 56
-    click(pin)
+    click(/^Zone 2, MiddlePark/)
     expect(panel.scrollTop).toBe(40)
+    expect(row.textContent).toContain('Zone 2 of 3 · MiddlePark')
+    expect(row.textContent).toContain('0 pts · 6 pts/h · +24 s')
+    expect(row.textContent).toContain('12 m to this zone')
+    expect(row.textContent).not.toMatch(/Zone 1 of 3|Water Zone|6 m to this zone/)
   }
+  click(/^Zone 3, FarPark/)
+  expect(row.textContent).toContain('0 pts · 0 pts/h · +36 s')
+  expect(row.textContent).not.toMatch(/6 pts\/h|12 m to this zone/)
+  // Rotation reflows the estimate and earlier stops without changing the active pin.
+  row.getBoundingClientRect = () => new DOMRect(0, 277 + 84 - panel.scrollTop, 224, 160)
+  fireEvent.resize(window)
+  expect(panel.scrollTop).toBe(84)
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  expect(row.textContent).toContain('Requires private road')
   screen.getByText('Route confirmed')
-  expect(screen.queryByText(/· Kept/)).toBeNull()
-  expect(screen.queryByRole('button', { name: /Suggest another|Use this route/ })).toBeNull()
+  expect(screen.queryByText(/· Kept|· Pending/)).toBeNull()
+  expect(screen.queryByRole('button', { name: /Suggest another|Use this route|Keep zone|Review zones|Undo|I confirm/ })).toBeNull()
   expect(post).toHaveBeenCalledTimes(2)
 })
 
