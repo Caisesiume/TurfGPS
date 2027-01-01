@@ -1310,9 +1310,35 @@ followed by its legal successor. Include histories outside the paths
 chosen for this journey. Reject either file on a failed read, missing
 or extra rows, ambiguity or disagreement with the checked graph.
 
-Only fixtures supply these records today. Production still withholds
-parking detours pending an independent reviewer, an exhaustive transition
-publisher and a matching cut graph for the exact build.
+**Compiling parking evidence.** From `service/`, run the offline compiler
+only with inputs and SHA-256 pins obtained through separate channels.
+
+```sh
+go run ./cmd/parking-export -load "$LOAD_ID" -extract "$EXTRACT_SHA256" \
+  -profile "$PROFILE" -tiles "$TILE_VERSION" -partition "$PARTITION" \
+  -engine engine.tsv -engine-sha256 "$ENGINE_PIN" \
+  -review decisions.tsv -review-sha256 "$DECISIONS_PIN" -out "$NEW_DIRECTORY"
+```
+
+Both inputs use the header above with their own format and row count.
+In `engine-v1`, give every directed state a unique integer ID from 1 to
+the number of states. Each row gives the ID, seven state fields and a
+comma-separated list of **all** legal successor IDs, or `-` for a verified
+dead end. Preserve each history across every interior cut. Obtain these
+decisions from the routing engine for that build. Sample routes and the
+planner's candidate graph cannot establish completeness. In
+`review-input-v1`, append a reviewer and source reference to each
+`review-v1` row. Record each reviewed public direction independently.
+Keep this input private.
+
+The compiler stages `turns.tsv`, `review.tsv` and `publication.json`
+together. The JSON contains the build identity and input and output hashes.
+Convey the approved output pins and partition independently to the consumer.
+The compiler validates structure and consistency. It cannot certify the
+review or detect a source engine omitting an entire legal branch.
+Only fixtures supply these inputs today. Production still withholds
+parking detours pending reviewed public entrances, exhaustive routing
+engine data and a matching cut graph for the exact build.
 
 **Parking sets (RD-081, RD-082, RD-083).** Use the independent outlines
 above. Membership flags, parking nodes and access polygons alone cannot
