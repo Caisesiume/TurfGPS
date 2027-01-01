@@ -192,7 +192,7 @@ function validMap(value: unknown, visits: StopNotice[], placed?: PlacementEcho, 
     }
   }
   if (index !== zones.length) return false
-  if (hasPrivate) validatePrivateAccess(value.private_access, legs, zones)
+  if (hasPrivate) validatePrivateAccess(value.private_access, legs, zones, visits)
   return true
 }
 
@@ -315,7 +315,7 @@ function readReport(text: string, source: 'file' | 'service', placed?: Placement
     if (hasPrivate && (privateVisits !== true || placed || edit || data.routes.length !== 1 ||
       !exactFields(data, 'routes', 'routeInfo', 'candidateLimitNotice') ||
       !exactFields(info, 'stretch', 'zoneDataStale', 'additionalTimeSeconds', 'map') ||
-      !data.routes[0]!.every(stop => exactFields(stop, 'zone', 'notices')))) {
+      !data.routes[0]!.every(stop => exactFields(stop, 'zone', 'notices', ...(stop.additionalZones?.length ? ['additionalZones'] : []))))) {
       throw new Error('Unsupported private report')
     }
     if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed, hasPrivate))) {

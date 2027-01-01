@@ -2,45 +2,138 @@ package planner
 
 import "slices"
 
-// PrivateVisit indexes the checked leg, its shape vertex and its Marked
-// entry, all zero-based. It conveys no permission to drive or stop.
+// PrivateVisit indexes the checked leg and its shape vertex. Mark indexes
+// Marked on a warned leg, or is -1 for a proved clean visit. Neither
+// result grants permission to drive or stop.
 type PrivateVisit struct{ Leg, Vertex, Mark int }
 
-// PrivateVisits reports one proven private way per stop in presentation
-// order (RD-109). A missing proof withholds the entire report.
+// PrivateVisits reports one result per presented stop (RD-109). A missing
+// proof for any capture withholds the entire report.
 func (a PresentedAlternative) PrivateVisits() ([]PrivateVisit, bool) {
 	drive := a.Journey.ordinary
-	if drive == nil || drive != a.Base.ordinary || len(a.Stops) == 0 || a.JourneyUpper != nil ||
+	if drive == nil || drive != a.Base.ordinary || drive.load.ID <= 0 || drive.load.SHA256 == "" ||
+		len(a.Stops) == 0 || a.JourneyUpper != nil || len(drive.route.Locations) != len(drive.route.Legs)+1 ||
 		!a.Base.sameCheckedDrive(drive.route) || !a.Journey.sameCheckedDrive(drive.route) {
 		return nil, false
 	}
-	stops := make([]Stop, len(a.Stops))
-	seen := make(map[int32]bool, len(stops))
-	for i, p := range a.Stops {
-		s := p.Stop
-		if s.verified == nil || s.network == nil || s.network.NodeID != 0 || len(s.network.JoinedWays) != 0 || len(s.network.admitted) != 0 ||
-			s.additional != nil || p.ReserveUpperBound != 0 || s.Uncertainty.CoordinateBorderline ||
-			s.Zone <= 0 || seen[s.Zone] || s.Time <= 0 || (s.access != AccessDirectRoad && s.access != AccessParkAndWalk) {
+	warned := false
+	for _, l := range drive.route.Legs {
+		if l.Warned != (len(l.Marked) > 0) {
 			return nil, false
 		}
-		seen[s.Zone] = true
-		stops[i] = s
+		warned = warned || l.Warned
 	}
-	// Recheck identity, global vertex, visit order and the full partition
-	// against the retained ordinary edges before indexing by a visit.
-	if checkOnRoute(a.Journey, stops) != nil {
+	if !warned {
 		return nil, false
 	}
-	visits := make([]PrivateVisit, len(stops))
-	for i, s := range stops {
-		v := s.verified.visit
-		mark, ok := drive.route.Legs[v.leg].privateWayAt(v.vertex, s.network.WayID)
+
+	r := a.review
+	if r != nil && (r.base.road == nil || r.base.load != drive.load || r.base.road.Route.ordinary != drive ||
+		!r.base.road.Route.sameCheckedDrive(drive.route)) {
+		return nil, false
+	}
+	seen := make(map[int32]bool)
+	var members []Stop
+	visits := make([]PrivateVisit, len(a.Stops))
+	previous := -1
+	for i, p := range a.Stops {
+		s := p.Stop
+		if p.ReserveUpperBound != 0 || !s.reportableVisit() || *s.routeVertex <= previous {
+			return nil, false
+		}
+		previous = *s.routeVertex
+		v, ok := drive.visitAccess(s)
 		if !ok {
 			return nil, false
 		}
-		visits[i] = PrivateVisit{Leg: v.leg, Vertex: v.vertex, Mark: mark}
+		ids := s.ZoneIDs()
+		for _, id := range ids {
+			if id <= 0 || seen[id] || (r != nil && r.shown[id] != 1) {
+				return nil, false
+			}
+			seen[id] = true
+		}
+		if s.verified != nil && s.additional == nil && r == nil {
+			members = append(members, s)
+		} else {
+			checked, ok := r.visitMembers(s, ids)
+			if !ok {
+				return nil, false
+			}
+			members = append(members, checked...)
+		}
+		visits[i] = v
+	}
+	// Recheck every individual network correlation and warnedVisit against
+	// the exact global occurrence, in the order of the presented captures.
+	if (r != nil && len(seen) != len(r.shown)) || checkOnRoute(a.Journey, members) != nil {
+		return nil, false
 	}
 	return visits, true
+}
+
+// Discovery counts both copies of a waypoint. Resolve its global index
+// without searching by coordinate, which may occur on several legs.
+func (drive *warnedDrive) visitAccess(s Stop) (PrivateVisit, bool) {
+	vertex := *s.routeVertex
+	for i, l := range drive.route.Legs {
+		if vertex >= len(l.Shape) {
+			vertex -= len(l.Shape)
+			continue
+		}
+		if vertex <= 0 || vertex >= len(l.Shape)-1 || l.Shape[vertex] != s.At || l.Shape[vertex-1] == s.At || l.Shape[vertex+1] == s.At {
+			return PrivateVisit{}, false
+		}
+		if l.Warned {
+			mark, ok := l.privateWayAt(vertex, s.network.WayID)
+			return PrivateVisit{Leg: i, Vertex: vertex, Mark: mark}, ok && s.verified != nil
+		}
+		// checkOnRoute partitions warned edges. Check the retained clean
+		// geometry too, independently of the displayed copies.
+		partition := visitPartition{edges: l.Edges, shape: l.Shape}
+		if s.verified != nil || !partition.through(vertex) || !partition.through(len(l.Shape)-1) || len(partition.edges) != 0 {
+			return PrivateVisit{}, false
+		}
+		return PrivateVisit{Leg: i, Vertex: vertex, Mark: -1}, true
+	}
+	return PrivateVisit{}, false
+}
+
+func (s Stop) reportableVisit() bool {
+	n := s.network
+	return s.routeVertex != nil && n != nil && n.NodeID == 0 && len(n.JoinedWays) == 0 && len(n.admitted) == 0 &&
+		s.Time > 0 && !s.Uncertainty.CoordinateBorderline && (s.access == AccessDirectRoad || s.access == AccessParkAndWalk)
+}
+
+// Clean stops have no warnedVisit. Use the private classification index
+// retained before presentation. For a group require the original evaluated
+// prefix and each frozen, individually priced walk, without replaying it.
+func (r *reviewIndex) visitMembers(s Stop, ids []int32) ([]Stop, bool) {
+	if r == nil || (s.additional != nil && len(ids) < 2) {
+		return nil, false
+	}
+	members := make([]Stop, len(ids))
+	var previous ClassifiedCandidate
+	for i, id := range ids {
+		m, ok := r.priced(id)
+		if !ok || !m.reportableVisit() || *m.routeVertex != *s.routeVertex ||
+			(m.verified == nil) != (s.verified == nil) {
+			return nil, false
+		}
+		d := r.candidates[id]
+		if s.additional == nil {
+			if m != s || (m.verified == nil && m.access == AccessParkAndWalk && !r.base.prefixEligible(d)) {
+				return nil, false
+			}
+		} else {
+			if !r.matchesPrefix(id, s) || (i > 0 && checkedSuffix(previous, d.candidate) == nil) {
+				return nil, false
+			}
+			previous = d.candidate
+		}
+		members[i] = m
+	}
+	return members, true
 }
 
 // Journey.same deliberately ignores warning evidence for cost comparisons.
@@ -51,7 +144,7 @@ func (j Journey) sameCheckedDrive(original Journey) bool {
 }
 
 func (l Leg) privateWayAt(vertex int, way int64) (int, bool) {
-	if vertex <= 0 || vertex >= len(l.Shape)-1 || way <= 0 {
+	if way <= 0 {
 		return 0, false
 	}
 	found := -1
@@ -65,7 +158,7 @@ func (l Leg) privateWayAt(vertex int, way int64) (int, bool) {
 		}
 		found = i
 	}
-	if found < 0 || l.Shape[vertex-1] == l.Shape[vertex] || l.Shape[vertex+1] == l.Shape[vertex] {
+	if found < 0 {
 		return 0, false
 	}
 

@@ -1,8 +1,10 @@
 import { parseMarks, type Mark, type Point } from './journey'
 
+type VisitZones = { zone: number; additionalZones?: number[] }
+
 export type PrivateAccess = {
   warnings: { leg: number; marked: Mark[] }[]
-  visits: { zone: number; leg: number; vertex: number; mark: number }[]
+  visits: (VisitZones & { leg: number; vertex: number; mark: number | null })[]
 }
 
 function check(condition: unknown): asserts condition {
@@ -20,11 +22,11 @@ function index(value: unknown): value is number {
 
 // The ordinary map validator has already matched zones to the ordered report stops.
 export function validatePrivateAccess(value: unknown, legs: { shape: Point[] }[],
-  zones: { id: number; stop: Point }[]): asserts value is PrivateAccess {
+  zones: { id: number; stop: Point }[], stops: VisitZones[]): asserts value is PrivateAccess {
   fields(value, 'warnings', 'visits')
   const { warnings, visits } = value
   check(Array.isArray(warnings) && warnings.length && Array.isArray(visits) &&
-    visits.length && visits.length === zones.length)
+    visits.length && visits.length === stops.length)
   const byLeg = new Map<number, Mark[]>()
   let previous = -1
   for (const warning of warnings) {
@@ -36,27 +38,43 @@ export function validatePrivateAccess(value: unknown, legs: { shape: Point[] }[]
   }
 
   const seen = new Set<number>()
+  let first = 0
   let lastLeg = -1
   let lastVertex = -1
   for (const [i, visit] of visits.entries()) {
-    fields(visit, 'zone', 'leg', 'vertex', 'mark')
-    const { zone, leg, vertex, mark } = visit
-    const { id, stop } = zones[i]!
-    check(zone === id && id <= 2147483647 && !seen.has(id))
-    check(index(leg) && index(vertex) && index(mark) &&
+    const expected = stops[i]!
+    const extra = expected.additionalZones
+    fields(visit, 'zone', 'leg', 'vertex', 'mark', ...(extra ? ['additionalZones'] : []))
+    const { zone, additionalZones, leg, vertex, mark } = visit
+    check(zone === expected.zone)
+    if (extra) {
+      check(Array.isArray(additionalZones) && additionalZones.length === extra.length &&
+        extra.every((id, j) => additionalZones[j] === id))
+    }
+    const { stop } = zones[first]!
+    for (const id of [expected.zone, ...extra ?? []]) {
+      check(id <= 2147483647 && !seen.has(id))
+      seen.add(id)
+      first++
+    }
+    check(index(leg) && leg < legs.length && index(vertex) &&
       (leg > lastLeg || (leg === lastLeg && vertex > lastVertex)))
-    const marks = byLeg.get(leg)
-    check(marks)
-    const way = marks[mark]
-    check(way?.kind === 'way' && way.from < vertex && vertex < way.to)
-    check(marks.every((m, j) => j === mark || vertex < m.from || vertex > m.to))
     const shape = legs[leg]!.shape
+    check(vertex > 0 && vertex < shape.length - 1)
+    const marks = byLeg.get(leg)
+    if (marks) {
+      check(index(mark))
+      const way = marks[mark]
+      check(way?.kind === 'way' && way.from < vertex && vertex < way.to)
+      check(marks.every((m, j) => j === mark || vertex < m.from || vertex > m.to))
+    } else {
+      check(mark === null)
+    }
     const point = shape[vertex]!
     check(point.latitude === stop.latitude && point.longitude === stop.longitude)
     for (const p of [shape[vertex - 1]!, shape[vertex + 1]!]) {
       check(p.latitude !== stop.latitude || p.longitude !== stop.longitude)
     }
-    seen.add(id)
     lastLeg = leg
     lastVertex = vertex
   }

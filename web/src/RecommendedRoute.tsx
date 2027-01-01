@@ -251,7 +251,10 @@ function SelectedRoute({ session, geometry, info, editor }: {
       setActive(next)
     }
   }
-  const at = active === undefined ? undefined : numbered.findIndex(({ first, count }) => active < first + count)
+  function stopIndex(index: number) {
+    return numbered.findIndex(({ first, count }) => index < first + count)
+  }
+  const at = active === undefined ? undefined : stopIndex(active)
   // Shared walks overlap. Only the last path covers the full visit.
   const group = at === undefined ? undefined : numbered[at]
   const metres = group && zones[group.first + group.count - 1]?.walk?.outbound_metres
@@ -280,22 +283,24 @@ function SelectedRoute({ session, geometry, info, editor }: {
   )
   const estimate = <p className="text-center text-xs text-slate-600">Manoeuvre times are estimates. Allow time to rejoin traffic.</p>
   if (access) {
-    // The decoder verifies the ordered, single-zone visits and their exact marks.
-    const visits = access.visits.map(({ zone, leg, vertex, mark }, index): VerifiedVisit => ({
-      visitId: String(zone),
-      stop: zones[index]!.stop,
-      zones: [zones[index]!],
-      privateRoadAssociation: JSON.stringify([leg, vertex, mark, journey.legs[leg]!.marked![mark]]),
-      notices: stops[index]!.notices,
-    }))
+    const visits = access.visits.map(({ zone, leg, vertex, mark }, index): VerifiedVisit => {
+      const { first, count, stop } = numbered[index]!
+      return {
+        visitId: JSON.stringify([zone, leg, vertex]),
+        stop: zones[first]!.stop,
+        zones: [zones[first]!, ...zones.slice(first + 1, first + count)],
+        privateRoadAssociation: mark === null ? null : JSON.stringify([mark, journey.legs[leg]!.marked![mark]]),
+        notices: stop.notices,
+      }
+    })
     return (
       <>
         <RouteMap journey={journey} zones={zones} visits={numbered} active={active} onZone={index => {
           setActive(index)
-          visitList.current?.children[index]?.scrollIntoView?.({ block: 'start' })
+          visitList.current?.children[stopIndex(index)]?.scrollIntoView?.({ block: 'start' })
         }} />
         <div className="review-panel mx-auto flex! min-h-0 w-full max-w-xl basis-[50dvh] flex-col overflow-hidden!">
-          <RouteConfirmation journey={journey} verifiedVisits={visits} activeVisit={active} visitList={visitList}>
+          <RouteConfirmation journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}>
             <section aria-label="Route details" className="space-y-1 py-2 text-sm wrap-anywhere">
               {range ? <ReserveRange range={range} /> : (
                 <p><strong>Extra time · {addedTime(info.additionalTimeSeconds)}</strong> · {info.stretch ? 'Over time limit' : 'Within time limit'}</p>

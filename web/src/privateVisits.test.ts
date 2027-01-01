@@ -85,3 +85,39 @@ test('repeated coordinates require distinct occurrences in driving order', () =>
   expect(() => read(repeated(3, 1))).toThrow()
   expect(() => read(repeated(1, 1))).toThrow()
 })
+
+test('mixed visits require explicit unaffected evidence on an intact unmarked leg', () => {
+  const mixed = { warnings: warnings.slice(0, 1), visits: [visits[0], { ...visits[1], mark: null }] }
+  const text = withAccess(mixed)
+  expect(read(text).routeInfo?.[0]?.map?.private_access).toEqual(mixed)
+  for (const invalid of [
+    text.replace(',"mark":null', ''),
+    text.replace('"mark":null', '"mark":0'),
+    text.replace('"mark":0', '"mark":null'),
+    text.replace('"leg":1', '"leg":2'),
+    ...[[a, b, a], [a, a, b], [b, a, a], [b, a]].map(shape =>
+      text.replace(JSON.stringify(legs[1]), JSON.stringify({ shape }))),
+    withAccess({ ...mixed, warnings }),
+    text.replace(JSON.stringify(legs[1]), JSON.stringify({ shape: [b, a, b, a, b] }))
+      .replace(JSON.stringify(mixed.warnings), JSON.stringify([...mixed.warnings,
+        { leg: 1, marked: [{ ...way, from: 2, to: 4 }] }])),
+  ]) expect(() => read(invalid)).toThrow()
+})
+
+test('group boundaries and ordered members must agree with notices and flattened zones', () => {
+  const additionalZones = [8, 10]
+  const group = [{ ...route[0], additionalZones }, route[1]]
+  const grouped = [{ ...visits[0], additionalZones }, visits[1]]
+  const flat = [zones[0], ...additionalZones.map(id => ({ ...zones[0], id })), zones[1]]
+  function decode(first: unknown, mapped = flat, stops = group) {
+    const private_access = { warnings, visits: [first, grouped[1]] }
+    return read(JSON.stringify({ ...report, routes: [stops], routeInfo: [{ ...info, map: { ...map, zones: mapped, private_access } }] }))
+  }
+  expect(decode(grouped[0]).routeInfo?.[0]?.map?.private_access?.visits).toEqual(grouped)
+  for (const additionalZones of [undefined, [], [8], [10, 8], [8, 9], [8, 10, 11], null, '8']) {
+    expect(() => decode({ ...visits[0], additionalZones })).toThrow()
+  }
+  expect(() => decode(grouped[0], [flat[0], flat[2], flat[1], flat[3]])).toThrow()
+  expect(() => decode(grouped[0], flat, [...group].reverse())).toThrow()
+  expect(() => read(withAccess({ warnings, visits: [{ ...visits[0], additionalZones: [] }, visits[1]] }))).toThrow()
+})

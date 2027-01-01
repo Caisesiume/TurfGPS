@@ -106,3 +106,62 @@ func TestPrivateVisitsWire(t *testing.T) {
 		t.Error("wrong stop", err)
 	}
 }
+
+func TestPrivateVisitsMixed(t *testing.T) {
+	l := privateLegFixture()
+	clear := planner.Leg{Shape: []planner.Point{l.Shape[2], {Latitude: 3}, {Latitude: 4}}}
+	l.Marked = l.Marked[1:]
+	a := planner.PresentedAlternative{
+		Journey: planner.Journey{Legs: []planner.Leg{l, clear}},
+		Stops:   []planner.PresentedStop{{Stop: planner.Stop{Zone: 7, At: l.Shape[1]}}, {Stop: planner.Stop{Zone: 8, At: clear.Shape[1]}}},
+	}
+	visits := []planner.PrivateVisit{{Leg: 0, Vertex: 1, Mark: 0}, {Leg: 1, Vertex: 1, Mark: -1}}
+	access, err := encodePrivateAccess(a, visits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(access.Visits)
+	if err != nil || string(raw) != `[{"zone":7,"leg":0,"vertex":1,"mark":0},{"zone":8,"leg":1,"vertex":1,"mark":null}]` {
+		t.Fatal(string(raw), err)
+	}
+	for name, change := range map[string]func(){
+		"warned null":      func() { visits[0].Mark = -1 },
+		"unknown sentinel": func() { visits[1].Mark = -2 },
+		"clear marked":     func() { visits[1].Mark = 0 },
+		"start":            func() { visits[1].Vertex = 0; a.Stops[1].At = clear.Shape[0] },
+		"end":              func() { visits[1].Vertex = 2; a.Stops[1].At = clear.Shape[2] },
+		"wrong vertex":     func() { a.Stops[1].At = l.Shape[1] },
+		"duplicate zone":   func() { a.Stops[1].Zone = 7 },
+		"unmarked warning": func() { a.Journey.Legs[1].Warned = true },
+		"hidden warning":   func() { a.Journey.Legs[1].Marked = l.Marked },
+		"reserve":          func() { a.Stops[1].ReserveUpperBound = 1 },
+	} {
+		stop, first, last := a.Stops[1], visits[0], visits[1]
+		change()
+		if got, err := encodePrivateAccess(a, visits); got != nil || !errors.Is(err, errWarning) {
+			t.Error(name, got, err)
+		}
+		a.Stops[1], visits[0], visits[1], a.Journey.Legs[1] = stop, first, last, clear
+	}
+	var out bytes.Buffer
+	if err := writePrivateReport(t.Context(), &out, []planner.PresentedAlternative{a}, "", false); !errors.Is(err, errWarning) || out.Len() != 0 {
+		t.Fatal(err, &out)
+	}
+}
+
+func TestPrivateVisitGroupBinding(t *testing.T) {
+	seen := make(map[int32]bool)
+	v := privateVisit{Leg: 1, Vertex: 3}
+	if !v.bindZones([]int32{7, 9, 2}, seen) {
+		t.Fatal("group rejected")
+	}
+	raw, err := json.Marshal(v)
+	if err != nil || string(raw) != `{"zone":7,"additionalZones":[9,2],"leg":1,"vertex":3,"mark":null}` {
+		t.Fatal(string(raw), err)
+	}
+	for _, ids := range [][]int32{nil, {9}, {4, 7}, {5, 5}, {6, 0}, {-1}} {
+		if v.bindZones(ids, seen) {
+			t.Error("accepted", ids)
+		}
+	}
+}

@@ -410,11 +410,15 @@ for one read-only route with a verified visit sequence. Production leaves
 it disabled. The usual refusal for an unproved warning is HTTP 422.
 
 `planner.PresentedAlternative.PrivateVisits` checks the unchanged ordinary
-drive, classified visit, driving way and interior vertex of each marked
-stretch. This first case requires each visit to be on a marked way.
-Mixed, grouped, edited, ambiguous and detour cases remain withheld.
+drive, classified visit, driving way and interior vertex. A private visit
+must sit strictly inside a proved marked way. An unaffected visit needs
+a separately checked leg without marks. Each grouped visit binds every
+capture to its original priced group in order. Ambiguous visits, detours
+and edits remain withheld.
 `httpapi/privatevisits.go` preserves all marks in leg order. The visit
-references use zero-based leg, vertex and mark indices. OSM IDs travel as
+references use zero-based leg, vertex and mark indices. A proved clean
+visit has an explicit `null` mark. Groups include `additionalZones` in
+capture order and share a single stop notice. OSM IDs travel as
 decimal strings. The client checks the response type and visit bindings
 before showing the stripes, stop notices and single route confirmation.
 The confirmed view stays in memory. The Go handler and live browser tests
