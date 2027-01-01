@@ -239,6 +239,14 @@ func (r *reviewIndex) reviewReport(ctx context.Context, selection reviewSelectio
 	if drive != nil && (len(selection.accepted) > 1 || (len(selection.accepted) == 1) != (selection.private != nil)) {
 		return empty, ErrReviewStale
 	}
+	// Confirmation covers the entire drive, even after the last removal.
+	if drive != nil {
+		for _, leg := range drive.route.Legs {
+			if err := b.planner.recheckReviewLeg(ctx, leg); err != nil {
+				return empty, err
+			}
+		}
+	}
 	ids := selection.pricedIDs()
 	stops, err := r.reviewStops(ctx, ids)
 	if err != nil {
