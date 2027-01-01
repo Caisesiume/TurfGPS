@@ -205,6 +205,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const zoneId = useId()
   const privatePanel = useRef<HTMLDivElement>(null)
   const privateHeading = useRef<HTMLParagraphElement>(null)
+  const [awaitingPin, setAwaitingPin] = useState(false)
   const visitList = useRef<HTMLOListElement>(null)
   const details = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -218,8 +219,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
     const row = visitList.current?.querySelector<HTMLElement>('[aria-current="true"]')
     const title = privateHeading.current
     const panel = details.current
-    // Start at the kept heading or, after confirmation, the name of an
-    // oversized visit. Nearest-edge scrolling can leave its name clipped.
+    // Start at the selected zone. Nearest-edge scrolling can clip its name.
     if (panel && row && (row.contains(title) || (!title && row.offsetHeight > panel.clientHeight))) {
       panel.scrollTop += row.getBoundingClientRect().top - panel.getBoundingClientRect().top
       return
@@ -256,6 +256,8 @@ function SelectedRoute({ session, geometry, info, editor }: {
 
   useLayoutEffect(() => {
     function onResize() {
+      // Rotation can move the selected visit below the fold as earlier stops wrap.
+      if (privateHeading.current?.classList.contains('private-inspection')) revealVisit()
       const panel = details.current
       const footer = review.current?.parentElement
       const row = panel?.querySelector<HTMLElement>('[data-notice]:focus')
@@ -310,7 +312,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
     if (!row && offer) panel.scrollTop += offer.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8
     const launcher = row ?? offer ?? review.current ?? heading.current
     launcher?.focus({ preventScroll: true })
-  }, [active, revision, pending, error, session.skipped, session.proposal, focused, geometry.private_access])
+  }, [active, awaitingPin, revision, pending, error, session.skipped, session.proposal, focused, geometry.private_access])
   const range = info.additionalTimeRangeSeconds
   const stops = report.routes[route]!
   const numbered = numberedStops(stops)
@@ -369,11 +371,13 @@ function SelectedRoute({ session, geometry, info, editor }: {
       <p><strong>Extra time · {addedTime(info.additionalTimeSeconds)}</strong> · {info.stretch ? 'Over time limit' : 'Within time limit'}</p>
     )
     const ready = !remaining.length && !session.proposal && !session.unavailable
-    const zoneHeading = (
+    const zoneHeading = (confirmed: boolean) => (
       <p ref={privateHeading} id={zoneId} aria-live="polite" aria-atomic="true"
-        className={(focused ? 'private-heading' : 'min-w-0 basis-full') + ' text-sm font-semibold wrap-anywhere text-[#006451]'}>
+        className={(focused ? 'private-heading' : 'min-w-0 basis-full') +
+          (confirmed ? ' private-inspection' : '') + ' text-sm font-semibold wrap-anywhere text-[#006451]'}>
         {inspecting && selected && <>
-          Zone {active + 1} of {zones.length} · {selected.name} · {canKeep ? 'Pending' : 'Kept'}
+          Zone {active + 1} of {zones.length} · {selected.name}
+          {!confirmed && (canKeep ? ' · Pending' : ' · Kept')}
           {!visit?.reserve && <SelectedZoneFacts facts={selected.facts} />}
           {selected.walk && <span className="block">Walk{selected.walk.outbound_metres !== undefined &&
             ' · ' + walkDistance(selected.walk.outbound_metres) + ' to this zone'}
@@ -396,7 +400,8 @@ function SelectedRoute({ session, geometry, info, editor }: {
     return (
       <>
         <RouteMap journey={journey} zones={zones} visits={numbered} active={active} onZone={index => {
-          if (index === active) revealVisit()
+          if (awaitingPin) setAwaitingPin(false)
+          if (index === active && !awaitingPin) revealVisit()
           else openDetails(index)
         }} />
         <div ref={privatePanel} className="review-panel private-review mx-auto min-h-0 w-full max-w-xl basis-[50dvh] flex-col"
@@ -406,11 +411,11 @@ function SelectedRoute({ session, geometry, info, editor }: {
           }}>
           <RouteConfirmation key={revision} journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}
             details={details} pending={!!pending || !!session.proposal} unavailable={session.unavailable}
-            keptHeading={ready && inspecting && zoneHeading}
+            keptHeading={ready && inspecting && !awaitingPin ? zoneHeading : undefined}
             readyTime={ready && <div className="pb-1">{time}</div>}
             zoneReview={remaining.length ? {
               zoneId,
-              heading: zoneHeading,
+              heading: zoneHeading(false),
               member: focused && group ? active - group.first : undefined,
               onOverview: returnToRoute,
               onReview: () => openDetails(active === undefined ? undefined : nextOutstanding(active)),
@@ -419,6 +424,8 @@ function SelectedRoute({ session, geometry, info, editor }: {
             } : undefined}
             verify={report.review ? session.verify : undefined}
             onConfirmed={() => {
+              // Preserve the map selection, but show the estimate until a fresh pin activation.
+              setAwaitingPin(true)
               if (details.current) details.current.scrollTop = 0
             }}
             update={report.review && <ReviewUpdate session={session} />}

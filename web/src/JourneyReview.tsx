@@ -49,7 +49,7 @@ type ConfirmationProps = {
   onConfirmed?: () => void
   update?: React.ReactNode
   readyTime?: React.ReactNode
-  keptHeading?: React.ReactNode
+  keptHeading?: (confirmed: boolean) => React.ReactNode
   zoneReview?: {
     zoneId: string
     heading: React.ReactNode
@@ -139,7 +139,7 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
             {verifiedVisits.map(({ visitId, zones, privateRoadAssociation, notices, reserve }, index) => (
               <li key={visitId} aria-current={activeVisit === index}
                 className="flex flex-wrap items-center gap-x-2 rounded-lg px-2 py-1 aria-current:bg-blue-50 aria-current:inset-ring-2 aria-current:inset-ring-[#2256dd]">
-                {activeVisit === index && step !== 'confirmed' && keptHeading}
+                {activeVisit === index && keptHeading?.(step === 'confirmed')}
                 {activeVisit === index && focused && update && <div className="basis-full">{update}</div>}
                 <p className="min-w-0 flex-1">
                   Stop {index + 1} · {reserve && 'Reserve · '}<span className="font-medium">{zones.length > 1 && overviewReject && step !== 'confirmed'
