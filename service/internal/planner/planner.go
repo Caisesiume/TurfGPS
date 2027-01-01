@@ -287,6 +287,10 @@ type Leg struct {
 	// the map data marks, the run's included (`FR-131`). It is nil on a leg
 	// that is not warned.
 	Marked []Marked
+
+	// Unwarned legs may still cross an admitted run at an entered end.
+	// Keep its observations private so review can detect a changed run.
+	admitted []Crossing
 }
 
 // Marked is one marked stretch of a warned leg, located on the leg's shape so
@@ -1195,6 +1199,8 @@ func (a answer) leg() Leg {
 	if len(a.refused) != 0 {
 		leg.Warned = true
 		leg.Marked = stretches(a)
+	} else if len(a.crossings) != 0 {
+		leg.admitted = slices.Clone(a.crossings)
 	}
 	return leg
 }

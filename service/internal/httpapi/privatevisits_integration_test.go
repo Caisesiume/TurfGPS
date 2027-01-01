@@ -26,6 +26,7 @@ type visitRoad struct {
 	clearAccess
 	zoneCopy
 	stale       *bool
+	barrierWay  *int64
 	unmarked    bool
 	mixed       bool
 	grouped     bool
@@ -59,6 +60,13 @@ func (road visitRoad) Crossings(_ context.Context, edges []planner.Edge) ([]plan
 		return nil, nil
 	}
 	for i, e := range edges {
+		if road.barrierWay != nil && *road.barrierWay == e.WayID {
+			hits := []planner.Crossing{{Edge: i, Kind: "barrier", OSMType: "n", OSMID: 91, At: e.Shape[1]}}
+			if e.WayID == 9 {
+				hits = append(hits, planner.Crossing{Edge: i, Kind: "way", OSMType: "w", OSMID: 9})
+			}
+			return hits, nil
+		}
 		if e.WayID == 9 {
 			return []planner.Crossing{{Edge: i, Kind: "way", OSMType: "w", OSMID: 9}}, nil
 		}

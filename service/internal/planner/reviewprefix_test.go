@@ -13,6 +13,16 @@ import (
 
 func prefixReviewOffer(t *testing.T, b DetourBase, checks AccessChecks) PresentedAlternative {
 	t.Helper()
+	for _, leg := range b.road.Route.Legs {
+		if leg.Warned {
+			store := b.planner.markings.(struct {
+				measuredStore
+				stoppingWays
+			})
+			store.AccessMarkings = &tableFake{marked: map[int64]bool{leg.Edges[0].WayID: true}}
+			b.planner.markings = store
+		}
+	}
 	for i := range b.road.Zones {
 		b.road.Zones[i].Name = "Walk"
 	}

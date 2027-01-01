@@ -104,6 +104,7 @@ func selectionCopy(j Journey) Journey {
 		l := &j.Legs[i]
 		l.Shape = slices.Clone(l.Shape)
 		l.Marked = slices.Clone(l.Marked)
+		l.admitted = slices.Clone(l.admitted)
 		l.Edges = slices.Clone(l.Edges)
 		for k := range l.Edges {
 			l.Edges[k].Shape = slices.Clone(l.Edges[k].Shape)

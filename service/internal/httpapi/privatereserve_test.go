@@ -28,9 +28,11 @@ func TestPrivateReserveHTTP(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("reserve-%d", tc.id), func(t *testing.T) {
 			var stale bool
+			var barrierWay int64
 			now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
 			fresh := zoneCopy{held: true, observed: now, feed: &now, full: &now}
 			road := visitRoad{zoneCopy: fresh, mixed: true, screened: tc.id, bound: bound, stale: &stale}
+			road.barrierWay = &barrierWay
 			handler := visitHandler(t, road, true, time.Minute)
 			var token string
 			begin := func() string {
@@ -87,6 +89,11 @@ func TestPrivateReserveHTTP(t *testing.T) {
 			stale = true
 			edit(1, full, accept, 410)
 			stale = false
+			for _, way := range []int64{9, 10} {
+				barrierWay = way
+				edit(1, full, accept, 410)
+			}
+			barrierWay = 0
 			var downgraded []string
 			for _, media := range []string{routeMedia, privateVisitsMedia, privateReviewMedia, "application/vnd.turfgps.review+json", walkDistanceMedia, reserve} {
 				h := strings.Replace(full, media, media+";q=0", 1)
@@ -106,6 +113,16 @@ func TestPrivateReserveHTTP(t *testing.T) {
 				}
 			}
 			edit(2, full, verify, 204)
+			// A changed warning invalidates confirmation even when the only
+			// selected visit is on the other, clear leg.
+			for _, way := range []int64{9, 10} {
+				barrierWay = way
+				edit(2, full, verify, 410)
+				edit(2, full, remove, 410)
+				edit(2, full, undo, 410)
+			}
+			barrierWay = 0
+			edit(2, full, verify, 204)
 			back := edit(2, full, undo, 200)
 			edit(3, full, accept, 400)
 			edit(3, base, verify, 204)
@@ -120,6 +137,12 @@ func TestPrivateReserveHTTP(t *testing.T) {
 			for _, h := range downgraded {
 				edit(3, h, undo, 400)
 			}
+			for _, way := range []int64{9, 10} {
+				barrierWay = way
+				edit(3, full, undo, 410)
+				edit(3, base, verify, 410)
+			}
+			barrierWay = 0
 			if !strings.Contains(edit(3, full, undo, 200), `"visits":[`+tc.visit+`]`) {
 				t.Fatal("Undo lost accepted visit")
 			}

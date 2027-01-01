@@ -22,6 +22,9 @@ func privateReviewFixture(t *testing.T) PresentedAlternative {
 	}}
 	j.ordinary = &warnedDrive{load: b.load, route: selectionCopy(j)}
 	b.road.Route = j
+	source := b.planner.markings.(roadSample)
+	source.AccessMarkings = &tableFake{marked: map[int64]bool{1: true}}
+	b.planner.markings = source
 	b.road.halfWidths = []float64{0, 0}
 	for i, pt := range []Point{x, y, shops} {
 		b.road.Zones[i] = corridor.Zone{ID: int32(i + 1), Name: "Private review", Latitude: pt.Latitude, Longitude: pt.Longitude}
@@ -51,6 +54,34 @@ func privateReviewFixture(t *testing.T) PresentedAlternative {
 		t.Fatal("missing initial proof")
 	}
 	return result
+}
+
+func TestPrivateReplacementBarrier(t *testing.T) {
+	ctx := t.Context()
+	a := privateReviewFixture(t)
+	z := NewPrivateZoneReview(a)
+	replaced, report, err := z.Reject(ctx, 1)
+	checkPrivateEdit(t, replaced, report, err, PrivateVisit{0, 2, 0}, PrivateVisit{1, 1, -1})
+	if replaced.suggested != 2 {
+		t.Fatal("expected replacement 2")
+	}
+	removed, report, err := replaced.Reject(ctx, 2)
+	checkPrivateEdit(t, removed, report, err, PrivateVisit{1, 1, -1})
+
+	source := a.review.base.planner.markings.(roadSample).AccessMarkings.(*tableFake)
+	source.barriers = map[int64][]int64{1: {91}}
+	if stale, err := replaced.Report(ctx); err != ErrReviewStale || len(stale.Stops) != 0 {
+		t.Errorf("replacement report with new barrier: %v", err)
+	}
+	if next, stale, err := replaced.Reject(ctx, 3); err != ErrReviewStale || next != nil || len(stale.Stops) != 0 {
+		t.Errorf("retained stale replacement: %v", err)
+	}
+	if next, stale, err := removed.Undo(ctx); err != ErrReviewStale || next != nil || len(stale.Stops) != 0 {
+		t.Errorf("restored stale replacement: %v", err)
+	}
+	source.barriers = nil
+	restored, report, err := removed.Undo(ctx)
+	checkPrivateEdit(t, restored, report, err, PrivateVisit{0, 2, 0}, PrivateVisit{1, 1, -1})
 }
 
 func TestPrivateReviewBinding(t *testing.T) {
