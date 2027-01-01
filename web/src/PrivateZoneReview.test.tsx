@@ -153,6 +153,19 @@ test('a later replacement and Undo reveal the selected visit with its update', a
   }
 })
 
+test('confirmation and Back restore the private warning and estimate on focus', () => {
+  render(<RecommendedRoute report={groupedReport()} onEdit={vi.fn()} />)
+  openConfirmation(3)
+  const panel = screen.getByRole('alert').closest('.private-review')!
+  panel.scrollTop = 100
+  button(confirm).focus()
+  expect(panel.scrollTop).toBe(0)
+  panel.scrollTop = 100
+  fireEvent.click(button(/^Back to review$/))
+  expect(document.activeElement).toBe(button(useRoute))
+  expect(panel.scrollTop).toBe(0)
+})
+
 test('skipping a shared member by pin wraps to it before explicit private confirmation', async () => {
   const initial = groupedReport()
   render(<RecommendedRoute report={initial} onEdit={vi.fn()} />)

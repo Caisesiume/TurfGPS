@@ -154,3 +154,19 @@ button:not(:disabled), select {
     background: white;
   }
 }
+
+/* Let the map scroll up when the controls would cover the selected facts.
+   The confirmation question needs additional room for its wrapped label. */
+@container (height < 30rem) and (width < 34rem) {
+  .private-route .private-review {
+    min-height: 10rem;
+  }
+
+  .private-route .private-review:has([data-use-route], > div > [role=status]:last-child) {
+    min-height: 11.5rem;
+  }
+
+  .private-route .private-review:has([role=group]) {
+    min-height: 13rem;
+  }
+}

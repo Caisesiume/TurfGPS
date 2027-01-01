@@ -187,6 +187,12 @@ function revealNotice(panel: HTMLElement, row: HTMLElement, footer: HTMLElement)
   else if (rect.bottom > bottom) panel.scrollTop += rect.bottom - bottom
 }
 
+function revealPrivatePanel(panel: HTMLElement) {
+  panel.scrollTop = 0
+  // On very short screens the map and minimum review height exceed the viewport.
+  panel.scrollIntoView?.({ block: 'nearest' })
+}
+
 function SelectedRoute({ session, geometry, info, editor }: {
   editor?: StopEditor
   session: Session; geometry: RouteGeometry; info: Info
@@ -211,7 +217,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
     // In the shared scroller, jumping to the visit would hide its zone identity.
     const panel = privatePanel.current
     if (panel && getComputedStyle(panel).overflowY === 'auto') {
-      panel.scrollTop = 0
+      revealPrivatePanel(panel)
       return
     }
     visitList.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'start' })
@@ -262,7 +268,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
       if (focused || (active !== undefined && !pending && !error && !session.proposal)) revealVisit()
       else if (panel && (changed || pending || error || moveFocus.current)) {
         panel.scrollTop = 0
-        if (privatePanel.current) privatePanel.current.scrollTop = 0
+        if (privatePanel.current) revealPrivatePanel(privatePanel.current)
       }
       moveFocus.current = false
       lastRevision.current = revision
@@ -371,7 +377,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
         <div ref={privatePanel} className="review-panel private-review mx-auto min-h-0 w-full max-w-xl basis-[50dvh] flex-col"
           onFocusCapture={event => {
             // The confirmation prompt receives focus even after scrolling to the last stop.
-            if (event.target.closest('[role=group]')) event.currentTarget.scrollTop = 0
+            if (event.target.closest('[role=group], [data-use-route]')) revealPrivatePanel(event.currentTarget)
           }}>
           <p ref={privateHeading} id={zoneId} aria-live="polite" aria-atomic="true"
             className="mx-4 shrink-0 text-sm font-semibold wrap-anywhere text-[#006451]">
@@ -559,8 +565,8 @@ function RouteSession({ report: initial, onEdit, editor }: Props) {
   const info = report.routeInfo![route]!
   const hasWalk = info.map!.zones.some(zone => zone.walk)
   return (
-    <section aria-label="Route with zones" className={'route-review fixed inset-0 z-50 flex flex-col bg-white text-[#112337] ' +
-      (info.map!.private_access ? 'private-route overflow-hidden' : 'overflow-y-auto')}>
+    <section aria-label="Route with zones" className={'route-review fixed inset-0 z-50 flex flex-col overflow-y-auto bg-white text-[#112337] ' +
+      (info.map!.private_access ? 'private-route' : '')}>
       <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 px-2 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-1.5">
         <button type="button" autoFocus aria-label={editor?.editing ? 'Cancel placement' : 'Back to edit'} className={secondary} onClick={editor?.editing ? editor.cancel : onEdit}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

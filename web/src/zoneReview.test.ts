@@ -384,3 +384,46 @@ test('shared rejection can change marginal time only and Undo restores all facts
   reply(shared(2, facts))
   expect(await editReview(next, 0, undo, signal, snapshot)).toMatchObject(shared(2, facts))
 })
+
+function pricedFirst<T extends { routeInfo: { map: { zones: object[] } }[] }>(data: T, additionalTimeSeconds = '1') {
+  Object.assign(data.routeInfo[0]!.map.zones[0]!, { facts: { takeoverPoints: 1, pointsPerHour: 0, additionalTimeSeconds } })
+  return data
+}
+
+test('reject preserves the exact marginal time of an unaffected singleton', async () => {
+  const start = parse(JSON.stringify(pricedFirst(body())), 'service', input)
+  reply(pricedFirst(body([1, 3], 1, 2), '999'))
+  await expect(editReview(start, 0, reject, signal)).rejects.toThrow(/plan/i)
+  reply(pricedFirst(body([1, 3], 1, 2)))
+  await expect(editReview(start, 0, reject, signal)).resolves.toMatchObject({ review: { removed: 2 } })
+})
+
+test('accept preserves retained marginal time to the nanosecond', async () => {
+  const start = parse(JSON.stringify(pricedFirst(body())), 'service', input)
+  reply(pricedFirst(offered({ ...proposal, zone: walking })))
+  const pending = await editReview(start, 0, opted, signal)
+  reply(pricedFirst(ranged([1, 8, 3], 2), '1.000000001'))
+  await expect(editReview(pending, 0, accept, signal)).rejects.toThrow(/plan/i)
+  reply(pricedFirst(ranged([1, 8, 3], 2)))
+  await expect(editReview(pending, 0, accept, signal)).resolves.toMatchObject({ review: { revision: 2 } })
+})
+
+test('a suggestion joining a visit can reprice only that visit', async () => {
+  const start = pricedFirst(body([1, 2, 3, 5]))
+  start.routes[0]!.pop()
+  Object.assign(start.routes[0]![2]!, { additionalZones: [5] })
+  const facts = { takeoverPoints: 1, pointsPerHour: 0, additionalTimeSeconds: '1' }
+  Object.assign(start.routeInfo[0]!.map.zones[2]!, { facts })
+  const report = parse(JSON.stringify(start), 'service', input)
+  const next = pricedFirst(body([1, 4, 3, 5], 1, 2, 4), '0.5')
+  next.routes[0] = [{ zone: 1, notices: [notice] }, { zone: 3, notices: [notice] }]
+  Object.assign(next.routes[0][0]!, { additionalZones: [4] })
+  Object.assign(next.routes[0][1]!, { additionalZones: [5] })
+  const retained = next.routeInfo[0]!.map.zones[2]!
+  Object.assign(retained, { facts: { ...facts, additionalTimeSeconds: '0.5' } })
+  reply(next)
+  await expect(editReview(report, 0, reject, signal)).rejects.toThrow(/plan/i)
+  Object.assign(retained, { facts })
+  reply(next)
+  await expect(editReview(report, 0, reject, signal)).resolves.toMatchObject({ review: { suggested: 4 } })
+})

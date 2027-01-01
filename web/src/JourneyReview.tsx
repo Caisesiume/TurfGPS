@@ -204,7 +204,7 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
           </button>
         </div>
       ) : (
-        <button type="button" disabled={pending} autoFocus={step === 'returned'} aria-describedby={warningId} className={primary + ' disabled:opacity-50'} onClick={() => setStep('warning')}>
+        <button type="button" disabled={pending} data-use-route autoFocus={step === 'returned'} aria-describedby={warningId} className={primary + ' disabled:opacity-50'} onClick={() => setStep('warning')}>
           Use this route
         </button>
       )}

@@ -497,6 +497,14 @@ need not add up to the route total. The API omits `additionalTimeSeconds`
 when the planner lacks a price. `web/src/RecommendedRoute.tsx` shows
 the selected zone's details beside its name during review.
 
+To check a private shared walk, replay `web/src/testdata/private-group-facts.json`
+as in `LiveJourney.replay.test.tsx`. Removing MiddlePark changes FarPark
+from 36 to 48 seconds. Keep prices for unrelated visits unchanged. At
+320 × 480 with normal and 125% text, keep the zones, open the confirmation
+prompt, tab to confirm and return to review. Check that the selected
+zone's details and the warning at confirmation clear the action buttons,
+and that returning to review brings the warning and estimate back into view.
+
 **Local browser comparison (#389).** With the sample running, leave
 `VITE_API_BASE_URL` unset and run
 `npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort`
