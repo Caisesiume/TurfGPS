@@ -44,6 +44,14 @@ const plan = 'Plan journey'
 const drive = 'Review driving route'
 const edit = (name: string, value: number) => fireEvent.change(screen.getByLabelText(name), { target: { value: String(value) } })
 
+function keepZones(count: number) {
+  if (screen.queryByRole('button', { name: 'Review zones' })) click('Review zones')
+  for (let i = 0; i < count; i++) {
+    expect(screen.queryByText('Use this route')).toBeNull()
+    click('Keep zone')
+  }
+}
+
 function setup(direct: boolean | 'mixed' = false) {
   const post = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
   vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
@@ -100,6 +108,7 @@ test.each(['confirm', 'undo', 'skip', 'walk'])('private reserve from the Go hand
       await screen.findByText('Reserve removed.')
     }
   }
+  if (keep) keepZones(1)
   click('Use this route')
   click(/I confirm taking/)
   await screen.findByText('Route confirmed')
@@ -122,6 +131,8 @@ test('one shared car stop retains its notice through a middle rejection, Undo an
   post.mockResolvedValueOnce(new Response(null, { status: 204, headers: { 'Content-Type': media } }))
   click(plan)
   await screen.findByText('Requires private road')
+  click('Review zones')
+  click('Keep zone')
   click(/Suggest another instead of MiddlePark/)
   await screen.findByText(/No replacement fits/)
   expect(request(post, 1, '/recommendations/review')).toEqual({ token, revision: 0, route: 0, action: 'reject', zone: 8 })
@@ -129,9 +140,11 @@ test('one shared car stop retains its notice through a middle rejection, Undo an
   button(/NearPark at stop 1 \(1 of 2\)/)
   button(/FarPark at stop 1 \(2 of 2\)/)
   expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  keepZones(2)
   click(/Undo/)
   await screen.findByText('Zone restored.')
   button(/MiddlePark at stop 1 \(2 of 3\)/)
+  keepZones(3)
   click('Use this route')
   click(/I confirm taking/)
   await screen.findByText('Route confirmed')
@@ -150,6 +163,7 @@ test('replays the HTTP review through the last rejection and Undo without losing
   post.mockResolvedValueOnce(new Response(null, { status: 204, headers: { 'Content-Type': media } }))
   click(plan)
   await screen.findByText('Requires private road')
+  keepZones(2)
   click('Use this route')
   click(/Suggest another.*VisitPark/)
   await screen.findByText(/No replacement fits/)
@@ -163,6 +177,7 @@ test('replays the HTTP review through the last rejection and Undo without losing
   await screen.findByText('Zone restored.')
   button(/Suggest another.*PublicPark/)
   expect(screen.queryByText('Requires private road')).toBeNull()
+  keepZones(1)
   click('Use this route')
   click(/I confirm taking/)
   await screen.findByText('Route confirmed')
@@ -201,6 +216,7 @@ test('only an initial live plan negotiates a verified private visit and preserve
   expect(new Headers(post.mock.calls[0]![1].headers).get('Accept')).toContain('application/vnd.turfgps.private-visits+json')
   await screen.findByText('Requires private road')
   screen.getByLabelText('Private stretch 1')
+  keepZones(1)
   click('Use this route')
   click(/I confirm taking/)
   screen.getByText('Route confirmed')
@@ -226,6 +242,7 @@ test('replays the verified planner response only under its matching media type',
   expect(list.textContent).toContain('VisitPark')
   screen.getByText('Requires private road')
   screen.getByText(/Zone data is stale/)
+  keepZones(1)
   click('Use this route')
   click(/I confirm taking/)
   screen.getByText('Route confirmed')
@@ -299,6 +316,7 @@ test('late recommendation cannot replace a warned drive and explicit consent is 
   })
   const warning = await screen.findByRole('alert')
   expect(warning.textContent).toMatch(/private property/)
+  expect(screen.queryByRole('button', { name: /Review zones|Keep zone/ })).toBeNull()
   const consent = 'I confirm taking this route across private property'
   expect(screen.queryByText(consent)).toBeNull()
   click('Use this route')
