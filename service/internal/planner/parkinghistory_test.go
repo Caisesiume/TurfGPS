@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/xml"
 	"fmt"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Caisesiume/TurfGPS/service/internal/parkingexport"
 )
 
 func TestParkingViaWayHistory(t *testing.T) {
@@ -16,6 +19,7 @@ func TestParkingViaWayHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 	type tag struct {
 		Key   string `xml:"k,attr"`
 		Value string `xml:"v,attr"`
@@ -76,21 +80,24 @@ func TestParkingViaWayHistory(t *testing.T) {
 	}
 	g.clearTurns = g.legalTurns
 
-	// Hand-listed fixture inventories, independent of the candidate adjacency.
-	row := func(s parkingTurnState) string {
-		p := s.part
-		return fmt.Sprintf("%d\t%d\t%d\t%d\t0\t1\t%d", p.arc.way, p.arc.segment, p.arc.from, p.arc.to, s.history)
+	// Synthetic decisions and test-only pins. No public access is asserted.
+	body, err := os.ReadFile("../valhalla/testdata/via-way-engine.tsv")
+	if err != nil {
+		t.Fatal(err)
 	}
-	header := "-v1\t1\t" + g.load.SHA256 + "\tauto\thistory\tnode4\t"
-	review := "review" + header + "3\nentry\t" + row(a) + "\nentry\t" + row(b) + "\nexit\t" + row(exit) + "\n"
-	turns := "turns" + header + "11\n"
-	for _, pair := range [][2]parkingTurnState{
-		{a, blockedIn}, {b, in}, {blockedIn, blockedOut}, {in, out},
-		{blockedOut, straight}, {out, straight}, {out, left}, {left, exit}, {straight, x}, {x, y}, {y, exit},
-	} {
-		turns += row(pair[0]) + "\t" + row(pair[1]) + "\n"
+	version := parkingexport.Version{Load: 1, Extract: g.load.SHA256, Profile: "auto", Tiles: "history", Partition: "node4"}
+	header := "\t1\t" + version.Extract + "\tauto\thistory\tnode4\t"
+	engine := "engine-v1" + header + "11\n" + strings.ReplaceAll(string(body), "\r\n", "\n")
+	review := "review-input-v1" + header + "3\n" +
+		"entry\t9000000000000300011\t0\t9000000000000300001\t9000000000000300003\t0\t1\t1\tfixture-reviewer\tfixture-entry-11\n" +
+		"entry\t9000000000000300012\t0\t9000000000000300002\t9000000000000300003\t0\t1\t1\tfixture-reviewer\tfixture-entry-12\n" +
+		"exit\t9000000000000300017\t0\t9000000000000300006\t9000000000000300009\t0\t1\t1\tfixture-reviewer\tfixture-exit-17\n"
+	bundle, err := parkingexport.Compile(version, strings.NewReader(engine), strings.NewReader(review),
+		sha256.Sum256([]byte(engine)), sha256.Sum256([]byte(review)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	pub := parkingPublication{"node4", sha256.Sum256([]byte(review)), sha256.Sum256([]byte(turns))}
+	pub := parkingPublication{version.Partition, sha256.Sum256(bundle.Review), sha256.Sum256(bundle.Turns)}
 	leg := func(states ...parkingTurnState) warnedTraversal {
 		v := warnedTraversal{load: g.load, complete: true, turns: states}
 		for _, s := range states {
@@ -102,7 +109,7 @@ func TestParkingViaWayHistory(t *testing.T) {
 	check := func(base, before, after warnedTraversal) bool {
 		start := warnedStart{g.load, base.turns[0], before.turns[0]}
 		stop := warnedProofStop{pos, warnedJoin{load: g.load, original: pos, arrival: before.turns[1], departure: after.turns[0]}}
-		return g.provesPublishedBound(pub, strings.NewReader(review), strings.NewReader(turns), start, base, []warnedProofStop{stop}, []warnedTraversal{before, after})
+		return g.provesPublishedBound(pub, bytes.NewReader(bundle.Review), bytes.NewReader(bundle.Turns), start, base, []warnedProofStop{stop}, []warnedTraversal{before, after})
 	}
 	detour := leg(a, blockedIn, blockedOut, straight, x, y, exit)
 	direct := leg(b, in, out, left, exit)

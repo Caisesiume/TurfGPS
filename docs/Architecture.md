@@ -1336,6 +1336,17 @@ together. The JSON contains the build identity and input and output hashes.
 Convey the approved output pins and partition independently to the consumer.
 The compiler validates structure and consistency. It cannot certify the
 review or detect a source engine omitting an entire legal branch.
+**Checking the via-way fixture.** The Valhalla job checks a closed
+component of seven synthetic one-way roads in the actual build extract.
+It binds each continuous car route to directed source segments, including
+the approach to the bend on way 13. The approach from 11 retains a
+different turn history from the approach from 12. The explicit OSM
+restriction excludes 11 → 13 → 14. The engine must demonstrate all eleven
+allowed transitions, including the straight route from 12. A missing
+witness fails the check. The test compares the access load, engine stamp,
+extract and routing tile contents before and after the routes. The planner
+test independently consumes the same fixture rows through the compiler.
+
 Only fixtures supply these inputs today. Production still withholds
 parking detours pending reviewed public entrances, exhaustive routing
 engine data and a matching cut graph for the exact build.
