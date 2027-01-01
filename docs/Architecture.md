@@ -1310,6 +1310,38 @@ followed by its legal successor. Include histories outside the paths
 chosen for this journey. Reject either file on a failed read, missing
 or extra rows, ambiguity or disagreement with the checked graph.
 
+**Preparing a private direction worksheet (#300 AC18 D3).** From
+`service/`, supply the exact load, extract, car profile, tile version and
+partition from the build record. Obtain the engine SHA-256 separately
+(64 lowercase hex digits). Stop if the inventory, identity or independent
+pin is unavailable.
+
+```sh
+go run ./cmd/turfgps parking-export worksheet -load "$LOAD_ID" -extract "$EXTRACT_SHA256" \
+  -profile "$PROFILE" -tiles "$TILE_VERSION" -partition "$PARTITION" \
+  -engine engine.tsv -engine-sha256 "$ENGINE_PIN" -out worksheet.tsv
+```
+
+The command creates one new private TSV file and refuses existing paths.
+The `review-worksheet-v1` header gives the same five identity fields,
+state count and engine SHA-256. A column heading follows, then one row
+per engine ID in ascending order, including dead ends. Keep all columns
+as text to preserve IDs and trailing empty fields. The last four fields
+(`public_entry`, `public_exit`, `reviewer`, `source`) start empty.
+The worksheet cannot establish inventory completeness or public access.
+
+An independent human reviewer checks each role separately against sources
+for that map. Before transfer, compare the identity, pin and state columns
+with a fresh worksheet from the same pinned build. In a separate private
+`decisions.tsv`, use `review-input-v1`, the same five identity fields and
+the number of approved roles. For each explicitly approved role write
+`entry` or `exit`, copy columns 2–8 unchanged, then append the actual
+reviewer and source for that role. Use tabs. Omit unknown and refused
+roles. Never propagate approval across directions, cuts or histories.
+If either role lacks an approval, stop. Obtain an independent pin for
+the completed decisions before compiling. The worksheet itself cannot
+be consumed as review evidence or authorize any stop.
+
 **Compiling parking evidence.** From `service/`, run the offline compiler
 only with inputs and SHA-256 pins obtained through separate channels.
 

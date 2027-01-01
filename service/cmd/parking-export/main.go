@@ -22,6 +22,10 @@ func pin(s string) (p [32]byte, ok bool) {
 }
 
 func Run(args []string) error {
+	worksheet := len(args) > 0 && args[0] == "worksheet"
+	if worksheet {
+		args = args[1:]
+	}
 	var v parkingexport.Version
 	f := flag.NewFlagSet("parking-export", flag.ContinueOnError)
 	// Flag errors can echo arguments, including private paths.
@@ -32,23 +36,36 @@ func Run(args []string) error {
 	f.StringVar(&v.Tiles, "tiles", "", "tile version")
 	f.StringVar(&v.Partition, "partition", "", "partition ID")
 	enginePath := f.String("engine", "", "engine inventory file")
-	reviewPath := f.String("review", "", "private review input file")
 	engineHash := f.String("engine-sha256", "", "independent engine SHA-256")
-	reviewHash := f.String("review-sha256", "", "independent review input SHA-256")
-	out := f.String("out", "", "new publication directory")
-	if err := f.Parse(args); err != nil || f.NArg() != 0 || *out == "" || *enginePath == "" || *reviewPath == "" {
-		return errors.New("expected -load -extract -profile -tiles -partition -engine -review -engine-sha256 -review-sha256 -out")
+	var reviewPath, reviewHash string
+	if !worksheet {
+		f.StringVar(&reviewPath, "review", "", "private review input file")
+		f.StringVar(&reviewHash, "review-sha256", "", "independent review input SHA-256")
+	}
+	out := f.String("out", "", "new publication directory or worksheet file")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 || *out == "" || *enginePath == "" {
+		return errors.New("invalid arguments: supply build identity, pinned engine, output and (for publication) pinned review")
 	}
 	ep, eok := pin(*engineHash)
-	rp, rok := pin(*reviewHash)
-	if !eok || !rok {
-		return errors.New("both independent SHA-256 pins must be 64 lowercase hex digits")
+	if !eok {
+		return errors.New("expected independent engine SHA-256 in lowercase hex")
+	}
+	rp, rok := pin(reviewHash)
+	if !worksheet && (!rok || reviewPath == "") {
+		return errors.New("expected review and independent review SHA-256 in lowercase hex")
 	}
 	engine, err := os.Open(*enginePath)
 	if err != nil {
 		return errors.New("cannot open engine file")
 	}
-	review, err := os.Open(*reviewPath)
+	if worksheet {
+		data, err := parkingexport.Worksheet(v, engine, ep)
+		if errors.Join(err, engine.Close()) != nil {
+			return errors.New("worksheet preparation failed, check version, inventory and pin")
+		}
+		return writeWorksheet(*out, data)
+	}
+	review, err := os.Open(reviewPath)
 	if err != nil {
 		_ = engine.Close()
 		return errors.New("cannot open review file")
@@ -89,5 +106,20 @@ func publish(out string, b parkingexport.Bundle, manifest []byte) (err error) {
 		return errors.New("cannot publish directory")
 	}
 	stage = ""
+	return nil
+}
+
+func writeWorksheet(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return errors.New("cannot create new worksheet file")
+	}
+	_, err = file.Write(data)
+	if errors.Join(err, file.Close()) != nil {
+		if os.Remove(path) != nil {
+			return errors.New("write failed, incomplete worksheet may remain")
+		}
+		return errors.New("cannot write worksheet")
+	}
 	return nil
 }
