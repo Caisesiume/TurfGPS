@@ -189,3 +189,29 @@ button:not(:disabled), select {
     padding: 4px;
   }
 }
+
+/* On very short screens the map key and confirmation can wrap to
+   several lines. Keep the text scalable and the controls at least 44px. */
+@container (height <= 21rem) and (width <= 21rem) {
+  .private-route > header > [role=group] {
+    row-gap: 0;
+  }
+
+  .private-route > header > [role=group],
+  .private-review > div > [role=status],
+  .private-review > div > [role=alert],
+  .private-review > div > :last-child button,
+  .private-inspection,
+  .private-inspection > span {
+    font-size: max(16px, .75rem);
+    line-height: 1.25;
+  }
+
+  .private-review > div {
+    padding-inline: 6px;
+  }
+
+  .private-review > div > section:has(~ [role=group]) {
+    min-height: 2.5rem;
+  }
+}
