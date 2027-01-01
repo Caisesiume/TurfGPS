@@ -19,6 +19,7 @@ var ErrReviewBudget = errors.New("review selection exceeds the additional-time c
 // the request's value function nor the display callback belongs to a review.
 type reviewTerms struct {
 	drive                *warnedDrive
+	staleCopy            bool
 	budget               timeBudget
 	fastest              Journey
 	zones                promotedZones
@@ -147,7 +148,8 @@ func (r *reviewIndex) bindTerms(ctx context.Context, a Alternative, roads []Prom
 		}
 	}
 	t := &reviewTerms{
-		drive: drive, original: slices.Clone(a.Stops), groups: groups, budget: budget, fastest: fastest, zones: zones,
+		staleCopy: drive != nil && (a.Base.ZoneDataStale || a.Journey.ZoneDataStale || road.ZoneDataStale || drive.route.ZoneDataStale),
+		drive:     drive, original: slices.Clone(a.Stops), groups: groups, budget: budget, fastest: fastest, zones: zones,
 		unmapped: view.UnmappedApproachNotice, incomplete: view.IncompleteProfileNotice,
 		options: make(map[int32]reviewOption),
 	}
@@ -231,7 +233,10 @@ func (r *reviewIndex) reviewReport(ctx context.Context, selection reviewSelectio
 	}
 	road := b.road.Route
 	drive := r.terms.drive
-	if (drive != nil) != road.hasReviewWarning() || drive != nil && (road.ordinary != drive || len(road.placed) != 0 || len(selection.accepted) != 0) {
+	if (drive != nil) != road.hasReviewWarning() || drive != nil && (road.ordinary != drive || len(road.placed) != 0) {
+		return empty, ErrReviewStale
+	}
+	if drive != nil && (len(selection.accepted) > 1 || (len(selection.accepted) == 1) != (selection.private != nil)) {
 		return empty, ErrReviewStale
 	}
 	ids := selection.pricedIDs()
@@ -297,6 +302,9 @@ func (r *reviewIndex) reviewReport(ctx context.Context, selection reviewSelectio
 			if selection.accepted[s.Zone] {
 				s.ReserveUpperBound = bound.duration
 				s.mapZones[0].path = s.path
+				if drive != nil {
+					report.privateReserve = &privateReserveReport{binding: *selection.private, stop: s.Stop, total: report.JourneyTotal}
+				}
 			}
 		}
 		_, err = report.MapZones()

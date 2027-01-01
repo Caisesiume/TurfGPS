@@ -5,6 +5,8 @@ import { apiBaseUrl } from './api'
 import verifiedReport from './testdata/private-visits.json?raw'
 import privateRevisions from './testdata/private-review.json?raw'
 import groupRevisions from './testdata/private-group.json?raw'
+import reserveRevisions from './testdata/private-reserve.json?raw'
+import walkingReserveRevisions from './testdata/private-walk-reserve.json?raw'
 
 afterEach(() => {
   cleanup()
@@ -68,6 +70,49 @@ function request(post: ReturnType<typeof setup>, index: number, path: string) {
   return JSON.parse(String(init.body))
 }
 
+test.each(['confirm', 'undo', 'skip', 'walk'])('private reserve from the Go handler through %s', async decision => {
+  const post = setup('mixed')
+  const media = 'application/vnd.turfgps.private-review+json'
+  const reserve = 'application/vnd.turfgps.reserve+json'
+  const frames = JSON.parse(decision === 'walk' ? walkingReserveRevisions : reserveRevisions)
+  const keep = decision === 'confirm' || decision === 'walk'
+  for (const body of frames.slice(0, decision === 'skip' ? 2 : keep ? 3 : 4)) {
+    post.mockResolvedValueOnce(Response.json(body, { headers: { 'Content-Type': media } }))
+  }
+  post.mockResolvedValueOnce(new Response(null, { status: 204, headers: { 'Content-Type': media } }))
+  click(plan)
+  fireEvent.click(await screen.findByRole('button', { name: /Suggest another.*PublicPark/ }))
+  await screen.findByRole('group', { name: 'Optional reserve VisitPark' })
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  expect((button('Use this route') as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: /I confirm/ })).toBeNull()
+  expect(new Headers(post.mock.calls[1]![1].headers).get('Accept')).toContain(reserve)
+  if (decision === 'skip') {
+    click('Skip')
+    await screen.findByText(/Reserve skipped/)
+  } else {
+    click('Accept reserve VisitPark')
+    await screen.findByText('Reserve accepted.')
+    screen.getByText('0 min to +1 min 30 s')
+    expect(request(post, 2, '/recommendations/review')).toEqual({ token, revision: 1, route: 0, action: 'accept', zone: 7 })
+    if (decision === 'undo') {
+      click(/Undo/)
+      await screen.findByText('Reserve removed.')
+    }
+  }
+  click('Use this route')
+  click(/I confirm taking/)
+  await screen.findByText('Route confirmed')
+  screen.getByLabelText('Private stretch 1')
+  const revision = decision === 'skip' ? 1 : keep ? 2 : 3
+  expect(request(post, revision + 1, '/recommendations/review')).toEqual({ token, revision, route: 0, action: 'verify' })
+  expect(screen.queryAllByText('Requires private road')).toHaveLength(keep ? 1 : 0)
+  if (keep) {
+    screen.getByText('0 min to +1 min 30 s')
+    expect(new Headers(post.mock.calls[3]![1].headers).get('Accept')).toContain(reserve)
+  }
+})
+
 test('one shared car stop retains its notice through a middle rejection, Undo and final server verification', async () => {
   const post = setup(true)
   const media = 'application/vnd.turfgps.private-review+json'
@@ -124,10 +169,10 @@ test('replays the HTTP review through the last rejection and Undo without losing
   screen.getByLabelText('Private stretch 1')
   expect(post).toHaveBeenCalledTimes(5)
   expect(request(post, 4, '/recommendations/review')).toEqual({ token, revision: 3, route: 0, action: 'verify' })
-  for (const [, init] of post.mock.calls) {
+  for (const [i, [, init]] of post.mock.calls.entries()) {
     const accept = new Headers(init.headers).get('Accept')
     expect(accept).toContain(media)
-    expect(accept).not.toContain('reserve+json')
+    expect(accept?.includes('reserve+json')).toBe(i === 1 || i === 2)
   }
   for (const [revision, zone] of [7, 8, undefined].entries()) {
     expect(request(post, revision + 1, '/recommendations/review')).toEqual({

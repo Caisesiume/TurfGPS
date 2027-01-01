@@ -133,13 +133,13 @@ func (s *reviewStore) stillCurrent(ctx context.Context, token string, session *r
 	return nil
 }
 
-func (s *reviewStore) verify(ctx context.Context, token string, revision int, distances bool) error {
-	session, err := s.snapshot(ctx, token, revision)
+func (s *reviewStore) verify(ctx context.Context, q reviewRequest) error {
+	session, err := s.snapshot(ctx, q.token, q.revision)
 	if err != nil {
 		return err
 	}
 	routes := session.state.routes
-	if (session.state.privateGroup && !distances) || len(routes) != 1 || routes[0] == nil || !routes[0].IsPrivate() {
+	if len(routes) != 1 || routes[0] == nil || !routes[0].IsPrivate() || !q.allowsPrivate(session.state, routes[0]) {
 		return planner.ErrReviewChange
 	}
 	a, err := routes[0].Report(ctx)
@@ -153,7 +153,7 @@ func (s *reviewStore) verify(ctx context.Context, token string, revision int, di
 	// Verification is not an edit and never renews the idle deadline.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.stillCurrent(ctx, token, session)
+	return s.stillCurrent(ctx, q.token, session)
 }
 
 func (s *reviewStore) update(ctx context.Context, token string, revision int, edit func(reviewState) (reviewState, []byte, error)) ([]byte, error) {

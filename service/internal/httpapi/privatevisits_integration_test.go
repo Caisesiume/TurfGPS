@@ -25,10 +25,14 @@ type visitRoad struct {
 	gatedRouting
 	clearAccess
 	zoneCopy
-	stale    *bool
-	unmarked bool
-	mixed    bool
-	grouped  bool
+	stale       *bool
+	unmarked    bool
+	mixed       bool
+	grouped     bool
+	walkReserve bool
+	screened    int32
+	unreviewed  bool
+	bound       planner.ReserveBound
 }
 
 var visitAt = planner.Point{Latitude: 57, Longitude: 11.002}
@@ -72,6 +76,9 @@ func (road visitRoad) ZonesInCorridor(context.Context, []corridor.Point, float64
 	}
 	zones := []corridor.Zone{{ID: 7, Name: "VisitPark", Latitude: visitAt.Latitude, Longitude: visitAt.Longitude}}
 	if road.mixed {
+		if road.walkReserve {
+			zones[0].Latitude = 57.00005
+		}
 		zones = append(zones, corridor.Zone{ID: 8, Name: "PublicPark", Latitude: clearVisitAt.Latitude, Longitude: clearVisitAt.Longitude})
 	}
 	return zones, nil
@@ -117,18 +124,37 @@ func (road visitRoad) visitCandidates(ctx context.Context, b planner.DetourBase)
 			return planner.Stop{Zone: z.ID, At: pos.At, Time: time.Minute}, nil
 		},
 	}
-	if road.grouped {
+	if road.grouped || road.mixed {
+		checks = checks.WithRouteServiceStops(visitGround)
+	}
+	if road.grouped || road.walkReserve {
 		threshold, err := planner.ParseGradientThreshold("1", "synthetic visit")
 		if err != nil {
 			return nil, err
 		}
 		checks.Walking = planner.WalkingModel{Threshold: threshold, ConfiguredMPS: 1, SegmentMPS: func(base, _ float64, _ string) float64 { return base }}
-		checks = checks.WithRouteServiceStops(visitGround).WithWalkTerrain(visitTerrain)
-		return planner.CheckedPrefixRecommendations(checks, visitTimings, nil, false)(ctx, b)
+		checks = checks.WithWalkTerrain(visitTerrain)
+		if road.grouped {
+			return planner.CheckedPrefixRecommendations(checks, visitTimings, nil, false)(ctx, b)
+		}
 	}
 	// The clear visit needs the retained classification from route discovery.
-	if road.mixed {
-		checks = checks.WithRouteServiceStops(visitGround)
+	if road.mixed && road.screened != 0 {
+		checks = checks.WithCoordinateScreen("visit", func(s planner.GroundSite) planner.CoordinateMeasurement {
+			if s.ZoneID != road.screened {
+				return planner.CoordinateMeasurement{}
+			}
+			metres := 3.0
+			if road.walkReserve { // The walking target is about 5.6 m from the stop, outside the 2 m direct tolerance.
+				metres = 4
+			}
+			return planner.CoordinateMeasurement{Snapshot: "visit", ZoneID: s.ZoneID, Target: s.Target, Metres: metres, Source: "synthetic visit"}
+		}, func(s planner.CoordinateScreen) planner.CoordinateReview {
+			if road.unreviewed {
+				return planner.CoordinateReview{}
+			}
+			return planner.CoordinateReview{Screen: s, Source: "synthetic visit"}
+		})
 	}
 	return b.ClassifyAccess(ctx, checks)
 }
@@ -162,6 +188,9 @@ func visitHandler(t *testing.T, road visitRoad, enabled bool, ttl time.Duration)
 		// Only the interior marked vertex lies within walking range.
 		capMetres, promotion = "32", 3
 	}
+	if road.walkReserve {
+		capMetres = "32"
+	}
 	width, err := planner.ParseCorridor("16", capMetres, "4", source)
 	if err != nil {
 		t.Fatal(err)
@@ -179,13 +208,14 @@ func visitHandler(t *testing.T, road visitRoad, enabled bool, ttl time.Duration)
 		t.Fatal(err)
 	}
 	p, err := planner.New(road, road, road, road,
+		planner.ZoneAgeBounds(testFeedBound, testFullBound),
 		planner.EndsWithin(1), planner.AvoidUpTo(3), planner.WithPromotionCap(promotion, source),
 		planner.WithCorridor(width), planner.WithDirectTolerance(direct),
 		planner.WithStoppingRoadPolicy(policy), planner.WithCeilingMultiplier(ceiling))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewHandler(nil, WithReviewLifetime(ttl), WithPlanTimeout(time.Second), WithRecommendations(func(context.Context, planner.Request) (RecommendationSession, error) {
+	return NewHandler(nil, WithReserveBound(road.bound), WithReviewLifetime(ttl), WithPlanTimeout(time.Second), WithRecommendations(func(context.Context, planner.Request) (RecommendationSession, error) {
 		return RecommendationSession{Planner: p, Evaluate: road.visitCandidates, Ranking: ranking, PrivateVisits: enabled}, nil
 	}))
 }

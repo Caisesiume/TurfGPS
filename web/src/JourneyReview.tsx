@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import type { Journey, Point } from './journey'
 import type { StopEditor } from './useStopEditor'
 import RouteMap from './RouteMap'
+import { ReserveWarning } from './ReserveChoice'
 
 function coordinates(point: Point) {
   return [point.latitude, point.longitude]
@@ -32,6 +33,7 @@ export type VerifiedVisit = {
   zones: readonly [VisitZone, ...VisitZone[]]
   privateRoadAssociation: string | null
   notices: readonly string[]
+  reserve?: boolean
 }
 
 type ConfirmationProps = {
@@ -81,8 +83,8 @@ export function RouteConfirmation(props: ConfirmationProps) {
     journey.placed_stop_indices,
     journey.locations.map(coordinates),
     journey.legs.map(leg => leg.shape.map(coordinates)),
-    verifiedVisits?.map(({ visitId, stop, zones, privateRoadAssociation, notices }) =>
-      [visitId, coordinates(stop), zones.map(({ id, name }) => [id, name]), privateRoadAssociation, notices]),
+    verifiedVisits?.map(({ visitId, stop, zones, privateRoadAssociation, notices, reserve }) =>
+      [visitId, coordinates(stop), zones.map(({ id, name }) => [id, name]), privateRoadAssociation, notices, reserve]),
   ])
   return <PrivateReview key={route} {...props} />
 }
@@ -113,11 +115,11 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#2256dd]">
           {step !== 'confirmed' && update}
           {verifiedVisits.length > 0 && <ol ref={visitList} aria-label="Route stops" className="space-y-2">
-            {verifiedVisits.map(({ visitId, zones, privateRoadAssociation, notices }, index) => (
+            {verifiedVisits.map(({ visitId, zones, privateRoadAssociation, notices, reserve }, index) => (
               <li key={visitId} aria-current={activeVisit === index}
                 className="flex flex-wrap items-center gap-x-2 rounded-lg px-2 py-1 aria-current:bg-blue-50 aria-current:inset-ring-2 aria-current:inset-ring-[#2256dd]">
                 <p className="min-w-0 flex-1">
-                  Stop {index + 1} · <span className="font-medium">{zones.length > 1 && onReject && step !== 'confirmed'
+                  Stop {index + 1} · {reserve && 'Reserve · '}<span className="font-medium">{zones.length > 1 && onReject && step !== 'confirmed'
                     ? zones.length + ' zones' : zones.map(zone => zone.name).join(', ')}</span>{' '}
                   {privateRoadAssociation !== null && <span className="block text-sm text-slate-600">Requires private road</span>}
                 </p>
@@ -139,6 +141,7 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
                     ))}
                   </div>
                 ))}
+                {reserve && <div className="basis-full"><ReserveWarning /></div>}
                 {notices.map((notice, i) => <p key={i} className="basis-full whitespace-pre-line">{notice}</p>)}
               </li>
             ))}

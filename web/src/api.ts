@@ -14,6 +14,7 @@ export const recommendationHeaders = {
   Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json',
 }
 
+export const reserveMedia = 'application/vnd.turfgps.reserve+json'
 export const privateReviewMedia = 'application/vnd.turfgps.private-review+json'
 export const privateReviewHeaders = {
   ...recommendationHeaders,

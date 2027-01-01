@@ -1,4 +1,4 @@
-import { apiBaseUrl, privateReviewHeaders, privateReviewMedia, recommendationHeaders } from './api'
+import { apiBaseUrl, privateReviewHeaders, privateReviewMedia, recommendationHeaders, reserveMedia } from './api'
 import { stoppingNotice } from './useStopEditor'
 import type { Point } from './journey'
 import { checkedPrivateReview, parseReviewEdit, type MapZone, type parse, type RouteGeometry } from './StopReview'
@@ -14,6 +14,15 @@ export class ReviewUnavailableError extends Error {}
 
 // Bind Undo to the prior review without retaining a chain of route geometries.
 const privateUndo = new WeakMap<Report, Report['review']>()
+
+function reviewHeaders(isPrivate: boolean, reserve: boolean) {
+  const headers = isPrivate ? privateReviewHeaders : recommendationHeaders
+  return reserve ? { ...headers, Accept: headers.Accept + ', ' + reserveMedia } : headers
+}
+
+function hasReserve(report: Report, route: number) {
+  return !!report.review?.reserve || !!report.routeInfo?.[route]?.additionalTimeRangeSeconds
+}
 
 function warnings(map: RouteGeometry) {
   return map.private_access?.warnings.map(({ leg, marked }) => [
@@ -77,7 +86,14 @@ function matchesAcceptance(before: Report, after: Report) {
   const updated = after.routeInfo![0]!
   const id = proposal.zone.id
   const added = updated.map!.zones.find(zone => zone.id === id)
-  const stop = after.routes[0]!.find(visit => visit.zone === id)
+  const index = after.routes[0]!.findIndex(visit => visit.zone === id)
+  const stop = after.routes[0]![index]
+  if (original.map!.private_access) {
+    const proof = updated.map!.private_access?.visits[index]
+    const expected = proposal.privateVisit
+    if (!proof || !expected || proof.zone !== expected.zone || proof.leg !== expected.leg ||
+      proof.vertex !== expected.vertex || proof.mark !== expected.mark) return false
+  }
   return !!added && !original.map!.zones.some(zone => zone.id === id) &&
     JSON.stringify(zoneIdentity(added)) === JSON.stringify(zoneIdentity(proposal.zone)) &&
     stop?.reserve?.upperBoundSeconds === proposal.upperBoundSeconds && stop.notices.includes(stoppingNotice) &&
@@ -105,7 +121,7 @@ export async function verifyPrivateReview(report: Report, signal: AbortSignal): 
     if (signal.aborted || !checkedPrivateReview(report) || !report.review) throw new Error()
     const { token, revision } = report.review
     const response = await fetch(apiBaseUrl + '/recommendations/review', {
-      method: 'POST', headers: privateReviewHeaders,
+      method: 'POST', headers: reviewHeaders(true, hasReserve(report, 0)),
       body: JSON.stringify({ token, revision, route: 0, action: 'verify' }),
       signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
     })
@@ -126,10 +142,13 @@ export async function editReview(report: Report, route: number, action: ReviewAc
   let requestReserve: boolean
   try {
     isPrivate = checkedPrivateReview(report)
-    if (isPrivate && action.action === 'accept') throw new Error()
-    requestReserve = !isPrivate && (action.action === 'accept' || (action.action === 'reject' && action.requestReserve === true) ||
+    if (action.action === 'accept' && (isPrivate !== !!report.review?.reserve?.privateVisit ||
+      (isPrivate && !privateUndo.has(report)))) throw new Error()
+    requestReserve = action.action === 'accept' || (action.action === 'reject' && action.requestReserve === true) ||
+      (isPrivate && !!report.review?.reserve) ||
       !!report.routeInfo?.[route]?.additionalTimeRangeSeconds ||
-      (action.action === 'undo' && !!undo?.report.routeInfo?.[undo.route]?.additionalTimeRangeSeconds))
+      (action.action === 'undo' && !!undo && (isPrivate ? hasReserve(undo.report, undo.route) :
+        !!undo.report.routeInfo?.[undo.route]?.additionalTimeRangeSeconds))
     const review = report.review
     const selected = report.routeInfo?.[route]?.map
     if (signal.aborted || report.source !== 'service' || !review || !selected || !Number.isInteger(route) ||
@@ -144,9 +163,7 @@ export async function editReview(report: Report, route: number, action: ReviewAc
     token = review.token
     revision = review.revision
     const body = { token, revision, route, action: action.action, zone: action.action === 'undo' ? undefined : action.zone }
-    const headers = isPrivate ? privateReviewHeaders : requestReserve ? {
-      ...recommendationHeaders, Accept: recommendationHeaders.Accept + ', application/vnd.turfgps.reserve+json',
-    } : recommendationHeaders
+    const headers = reviewHeaders(isPrivate, requestReserve)
     response = await fetch(apiBaseUrl + '/recommendations/review', {
       method: 'POST', headers, body: JSON.stringify(body),
       signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
@@ -169,14 +186,15 @@ export async function editReview(report: Report, route: number, action: ReviewAc
   // Never surface a response body, JSON parser excerpt or transport error.
   try {
     if (response.headers.get('Content-Type')?.split(';')[0] !== (isPrivate ? privateReviewMedia : 'application/json')) throw new Error()
-    const mode = isPrivate ? 'private' : action.action === 'accept' ? 'accept' : requestReserve ? 'reserve' : 'legacy'
+    const mode = isPrivate
+      ? action.action === 'accept' ? 'private-accept' : requestReserve ? 'private-reserve' : 'private'
+      : action.action === 'accept' ? 'accept' : requestReserve ? 'reserve' : 'legacy'
     const next = parseReviewEdit(await response.text(), map, mode)
     if (isPrivate && (!checkedPrivateReview(report) || (undo && !validSnapshot(report, undo)))) throw new Error()
     const result = next.review!
     if (signal.aborted || result.token !== token || result.revision !== revision + 1) throw new Error()
     if (action.action === 'reject') {
       if (!matchesRejection(report, route, next, action.zone)) throw new Error()
-      if (isPrivate) privateUndo.set(next, report.review)
     } else if (action.action === 'accept') {
       if (!matchesAcceptance(report, next)) throw new Error()
     } else {
@@ -191,6 +209,7 @@ export async function editReview(report: Report, route: number, action: ReviewAc
         before.zoneDataStale !== restored.zoneDataStale || !sameDrive(before.map!, restored.map!) ||
         JSON.stringify(visits(previous, index)) !== JSON.stringify(visits(next, 0))) throw new Error()
     }
+    if (isPrivate && action.action !== 'undo') privateUndo.set(next, report.review)
     return next
   } catch {
     // A successful HTTP response may have advanced the review on the service.

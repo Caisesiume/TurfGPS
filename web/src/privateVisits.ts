@@ -2,9 +2,20 @@ import { parseMarks, type Mark, type Point } from './journey'
 
 type VisitZones = { zone: number; additionalZones?: number[] }
 
+export type PrivateVisit = { zone: number; leg: number; vertex: number; mark: number | null }
+
 export type PrivateAccess = {
   warnings: { leg: number; marked: Mark[] }[]
-  visits: (VisitZones & { leg: number; vertex: number; mark: number | null })[]
+  visits: (VisitZones & PrivateVisit)[]
+}
+
+export function validateReserveVisit(access: PrivateAccess, legs: { shape: Point[] }[],
+  zone: { id: number; stop: Point }, visit: PrivateVisit | undefined) {
+  check(visit)
+  validatePrivateAccess({ warnings: access.warnings, visits: [visit] }, legs, [zone], [{ zone: zone.id }])
+  // The checked occurrence must be separate, even when another leg
+  // passes the same point. Acceptance rechecks this exact binding.
+  check(!access.visits.some(v => v.leg === visit.leg && v.vertex === visit.vertex))
 }
 
 function check(condition: unknown): asserts condition {

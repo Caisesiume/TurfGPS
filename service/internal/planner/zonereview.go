@@ -17,6 +17,7 @@ var (
 type reviewSelection struct {
 	ids      []int32
 	accepted map[int32]bool
+	private  *privateReserveBinding
 	excluded map[int32]bool
 }
 
@@ -27,6 +28,7 @@ type ZoneReview struct {
 	selected           reviewSelection
 	previous           *reviewSelection
 	bound              ReserveBound
+	pending            *privateReserveBinding
 	reserve            int32 // Proposal ID only. Never part of the selection.
 	removed, suggested int32
 }
@@ -44,7 +46,12 @@ func NewZoneReviewWithBound(a PresentedAlternative, bound ReserveBound) *ZoneRev
 
 // NewPrivateZoneReview accepts only proved visits on the original warned drive.
 func NewPrivateZoneReview(a PresentedAlternative) *ZoneReview {
-	return newZoneReview(a, ReserveBound{}, true)
+	return NewPrivateZoneReviewWithBound(a, ReserveBound{})
+}
+
+// NewPrivateZoneReviewWithBound permits a single proved unpriced visit on the warned drive.
+func NewPrivateZoneReviewWithBound(a PresentedAlternative, bound ReserveBound) *ZoneReview {
+	return newZoneReview(a, bound, true)
 }
 
 // IsPrivate identifies a review bound to the exact warned drive.
@@ -61,6 +68,9 @@ func newZoneReview(a PresentedAlternative, bound ReserveBound, private bool) *Zo
 		return nil
 	}
 	if private {
+		if a.Base.ZoneDataStale || a.Journey.ZoneDataStale || r.terms.staleCopy || r.base.road.Route.ZoneDataStale || r.terms.drive.route.ZoneDataStale {
+			bound = ReserveBound{}
+		}
 		if _, ok := a.PrivateVisits(); !ok || a.Base.ordinary != r.terms.drive || len(a.Base.placed) != 0 {
 			return nil
 		}
@@ -153,17 +163,36 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 	if err := z.check(ctx); err != nil {
 		return nil, PresentedAlternative{}, err
 	}
-	pos := slices.Index(z.selected.ids, zoneID)
-	if pos < 0 {
-		return nil, PresentedAlternative{}, ErrReviewChange
-	}
-	// The outgoing stop also has to be verifiable on this publication.
 	checked := make(reviewChecks, len(z.selected.ids))
-	_, err := z.report(ctx, checked)
+	current := make(map[int32]bool, len(z.selected.ids))
+	next, retained, err := z.pricedRejection(ctx, zoneID, checked, current)
 	if err != nil {
 		return nil, PresentedAlternative{}, err
 	}
-	current := make(map[int32]bool, len(z.selected.ids))
+	if next.suggested == 0 {
+		next.reserve, err = next.firstReserve(ctx, current, retained)
+		if err != nil {
+			return nil, PresentedAlternative{}, err
+		}
+	}
+	// Verify the entire result, including a drop to zero stops, before
+	// releasing the successor. A static ranking grants no access.
+	return next.verified(ctx, checked)
+}
+
+// Recheck the priced choices independently of reserve discovery. Consuming
+// an existing private proposal must never search for another reserve.
+func (z *ZoneReview) pricedRejection(ctx context.Context, zoneID int32, checked reviewChecks, current map[int32]bool) (*ZoneReview, time.Duration, error) {
+	pos := slices.Index(z.selected.ids, zoneID)
+	if pos < 0 {
+		return nil, 0, ErrReviewChange
+	}
+	// The outgoing stop also has to be verifiable on this publication.
+	_, err := z.report(ctx, checked)
+	if err != nil {
+		return nil, 0, err
+	}
+
 	for _, id := range z.selected.ids {
 		current[id] = true
 	}
@@ -171,17 +200,17 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 	excluded[zoneID] = true
 	order, err := z.index.reviewOrder(ctx, zoneID, current, excluded)
 	if err != nil {
-		return nil, PresentedAlternative{}, reviewFailure(ctx, err)
+		return nil, 0, reviewFailure(ctx, err)
 	}
 	kept := z.selected.without(pos)
 	kept.excluded = excluded
 	retained, err := z.retainedTotal(ctx, kept.pricedIDs())
 	if err != nil {
-		return nil, PresentedAlternative{}, err
+		return nil, 0, err
 	}
 	suggested, err := z.replacement(ctx, order, retained, len(kept.accepted))
 	if err != nil {
-		return nil, PresentedAlternative{}, err
+		return nil, 0, err
 	}
 	if suggested != 0 {
 		kept.ids = z.index.insertVisit(kept.ids, suggested)
@@ -191,15 +220,7 @@ func (z *ZoneReview) Reject(ctx context.Context, zoneID int32) (*ZoneReview, Pre
 		index: z.index, bound: z.bound, selected: kept,
 		previous: &previous, removed: zoneID, suggested: suggested,
 	}
-	if suggested == 0 && !z.IsPrivate() {
-		next.reserve, err = next.firstReserve(ctx, current, retained)
-		if err != nil {
-			return nil, PresentedAlternative{}, err
-		}
-	}
-	// Verify the entire result, including a drop to zero stops, before
-	// releasing the successor. A static ranking grants no access.
-	return next.verified(ctx, checked)
+	return next, retained, nil
 }
 
 func (z *ZoneReview) retainedTotal(ctx context.Context, ids []int32) (time.Duration, error) {

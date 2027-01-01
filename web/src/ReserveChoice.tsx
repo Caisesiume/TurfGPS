@@ -37,6 +37,8 @@ export function ReserveChoice({ proposal, onAccept, onDismiss, children }: {
       <div id={hint} tabIndex={-1} data-reserve-offer role="group" aria-label={'Optional reserve ' + name}>
         <p role="status">Zone removed. No timed replacement fits.</p>
         <strong>Optional reserve · {name}</strong>
+        {proposal.privateVisit && proposal.privateVisit.mark !== null &&
+          <span className="block text-sm text-slate-600">Requires private road</span>}
         <ReserveWarning />
         <p>{stoppingNotice}</p>
         <p>Widens the route time range by up to {addedTime(proposal.upperBoundSeconds)} (upper bound).</p>

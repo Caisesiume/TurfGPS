@@ -117,7 +117,7 @@ func buildPrivateReport(ctx context.Context, offers []planner.PresentedAlternati
 }
 
 func encodePrivateAccess(a planner.PresentedAlternative, visits []planner.PrivateVisit) (*privateAccess, error) {
-	if a.JourneyUpper != nil || len(visits) != len(a.Stops) {
+	if len(visits) != len(a.Stops) {
 		return nil, errWarning
 	}
 	access := &privateAccess{Visits: make([]privateVisit, 0, len(visits))}
@@ -135,6 +135,7 @@ func encodePrivateAccess(a planner.PresentedAlternative, visits []planner.Privat
 		return nil, errWarning
 	}
 	seen := make(map[int32]bool)
+	hasReserve := false
 	for i, v := range visits {
 		if i > 0 {
 			prev := visits[i-1]
@@ -143,34 +144,48 @@ func encodePrivateAccess(a planner.PresentedAlternative, visits []planner.Privat
 			}
 		}
 		s := a.Stops[i]
-		if s.ReserveUpperBound != 0 || v.Leg < 0 || v.Leg >= len(a.Journey.Legs) {
-			return nil, errWarning
-		}
-		l := a.Journey.Legs[v.Leg]
-		if v.Vertex <= 0 || v.Vertex >= len(l.Shape)-1 || l.Shape[v.Vertex] != s.At {
-			return nil, errWarning
-		}
-		visit := privateVisit{Leg: v.Leg, Vertex: v.Vertex}
-		if !visit.bindZones(s.ZoneIDs(), seen) {
-			return nil, errWarning
-		}
-		// Only PrivateVisits can prove an unaffected stop. A gap between
-		// marks on a warned leg is never such a proof.
-		if l.Warned {
-			if v.Mark < 0 || v.Mark >= len(l.Marked) {
+		if s.ReserveUpperBound != 0 {
+			if hasReserve || s.ReserveUpperBound < 0 || len(s.ZoneIDs()) != 1 {
 				return nil, errWarning
 			}
-			m := l.Marked[v.Mark]
-			if m.Kind != "way" || v.Vertex <= m.From || v.Vertex >= m.To {
-				return nil, errWarning
-			}
-			visit.Mark = &v.Mark
-		} else if v.Mark != -1 {
+			hasReserve = true
+		}
+		visit, err := encodePrivateVisit(a.Journey, v, s.At)
+		if err != nil || !visit.bindZones(s.ZoneIDs(), seen) {
 			return nil, errWarning
 		}
 		access.Visits = append(access.Visits, visit)
 	}
+	if hasReserve != (a.JourneyUpper != nil) {
+		return nil, errWarning
+	}
 	return access, nil
+}
+
+func encodePrivateVisit(journey planner.Journey, v planner.PrivateVisit, at planner.Point) (privateVisit, error) {
+	if v.Leg < 0 || v.Leg >= len(journey.Legs) {
+		return privateVisit{}, errWarning
+	}
+	l := journey.Legs[v.Leg]
+	if v.Vertex <= 0 || v.Vertex >= len(l.Shape)-1 || l.Shape[v.Vertex] != at {
+		return privateVisit{}, errWarning
+	}
+	visit := privateVisit{Leg: v.Leg, Vertex: v.Vertex}
+	// Only planner evidence can prove an unaffected stop. A gap between
+	// marks on a warned leg is never such a proof.
+	if l.Warned {
+		if v.Mark < 0 || v.Mark >= len(l.Marked) {
+			return privateVisit{}, errWarning
+		}
+		m := l.Marked[v.Mark]
+		if m.Kind != "way" || v.Vertex <= m.From || v.Vertex >= m.To {
+			return privateVisit{}, errWarning
+		}
+		visit.Mark = &v.Mark
+	} else if v.Mark != -1 {
+		return privateVisit{}, errWarning
+	}
+	return visit, nil
 }
 
 // Use the same ordered captures as planner.WriteStopNotices.
