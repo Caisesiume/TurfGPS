@@ -82,3 +82,40 @@ test('selecting a private route pin reveals its stop even on reselection', () =>
   expect(rows[0]!.getAttribute('aria-current')).not.toBe('true')
   expect(rows[1]!.getAttribute('aria-current')).toBe('true')
 })
+
+test('group pins select one warned row and later pins select the unaffected visit', () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+  function mixed(vertex: number) {
+    const [a, b, c, d] = [11, 11.01, 11.02, 11.03].map(longitude => ({ latitude: 57, longitude }))
+    const zones = ['Pier', 'Oak', 'Lake'].map((name, i) => ({ id: i + 1, name, ...[a, b, d][i], stop: b }))
+    const routes = [[{ zone: 1, additionalZones: [2], notices: ['Check signs.'] }, { zone: 3, notices: [] }]]
+    const map = {
+      legs: [{ shape: [a, b, c] }, { shape: [c, b, d, b, c] }], zones,
+      private_access: {
+        warnings: [{ leg: 0, marked: [{ kind: 'way', osm_type: 'w', osm_id: '13', from: 0, to: 2 }] }],
+        visits: [{ zone: 1, additionalZones: [2], leg: 0, vertex: 1, mark: 0 }, { zone: 3, leg: 1, vertex, mark: null }],
+      },
+    }
+    const routeInfo = [{ map, stretch: false, zoneDataStale: false, additionalTimeSeconds: '12' }]
+    const report = parse(JSON.stringify({ routes, routeInfo, candidateLimitNotice: '' }), 'service', undefined, true)
+    return <RecommendedRoute report={report} onEdit={vi.fn()} />
+  }
+  const { rerender } = render(mixed(1))
+  const rows = screen.getAllByRole('listitem')
+  expect(rows).toHaveLength(2)
+  expect(rows[0]!.textContent).toContain('Pier, Oak Requires private road')
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  const reveal = vi.fn()
+  rows[0]!.scrollIntoView = reveal
+  fireEvent.click(screen.getByRole('button', { name: 'Zone 2, Oak' }))
+  expect(reveal).toHaveBeenCalledOnce()
+  expect(rows[0]!.getAttribute('aria-current')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: 'Use this route' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Zone 3, Lake' }))
+  expect(rows[1]!.getAttribute('aria-current')).toBe('true')
+  fireEvent.click(screen.getByRole('button', { name: /I confirm taking/ }))
+  expect(screen.getByText('Route confirmed')).toBeTruthy()
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  rerender(mixed(3))
+  expect(screen.queryByText('Route confirmed')).toBeNull()
+})

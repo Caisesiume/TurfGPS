@@ -35,10 +35,11 @@ type privateMark struct {
 }
 
 type privateVisit struct {
-	Zone   int32 `json:"zone"`
-	Leg    int   `json:"leg"`
-	Vertex int   `json:"vertex"`
-	Mark   int   `json:"mark"`
+	Zone            int32   `json:"zone"`
+	AdditionalZones []int32 `json:"additionalZones,omitempty"`
+	Leg             int     `json:"leg"`
+	Vertex          int     `json:"vertex"`
+	Mark            *int    `json:"mark"`
 }
 
 // Match journey.ts feature order and merged spans. Keep original indices,
@@ -124,6 +125,10 @@ func encodePrivateAccess(a planner.PresentedAlternative, visits []planner.Privat
 		}
 		access.Warnings = append(access.Warnings, privateWarning{Leg: i, Marked: marks})
 	}
+	if len(access.Warnings) == 0 {
+		return nil, errWarning
+	}
+	seen := make(map[int32]bool)
 	for i, v := range visits {
 		if i > 0 {
 			prev := visits[i-1]
@@ -132,18 +137,47 @@ func encodePrivateAccess(a planner.PresentedAlternative, visits []planner.Privat
 			}
 		}
 		s := a.Stops[i]
-		if s.Zone <= 0 || len(s.ZoneIDs()) != 1 || s.ReserveUpperBound != 0 || v.Leg < 0 || v.Leg >= len(a.Journey.Legs) {
+		if s.ReserveUpperBound != 0 || v.Leg < 0 || v.Leg >= len(a.Journey.Legs) {
 			return nil, errWarning
 		}
 		l := a.Journey.Legs[v.Leg]
-		if v.Mark < 0 || v.Mark >= len(l.Marked) {
+		if v.Vertex <= 0 || v.Vertex >= len(l.Shape)-1 || l.Shape[v.Vertex] != s.At {
 			return nil, errWarning
 		}
-		m := l.Marked[v.Mark]
-		if m.Kind != "way" || v.Vertex <= m.From || v.Vertex >= m.To || l.Shape[v.Vertex] != s.At {
+		visit := privateVisit{Leg: v.Leg, Vertex: v.Vertex}
+		if !visit.bindZones(s.ZoneIDs(), seen) {
 			return nil, errWarning
 		}
-		access.Visits = append(access.Visits, privateVisit{Zone: s.Zone, Leg: v.Leg, Vertex: v.Vertex, Mark: v.Mark})
+		// Only PrivateVisits can prove an unaffected stop. A gap between
+		// marks on a warned leg is never such a proof.
+		if l.Warned {
+			if v.Mark < 0 || v.Mark >= len(l.Marked) {
+				return nil, errWarning
+			}
+			m := l.Marked[v.Mark]
+			if m.Kind != "way" || v.Vertex <= m.From || v.Vertex >= m.To {
+				return nil, errWarning
+			}
+			visit.Mark = &v.Mark
+		} else if v.Mark != -1 {
+			return nil, errWarning
+		}
+		access.Visits = append(access.Visits, visit)
 	}
 	return access, nil
+}
+
+// Use the same ordered captures as planner.WriteStopNotices.
+func (v *privateVisit) bindZones(ids []int32, seen map[int32]bool) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	v.Zone, v.AdditionalZones = ids[0], ids[1:]
+	return true
 }

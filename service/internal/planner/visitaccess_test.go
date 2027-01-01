@@ -106,3 +106,120 @@ func TestPrivateVisitsRequireActualWay(t *testing.T) {
 		})
 	}
 }
+
+func mixedVisitReport(t *testing.T, warned int) PresentedAlternative {
+	t.Helper()
+	b, checks := prefixFixture(t, "")
+	b.road.resolve = fixtureDrive
+	j := &b.road.Route
+	way := j.Legs[0].Edges[0].WayID
+	mid, direct, end := northBy(3000)(shops), northBy(4000)(shops), northBy(5000)(shops)
+	// The same driving way visits direct twice. Only discovery binds the first occurrence.
+	first, second := []Point{home, shops, mid}, []Point{mid, direct, end, direct, home}
+	j.Locations = []Point{home, mid, home}
+	j.Legs = []Leg{{Shape: first, Edges: []Edge{{WayID: way, Shape: first}}}, {Shape: second, Edges: []Edge{{WayID: way + 1, Shape: second}}}}
+	l := &j.Legs[warned]
+	l.Warned = true
+	l.Marked = []Marked{{Kind: "way", OSMType: "w", OSMID: l.Edges[0].WayID, From: 0, To: len(l.Shape) - 1}}
+	j.ordinary = &warnedDrive{load: b.load, route: selectionCopy(*j)}
+	b.road.halfWidths = []float64{b.road.halfWidths[0], 0}
+	z := b.road.Zones[0]
+	z.ID, z.Latitude, z.Longitude = 3, direct.Latitude, direct.Longitude
+	b.road.Zones = append(b.road.Zones, z)
+	ds, err := CheckedPrefixRecommendations(checks, testTimings, nil, false)(t.Context(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stops, err := b.admittedStops(ds)
+	if err != nil || len(stops) != 2 || !slices.Equal(stops[0].ZoneIDs(), []int32{1, 2}) || stops[1].Zone != 3 {
+		t.Fatal(stops, err)
+	}
+	pool, _ := evaluatedReviewPool(b, ds)
+	a := Alternative{Base: selectionCopy(*j), Journey: selectionCopy(*j), Stops: stops}
+	shown, err := (RecommendationView{}).present(a, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown.review = indexReview(a, []reviewPool{pool})
+	return shown
+}
+
+func TestPrivateVisitsMixed(t *testing.T) {
+	for warned := range 2 {
+		a := mixedVisitReport(t, warned)
+		want := []PrivateVisit{{0, 1, -1}, {1, 1, -1}}
+		want[warned].Mark = 0
+		if got, ok := a.PrivateVisits(); !ok || !slices.Equal(got, want) {
+			t.Errorf("warned leg %d: got %v, %v", warned, got, ok)
+		}
+	}
+}
+
+func TestPrivateVisitsMixedWithhold(t *testing.T) {
+	for name, change := range map[string]func(*PresentedAlternative){
+		"lost classification":      func(a *PresentedAlternative) { a.review = nil },
+		"ambiguous classification": func(a *PresentedAlternative) { delete(a.review.candidates, 3) },
+		"different publication":    func(a *PresentedAlternative) { a.review.base.load.ID++ },
+		"other solve":              func(a *PresentedAlternative) { a.review.base.road.Route.ordinary = new(*a.Journey.ordinary) },
+		"missing clean occurrence": func(a *PresentedAlternative) { a.Stops[1].routeVertex = nil },
+		"copied clean network":     func(a *PresentedAlternative) { a.Stops[1].network = new(*a.Stops[1].network) },
+		"missing clean network":    func(a *PresentedAlternative) { a.Stops[1].network = nil },
+		"missing group":            func(a *PresentedAlternative) { a.Stops[0].additional = nil },
+		"missing member proof":     func(a *PresentedAlternative) { d := a.review.candidates[2]; d.prefix = nil; a.review.candidates[2] = d },
+		"unknown group":            func(a *PresentedAlternative) { a.review.prefixes = nil },
+		"wrong member":             func(a *PresentedAlternative) { a.Stops[0].additional.ids[0] = 4 },
+		"duplicate":                func(a *PresentedAlternative) { a.Stops[0].additional.ids[0] = 3 },
+		"copied path":              func(a *PresentedAlternative) { p := a.Stops[0].additional.paths; p[1] = new(*p[1]) },
+		"missing return":           func(a *PresentedAlternative) { a.Stops[0].additional.paths[1].back = nil },
+		"wrong walk load":          func(a *PresentedAlternative) { a.Stops[0].additional.paths[1].site.Load.ID++ },
+		"missing member warning": func(a *PresentedAlternative) {
+			d := a.review.candidates[2]
+			d.candidate.estimate.stop.verified = nil
+			a.review.candidates[2] = d
+		},
+		"wrong member occurrence": func(a *PresentedAlternative) { a.review.candidates[2].candidate.estimate.stop.verified.visit.vertex++ },
+		"overlapping marks": func(a *PresentedAlternative) {
+			for _, j := range []Journey{a.Base, a.Journey, a.Journey.ordinary.route, a.review.base.road.Route} {
+				l := &j.Legs[0]
+				l.Marked = append(l.Marked, l.Marked[0])
+			}
+		},
+		"broken clean partition": func(a *PresentedAlternative) {
+			for _, j := range []Journey{a.Base, a.Journey, a.Journey.ordinary.route, a.review.base.road.Route} {
+				l := &j.Legs[1]
+				l.Edges[0].Shape = slices.Clone(l.Shape)
+				l.Edges[0].Shape[2] = home
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := mixedVisitReport(t, 0)
+			change(&a)
+			if got, ok := a.PrivateVisits(); ok || got != nil {
+				t.Fatalf("reported %v, %v", got, ok)
+			}
+		})
+	}
+}
+
+func TestPrivateVisitsCleanGroupNeedsEveryOccurrence(t *testing.T) {
+	a := mixedVisitReport(t, 1)
+	member := a.review.candidates[2].candidate.estimate.stop
+	(*member.routeVertex)++
+	if got, ok := a.PrivateVisits(); ok || got != nil {
+		t.Fatalf("reported %v, %v", got, ok)
+	}
+}
+
+func TestPrivateVisitsRepeatedCleanPoint(t *testing.T) {
+	a := mixedVisitReport(t, 0)
+	s := &a.Stops[1].Stop
+	*s.routeVertex += 2
+	// The car and geometry still match at the second occurrence.
+	if !s.network.onRoute(a.Journey, 1, 3) {
+		t.Fatal("missing repeated visit")
+	}
+	if got, ok := a.PrivateVisits(); ok || got != nil {
+		t.Fatalf("reported %v, %v", got, ok)
+	}
+}
