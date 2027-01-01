@@ -167,3 +167,77 @@ test('plain map scales longitude at 60° and keeps north up without tiles', asyn
   expect(fetch).not.toHaveBeenCalled()
   expect(map().querySelector('image')).toBeNull()
 })
+
+test.each([
+  // 36 millionths of a degree north is about 4 m. At the zoom cap
+  // the dots can separate by 16 px, just short of the usual 18 px.
+  { zone: basar, stop: { latitude: 57.702497, longitude: basar.longitude }, xyz: basarXYZ, zoom: undefined, gap: 16 },
+  { zone: basar, stop: { latitude: 57.702488, longitude: basar.longitude }, xyz: basarXYZ, zoom: undefined },
+  { zone: basar, stop: { latitude: 57.702488, longitude: basar.longitude }, xyz: basarXYZ, zoom: 18 },
+  { zone: opera, stop: { latitude: opera.latitude, longitude: 11.963931 }, xyz: operaXYZ, zoom: 16 },
+])('selected $zone.name without a walk keeps both dots distinct at latitude $stop.latitude (zoom $zoom)', async ({ zone, stop, xyz, zoom, gap = 18 }) => {
+  const resize = setup(zoom && 18)
+  const west = { ...stop, longitude: stop.longitude - 0.01 }
+  const east = { ...stop, longitude: stop.longitude + 0.01 }
+  const journey = { ...drive(west, east), legs: [{ shape: [west, stop, east], warned: false }] }
+  const props = { journey, zones: [{ ...zone, stop }], onZone: vi.fn() }
+  const { rerender } = render(<RouteMap {...props} />)
+  const leg = () => screen.getByLabelText('Leg 1').getAttribute('points')!
+  const marker = 'Zone 1, ' + zone.name
+  for (const [width, height] of [[280, 224], [568, 160]] as const) {
+    resize(width, height)
+    const overview = leg()
+    click(marker)
+    rerender(<RouteMap {...props} active={0} />)
+    const detail = leg()
+    const car = map().querySelector('circle[r="5"]')!
+    const x = Number(car.getAttribute('cx')), y = Number(car.getAttribute('cy'))
+    expect(detail.split(' ')[1]).toBe(x + ',' + y)
+    const dx = Number(anchor(zone.id).getAttribute('cx')) - x
+    const dy = Number(anchor(zone.id).getAttribute('cy')) - y
+    // Measure scale from the rendered east-west drive, independently
+    // of the camera. The two synthetic offsets are due north and east.
+    const [left, , right] = detail.split(' ').map(parseFloat)
+    const perDegree = (right! - left!) / (east.longitude - west.longitude)
+    expect(dx).toBeCloseTo((zone.longitude - stop.longitude) * perDegree)
+    expect(dy).toBeCloseTo((stop.latitude - zone.latitude) * perDegree / Math.cos(stop.latitude * Math.PI / 180))
+    expect(Math.hypot(dx, dy)).toBeCloseTo(gap, 1)
+    expect(map().querySelectorAll('polyline')).toHaveLength(2) // drive and casing
+    expect(map().getAttribute('aria-label')).not.toMatch(/walk/i)
+    const label = screen.getByText('Stop').parentElement!.getAttribute('transform')!
+    const leader = map().querySelector('line[x1="' + x + '"][y1="' + y + '"]')
+    expect(label).toBe(leader ? 'translate(' + leader.getAttribute('x2') + ',' + leader.getAttribute('y2') + ')' :
+      'translate(' + x + ',' + y + ')')
+    const button = screen.getByLabelText(marker)
+    const bx = parseFloat(button.style.left), by = parseFloat(button.style.top)
+    expect(Math.hypot(bx - x, by - y)).toBeGreaterThanOrEqual(29)
+    expect(Math.hypot(bx - x - dx, by - y - dy)).toBeGreaterThanOrEqual(29)
+    expect(button.classList.contains('size-11')).toBe(true)
+    expect(bx + 22).toBeLessThanOrEqual(width - 52)
+    await loadTiles()
+    if (zoom) checkTile(zone.id, xyz, zoom)
+    click('Fit route')
+    expect(leg()).toBe(overview)
+    click(marker)
+    expect(leg()).toBe(detail)
+    rerender(<RouteMap {...props} />)
+  }
+})
+
+test('coincident and inseparable targets retain the same driving scale', () => {
+  setup()
+  const stop = { latitude: basar.latitude, longitude: basar.longitude }
+  const { rerender } = render(<RouteMap journey={city} zones={[{ ...basar, stop }]} active={0} />)
+  checkAnchor(basar.id, 160, 140)
+  const span = () => {
+    const [a, b] = screen.getByLabelText('Leg 1').getAttribute('points')!.split(' ').map(parseFloat)
+    return b! - a!
+  }
+  const original = span()
+  // Even at 4 px/m these ~0.1 m and ~2.45 m offsets cannot clear
+  // the combined painted radii of 6.5 and 3.75 px.
+  for (const latitude of [57.702534, 57.702555]) {
+    rerender(<RouteMap journey={city} zones={[{ ...basar, stop: { ...stop, latitude } }]} active={0} />)
+    expect(span()).toBeCloseTo(original)
+  }
+})
