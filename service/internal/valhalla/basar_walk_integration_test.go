@@ -5,14 +5,11 @@ package valhalla
 import (
 	"bytes"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"math"
 	"os"
 	"reflect"
-	"regexp"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +21,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const basarDigest = "5de875e4739bde9a90528e7fb2f68a019a083a143e876358e7800fdd86c3fb97"
+const (
+	basargatanWay = 158620067
+	basarDigest   = "5de875e4739bde9a90528e7fb2f68a019a083a143e876358e7800fdd86c3fb97"
+)
 
 type basarExtract struct{ bridgeExtract }
 
@@ -35,8 +35,7 @@ func (b basarExtract) Way(w osmpbf.Way) error {
 	return nil
 }
 
-// Historical projections in syncstore/historical_replay_test.go, 2025-01-04
-// and 2026-08-03. The junction identifies a request, never a stop permission.
+// The junction identifies a request, never a stop permission.
 func basarSite(t *testing.T) planner.GroundSite {
 	t.Helper()
 	site := planner.GroundSite{ZoneID: 372, Target: planner.Point{Latitude: 57.702533, Longitude: 11.969041},
@@ -55,7 +54,7 @@ func basarSite(t *testing.T) planner.GroundSite {
 		!slices.Contains(road.Nodes, 265785599) || b.points[265785599] != site.Stop.At {
 		t.Fatalf("Kungstorget %v %+v", b.points[265785599], road)
 	}
-	near := b.ways[158620067]
+	near := b.ways[basargatanWay]
 	if near.Tags["name"] != "Basargatan" || near.Tags["maxspeed"] != "" || !slices.Contains(near.Nodes, 124097723) ||
 		b.points[124097723] != (planner.Point{Latitude: 57.7026818, Longitude: 11.9687947}) {
 		t.Fatalf("Basargatan %v %+v", b.points[124097723], near)
@@ -80,23 +79,39 @@ func basarSite(t *testing.T) planner.GroundSite {
 	return site
 }
 
-func TestBasarZoneFixture(t *testing.T) { basarSite(t) }
+// Valhalla 3.9.1, CI job 164743468529. Only the expected geometry is
+// reversed. Both directions are requested independently at the original sites.
+func basarVertices() []planner.Point {
+	return []planner.Point{
+		{Latitude: 57.702606, Longitude: 11.967502},
+		{Latitude: 57.702597, Longitude: 11.967647},
+		{Latitude: 57.702567, Longitude: 11.967921},
+		{Latitude: 57.702559, Longitude: 11.968204},
+		{Latitude: 57.702575, Longitude: 11.968414},
+		{Latitude: 57.702602, Longitude: 11.968542},
+		{Latitude: 57.702625, Longitude: 11.968614},
+		{Latitude: 57.702682, Longitude: 11.968795},
+	}
+}
 
-// Read the two existing historical projections rather than maintaining a
-// third copy of the dumps. Only identity and location are shared.
+func TestBasarZoneFixture(t *testing.T) {
+	site := basarSite(t)
+	// Offline replay of the recorded vertices with no approach records.
+	site.Load = planner.AccessLoad{ID: 1, SHA256: basarDigest}
+	checkBasarGap(t, site, planner.Edge{WayID: basargatanWay, Shape: basarVertices()})
+}
+
+// Both dated dumps must identify the same target despite changes in scoring.
 func checkBasarHistory(t *testing.T, site planner.GroundSite) {
 	t.Helper()
-	src, err := os.ReadFile("../syncstore/historical_replay_test.go")
-	bridgeMust(t, err)
-	for _, key := range []string{"basar25", "basar26"} {
-		m := regexp.MustCompile("(?m)^\\s*" + key + "\\s*=\\s*`([^`]+)`").FindSubmatch(src)
-		if len(m) != 2 {
-			t.Fatalf("missing historical projection %s", key)
-		}
-		rows, err := zonesync.ParseAllZones([]byte("[" + string(m[1]) + "]"))
+	for _, date := range []string{"2025-01-04", "2026-08-03"} {
+		raw, err := os.ReadFile("../syncstore/testdata/basarzone-" + date + ".json")
 		bridgeMust(t, err)
-		if len(rows) != 1 || rows[0].ID != site.ZoneID || rows[0].Name != "BasarZone" || rows[0].Latitude != site.Target.Latitude || rows[0].Longitude != site.Target.Longitude {
-			t.Fatalf("%s does not match site: %+v", key, rows)
+		rows, err := zonesync.ParseAllZones([]byte("[" + string(raw) + "]"))
+		bridgeMust(t, err)
+		if len(rows) != 1 || rows[0].ID != site.ZoneID || rows[0].Name != "BasarZone" ||
+			rows[0].Latitude != site.Target.Latitude || rows[0].Longitude != site.Target.Longitude {
+			t.Fatalf("%s does not match site: %+v", date, rows)
 		}
 	}
 }
@@ -129,116 +144,73 @@ func TestBasarZonePairedWalk(t *testing.T) {
 		t.Errorf("unverified junction offered: %v", offer)
 	}
 
-	var paths [2]planner.PedestrianPath
-	var ways []planner.PedestrianWay
-	var refused error
-	var ran [2]bool
-	for i, name := range []string{"outbound", "return"} {
-		t.Run(name, func(t *testing.T) {
-			ran[i] = true
-			from, to := site.Stop.At, site.Target
-			if i == 1 {
-				from, to = to, from
-			}
-			points, _ := bridgeRoute(t, c, from, to)
-			if len(points) < 2 || points[0] == points[len(points)-1] {
-				t.Fatalf("collapsed route %v", points)
-			}
-			at := points[len(points)-1]
-			if i == 1 {
-				at = points[0]
-			}
-			var gap float64
-			err := pool.QueryRow(t.Context(), `SELECT ST_Distance(ST_MakePoint($1,$2)::geography,ST_MakePoint($3,$4)::geography)`, at.Longitude, at.Latitude, site.Target.Longitude, site.Target.Latitude).Scan(&gap)
-			bridgeMust(t, err)
-			t.Logf("requested %v -> %v routed %v -> %v target gap %.2f m", from, to, points[0], points[len(points)-1], gap)
-			if !(gap > 22) {
-				t.Errorf("unexpected BasarZone endpoint %v (%.3f m)", at, gap)
-			}
-			path, err := c.PedestrianPath(t.Context(), from, to)
-			if err != nil {
-				var mismatch *traceMismatch
-				var engine *engineFailure
-				if !errors.Is(err, ErrWaysUnnamed) || !reflect.DeepEqual(path, planner.PedestrianPath{}) {
-					t.Fatal(err)
-				}
-				switch {
-				case errors.As(err, &mismatch):
-					t.Logf("unmatched trace %v ways %v: %v", mismatch.shape, movingWays(mismatch.edges), err)
-				case errors.As(err, &engine) && engine.status == 400 && engine.code == 443:
-					t.Logf("edge_walk refused (443): %v", err)
-				default:
-					t.Fatalf("unexpected way failure: %v", err)
-				}
-				if refused == nil {
-					refused = err
-				}
-				return
-			}
-			if path.RequestedFrom != from || path.RequestedTo != to || !sameWalk(points, joined(path.Edges)) {
-				t.Fatalf("route changed: %+v", path)
-			}
-			checked, err := path.CheckWays(t.Context(), site.Load, store)
-			bridgeMust(t, err)
-			if len(checked) != len(path.Edges) {
-				t.Fatalf("way evidence %+v", checked)
-			}
-			for j, w := range checked {
-				if !w.Checked || w.WayID != path.Edges[j].WayID {
-					t.Fatalf("missing way evidence %+v", w)
-				}
-			}
-			t.Logf("trace %v ordered ways %+v", joined(path.Edges), checked)
-			paths[i] = path
-			ways = append(ways, checked...)
-			if i == 0 {
-				checkBasarGap(t, site, path)
-			}
-		})
-	}
-	if !ran[0] || !ran[1] {
-		return
-	}
-	trip, err := planner.TraceWalk(ctx, c, store, site.Load, site.Stop.At, site.Target)
-	if refused != nil {
-		if !errors.Is(err, planner.ErrAccessUnchecked) || !errors.Is(err, ErrWaysUnnamed) || !reflect.DeepEqual(trip, planner.WalkTrace{}) || !strings.HasSuffix(err.Error(), refused.Error()) {
-			t.Fatalf("partial or unexpected trace %+v: %v", trip, err)
-		}
-		return
-	}
+	out, back := basarVertices(), basarVertices()
+	slices.Reverse(back)
+	from, to := site.Stop.At, site.Target
+	outbound := planner.PedestrianPath{RequestedFrom: from, RequestedTo: to, Edges: []planner.Edge{{WayID: basargatanWay, Shape: out}}}
+	returned := planner.PedestrianPath{RequestedFrom: to, RequestedTo: from, Edges: []planner.Edge{{WayID: basargatanWay, Shape: back}}}
+	t.Run("outbound", func(t *testing.T) { checkBasarDirection(t, c, pool, outbound, site.Target) })
+	t.Run("return", func(t *testing.T) { checkBasarDirection(t, c, pool, returned, site.Target) })
+
+	trip, err := planner.TraceWalk(ctx, c, store, site.Load, from, to)
 	bridgeMust(t, err)
-	if !reflect.DeepEqual(trip, planner.WalkTrace{Outbound: paths[0], Return: paths[1], Ways: ways}) {
-		t.Fatalf("paired trace differs: %+v", trip)
+	way := planner.PedestrianWay{WayID: basargatanWay, Checked: true, PlainSurfaceTag: "asphalt"}
+	if !reflect.DeepEqual(trip, planner.WalkTrace{Outbound: outbound, Return: returned, Ways: []planner.PedestrianWay{way, way}}) {
+		t.Fatalf("unexpected Basargatan round trip: %+v", trip)
+	}
+	checkBasarGap(t, site, trip.Outbound.Edges[0])
+}
+
+func checkBasarDirection(t *testing.T, c *Client, pool *pgxpool.Pool, want planner.PedestrianPath, target planner.Point) {
+	t.Helper()
+	from, to := want.RequestedFrom, want.RequestedTo
+	points, _ := bridgeRoute(t, c, from, to)
+	if !slices.Equal(points, want.Edges[0].Shape) {
+		t.Fatalf("unexpected /route vertices %v", points)
+	}
+	path, err := c.PedestrianPath(t.Context(), from, to)
+	bridgeMust(t, err)
+	if !reflect.DeepEqual(path, want) {
+		t.Fatalf("unexpected pedestrian trace %+v", path)
+	}
+	at := points[len(points)-1]
+	if from == target {
+		at = points[0]
+	}
+	var gap float64
+	err = pool.QueryRow(t.Context(), `SELECT ST_Distance(ST_MakePoint($1,$2)::geography,ST_MakePoint($3,$4)::geography)`,
+		at.Longitude, at.Latitude, target.Longitude, target.Latitude).Scan(&gap)
+	bridgeMust(t, err)
+	t.Logf("requested %v -> %v, way %d, target gap %.2f m", from, to, path.Edges[0].WayID, gap)
+	if !(math.Abs(gap-22.15) < 0.005) {
+		t.Fatalf("target gap %.6f m, want 22.15 m to the nearest cm", gap)
 	}
 }
 
-// TraceWalk checks ways, not approaches. Pass the untouched spans through
-// the production terrain validator without a survey or clearance records.
-func checkBasarGap(t *testing.T, site planner.GroundSite, path planner.PedestrianPath) {
+func checkBasarGap(t *testing.T, site planner.GroundSite, edge planner.Edge) {
 	t.Helper()
 	terrain, err := elevation.NewTerrain(site.Load, nil, nil)
 	bridgeMust(t, err)
-	approaches, err := terrain.MappedApproaches(t.Context(), site)
-	bridgeMust(t, err)
-	if len(approaches) != 0 {
-		t.Fatalf("unexpected approach %+v", approaches)
-	}
 	var spans []planner.WalkSpan
-	for _, e := range path.Edges {
-		for i := 1; i < len(e.Shape); i++ {
-			spans = append(spans, planner.WalkSpan{WayID: e.WayID, From: e.Shape[i-1], To: e.Shape[i]})
+	for i, p := range edge.Shape[1:] {
+		spans = append(spans, planner.WalkSpan{WayID: edge.WayID, From: edge.Shape[i], To: p})
+	}
+	check := func(start planner.Point, want string) {
+		t.Helper()
+		site.Stop.At = start
+		approaches, err := terrain.MappedApproaches(t.Context(), site)
+		bridgeMust(t, err)
+		if len(approaches) != 0 {
+			t.Fatalf("unexpected approach %+v", approaches)
 		}
+		result, err := terrain.CheckWalkTerrain(t.Context(), site, spans)
+		if err == nil || err.Error() != want || !reflect.DeepEqual(result, planner.WalkTerrain{}) {
+			t.Fatalf("expected %q, got %+v %v", want, result, err)
+		}
+		t.Logf("start %v: %v", site.Stop.At, err)
 	}
-	result, err := terrain.CheckWalkTerrain(t.Context(), site, spans)
-	want := "walk does not reach target"
-	if len(spans) == 0 {
-		t.Fatal("empty named walk")
-	}
-	if spans[0].From != site.Stop.At {
-		want = "unidentified or disconnected walking stretch"
-	}
-	if err == nil || err.Error() != want || !reflect.DeepEqual(result, planner.WalkTerrain{}) {
-		t.Fatalf("expected %q, got %+v %v", want, result, err)
-	}
-	t.Logf("no checked approach: %v", err)
+	check(site.Stop.At, "unidentified or disconnected walking stretch")
+	// Isolate the far end using the actual first vertex. Only the terrain
+	// query changes. The route, target and absence of stop permission remain.
+	check(edge.Shape[0], "walk does not reach target")
 }

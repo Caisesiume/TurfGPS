@@ -2,6 +2,7 @@ package syncstore
 
 import (
 	"context"
+	_ "embed"
 	"strings"
 	"testing"
 	"time"
@@ -15,10 +16,15 @@ import (
 // Minimal projections of zones-dump-2025-01-04.json and zones-dump-2026-08-03.json.
 // Neither is a current v7 capture. Hill #7 in the mobile preview is fictional
 // and absent from both. The feed envelopes and omission below are synthetic.
+var (
+	//go:embed testdata/basarzone-2025-01-04.json
+	basar25 string
+	//go:embed testdata/basarzone-2026-08-03.json
+	basar26 string
+)
+
 const (
-	basar25   = `{"id":372,"name":"BasarZone","latitude":57.702533,"longitude":11.969041,"dateCreated":"2010-08-11T00:00:00+0000","totalTakeovers":22420,"takeoverPoints":95,"pointsPerHour":7,"region":{"id":132,"name":"Västra Götaland"}}`
 	opera25   = `{"id":11452,"name":"GothOpera","latitude":57.711564,"longitude":11.96368,"dateCreated":"2012-09-23T06:16:13+0000","totalTakeovers":20987,"takeoverPoints":95,"pointsPerHour":7,"region":{"id":132,"name":"Västra Götaland"}}`
-	basar26   = `{"id":372,"name":"BasarZone","latitude":57.702533,"longitude":11.969041,"dateCreated":"2010-08-11T00:00:00+0000","totalTakeovers":24159,"takeoverPoints":80,"pointsPerHour":8,"region":{"id":132,"name":"Västra Götaland"}}`
 	opera26   = `{"id":11452,"name":"GothOpera","latitude":57.711322,"longitude":11.964261,"dateCreated":"2012-09-23T06:16:13+0000","totalTakeovers":22857,"takeoverPoints":80,"pointsPerHour":8,"region":{"id":132,"name":"Västra Götaland"}}`
 	cricket26 = `{"id":787316,"name":"NotCricket","latitude":52.971668,"longitude":-2.17026,"dateCreated":"2026-05-09T13:38:21+0000","totalTakeovers":0,"takeoverPoints":185,"pointsPerHour":1,"region":{"id":208,"name":"West Midlands"}}`
 )
