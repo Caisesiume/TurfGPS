@@ -586,7 +586,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)" || { echo '::error::cannot read the pull request diff against its base'; exit 1; }
-          if printf '%s\n' "$changed" | grep -qE '^(service/internal/(valhalla|planner|accessstore|accessload|osmpbf)/|service/internal/config/(valhalla|accessmarkings)|service/cmd/turfgps/|migrations/|service/go\.(mod|sum)$|\.github/workflows/gates\.yml$)'; then
+          if grep -qE '^(service/internal/(valhalla|planner|parkingexport|accessstore|accessload|osmpbf)/|service/internal/config/(valhalla|accessmarkings)|service/cmd/turfgps/|migrations/|service/go\.(mod|sum)$|\.github/workflows/gates\.yml$)' <<<"$changed"; then
             echo "routing=true" >> "$GITHUB_OUTPUT"
           else
             echo "routing=false" >> "$GITHUB_OUTPUT"
@@ -715,10 +715,16 @@ jobs:
         if: steps.scope.outputs.routing == 'true'
         run: |
           cd service
-          go vet -tags valhalla ./internal/valhalla ./internal/accessstore
+          go vet -tags valhalla ./internal/valhalla ./internal/accessstore ./internal/planner
           log="$RUNNER_TEMP/valhalla-tests.log"
+          # The tagged planner test consumes only the checked engine walks from this run.
+          walks="$(mktemp "$RUNNER_TEMP/parking-walks.XXXXXXXX")"
+          export TURFGPS_TEST_PARKING_WALKS="$walks"
           TURFGPS_TEST_VALHALLA_URL=http://127.0.0.1:8002 \
             go test -tags valhalla -race -count=1 -p 1 -v ./internal/valhalla ./internal/accessstore 2>&1 | tee "$log"
+          go test -tags valhalla -race -count=1 -v -run '^Test(Routed)?ParkingViaWayHistory$' ./internal/planner 2>&1 | tee -a "$log"
+          grep -q '^--- PASS: TestParkingViaWayHistory ' "$log"
+          grep -q '^--- PASS: TestRoutedParkingViaWayHistory ' "$log"
           if grep -q -- '--- SKIP' "$log"; then echo '::error::a test skipped against Valhalla, so it measured nothing'; exit 1; fi
 
       - name: Valhalla logs

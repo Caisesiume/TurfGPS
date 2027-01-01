@@ -5,6 +5,7 @@ package valhalla
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -149,5 +150,21 @@ func TestViaWayEngineWitnesses(t *testing.T) {
 	}
 	if parkingexport.CheckWitnesses(before, inventory, pin, paths[:2]) == nil {
 		t.Fatal("accepted a missing straight approach from way 12")
+	}
+
+	// The planner cannot import this adapter without a cycle. Hand the
+	// checked continuous walks to its test in the same isolated CI job.
+	if file, ok := os.LookupEnv("TURFGPS_TEST_PARKING_WALKS"); ok {
+		data, err := json.Marshal(struct {
+			Version parkingexport.Version
+			Pin     [32]byte
+			Paths   [][]parkingexport.State
+		}{before, pin, paths})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, data, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
