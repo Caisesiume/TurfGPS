@@ -327,7 +327,7 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
     anchors.every(q => Math.abs(q.x - p.x) > halfWidth + 5 || Math.abs(q.y - p.y) > halfHeight + 5)
   const stopPoint = focus && screen(focus.stop)
   const offsets = [[0, -30], [0, 30], [-40, 0], [40, 0], [-40, -30], [40, 30], [-40, 30], [40, -30]] as const
-  const stopLabel = stopPoint && (clearOfAnchors(stopPoint, 23, 14) && clearOfPaths(stopPoint, walks, 27, 18) ? stopPoint :
+  const stopLabel = stopPoint && (clearOfAnchors(stopPoint, 23, 14) && clearOfPaths(stopPoint, protectedPaths, 27, 18) ? stopPoint :
     offsets.map(([dx, dy]) => ({ x: stopPoint.x + dx, y: stopPoint.y + dy }))
       .find(p => p.x >= 24 && p.x <= width - 24 && p.y >= 15 && p.y <= height - 15 &&
         clearOfControls(p, 24, 15) && clearOfAnchors(p, 23, 14) &&
@@ -384,7 +384,7 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
   if (stopLabel) occupied.push(stopLabel)
   const clearOfStops = (p: XY) => carStops.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29) &&
     labels.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 32) &&
-    anchors.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29) && clearOfPaths(p, walks, 25, 25)
+    anchors.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29) && clearOfPaths(p, protectedPaths, 25, 25)
   const bottomEdge = height - 22
   const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= bottomEdge &&
     clearOfControls(p, 22, 22)

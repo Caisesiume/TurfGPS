@@ -414,6 +414,41 @@ test.each([
   }
 })
 
+test.each([1, 24])('protected crossing stays clear of %i zone badges on a narrow phone', count => {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe() {
+      this.callback([{ contentRect: { width: 320, height: 176 } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    disconnect() {}
+  })
+  try {
+    const point = (i: number) => ({ latitude: 57, longitude: 11 + i / 1000 })
+    const drive: Journey = {
+      locations: [point(0), point(8)], zone_data_stale: false,
+      legs: [
+        { shape: [0, 4.4, 4.8, 6].map(point), warned: true, marked: [{ kind: 'way', osm_type: 'w', osm_id: '1', from: 1, to: 2 }] },
+        { shape: [6, 8].map(point), warned: false },
+      ],
+    }
+    const zones = Array.from({ length: count }, (_, i) => ({ id: i + 1, name: 'Park', ...point(6), stop: point(6) }))
+    render(<RouteMap journey={drive} zones={zones} />)
+    const [a, b] = points('Private stretch 1')
+    const badges = screen.getAllByRole('button', { name: /^Zone \d+, Park/ })
+    expect(badges).toHaveLength(count)
+    const placed = badges.filter(pin => pin.style.left)
+    expect(placed.length).toBeGreaterThan(0)
+    for (const pin of placed) {
+      const x = parseFloat(pin.style.left)
+      const y = parseFloat(pin.style.top)
+      const dx = Math.max(0, a![0]! - x, x - b![0]!)
+      expect(Math.hypot(dx, y - a![1]!)).toBeGreaterThan(24)
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 test('a nearby zone cannot cover its separate car stop on the overview', () => {
   const stop = { latitude: 0, longitude: 0.005 }
   const shape = [{ ...stop, longitude: 0 }, stop, { ...stop, longitude: 0.01 }]
