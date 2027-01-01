@@ -9,7 +9,7 @@ export type Mark = {
   to: number
   at?: Point
 }
-export type Leg = { shape: Point[]; warned: boolean; marked?: Mark[] }
+type Leg = { shape: Point[]; warned: boolean; marked?: Mark[] }
 export type Journey = { locations: Point[]; legs: Leg[]; zone_data_stale: boolean; placed_stop_indices?: number[] }
 export type Placement = { after: number; at: Point; accessConfirmedAt: Point }
 export type Input = { origin: Point; destination: Point; intermediates?: readonly Point[]; placements?: Placement[] }

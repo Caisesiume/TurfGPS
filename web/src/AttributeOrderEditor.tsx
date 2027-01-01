@@ -1,7 +1,7 @@
 import { useId, useRef } from 'react'
 import { attributes } from './attributes'
 
-export type AttributeOrderEditorProps = {
+type AttributeOrderEditorProps = {
   requiredForStops?: boolean
   value: readonly number[] | undefined
   onChange: (order: number[] | undefined) => void
