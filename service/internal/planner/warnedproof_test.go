@@ -278,7 +278,11 @@ func TestWarnedProof(t *testing.T) {
 	publish(approach, public)
 	publish(approach, before)
 	publish(before, y)
+	start.proposed = state(approach)
+	arrive = gated(approach, public, site, x)
 	sandwich("AC15 public approach", false)
+	arrive = gated(site, x)
+	start.proposed = state(site)
 	base = gated(site)
 	start.comparison = state(site)
 	entry, inside := road(10, 3, 7, Y), road(14, 7, 4, Y)
@@ -332,8 +336,19 @@ func TestWarnedProof(t *testing.T) {
 	base = gated(public, site)
 	start = warnedStart{load, state(public), state(public)}
 	check("legal marked crossing", true, one, gated(public, site, x), leave)
+	base = gated(public, site, exit)
+	check("parking return misses destination", false, one, gated(public, site, x), leave)
+	base = gated(public, site)
 	seam := []warnedProofStop{stop(public, site, StopFeature{Kind: MappedServiceRoad, OSMType: "w", OSMID: 1, Restriction: NoRestrictionRecorded})}
 	check("gate at stop counted on arrival", true, seam, gated(public), leg(site))
+	base = gated(public, site, exit)
+	check("strict prefix with same gate", false, seam, gated(public), leg(site))
+	check("complete drive with same gate", true, seam, gated(public), leg(site, exit))
+	base = gated(approach, public, site)
+	start.comparison = state(approach)
+	check("strict suffix with verified start", false, seam, gated(public), leg(site))
+	base = gated(public, site)
+	start.comparison = state(public)
 	g.clearTurns[state(public)] = []parkingTurnState{state(site)}
 	check("seam gate contradicts clear turn", false, seam, gated(public), leg(site))
 	delete(g.clearTurns, state(public))
@@ -386,4 +401,38 @@ func TestWarnedProof(t *testing.T) {
 	g.reviewed = reviewedEntrances{}
 	check("continuous cuts at stop", true, onSite, gated(first), leg(middle, last))
 	check("gap at stop despite graph entry", false, onSite, gated(first), leg(last))
+	check("ends one cut early", false, onSite, gated(first), leg(middle))
+	base = gated(first, middle)
+	check("same partial destination", true, onSite, gated(first), leg(middle))
+	base.turns[1].history = 2
+	legal(state(first), base.turns[1])
+	check("same destination with different arrival history", true, onSite, gated(first), leg(middle))
+	delete(g.markedBarriers, 2)
+	base = leg(first, middle, last)
+	start.proposed = state(middle)
+	fromMiddle := []warnedProofStop{stop(middle, last, service)}
+	check("starts one cut late", false, fromMiddle, leg(middle), leg(last))
+	base = leg(middle, last)
+	start.comparison = state(middle)
+	check("same partial origin", true, fromMiddle, leg(middle), leg(last))
+}
+
+func TestWarnedProofSourceCut(t *testing.T) {
+	a := warnedArc{7, 0, 1, 2}
+	reverse := warnedArc{7, 0, 2, 1}
+	repeated := warnedArc{7, 2, 1, 2}
+	parallel := warnedArc{8, 0, 1, 2}
+	g := warnedParkingGraph{lastCut: map[warnedArc]int{a: 3, reverse: 3, repeated: 3, parallel: 3}}
+	if !g.sameSourceCut(a, 1, reverse, 2) || g.sameSourceCut(a, 1, reverse, 1) {
+		t.Error("reverse traversal must reflect the cut rank")
+	}
+	for _, other := range []warnedArc{repeated, parallel} {
+		if g.sameSourceCut(a, 1, other, 1) {
+			t.Error("interior cut matched a different occurrence")
+		}
+	}
+	g.lastCut[reverse]++
+	if g.sameSourceCut(a, 1, reverse, 2) {
+		t.Error("opposite orientations disagree on the partition")
+	}
 }
