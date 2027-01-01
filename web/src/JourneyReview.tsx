@@ -46,8 +46,10 @@ type ConfirmationProps = {
   pending?: boolean
   unavailable?: boolean
   verify?: () => Promise<boolean>
+  onConfirmed?: () => void
   update?: React.ReactNode
   readyTime?: React.ReactNode
+  keptHeading?: React.ReactNode
   zoneReview?: {
     zoneId: string
     heading: React.ReactNode
@@ -99,7 +101,7 @@ export function RouteConfirmation(props: ConfirmationProps) {
   return <PrivateReview key={route} {...props} />
 }
 
-function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, details, pending, unavailable, verify, update, readyTime, zoneReview, onReject, children }: ConfirmationProps) {
+function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, details, pending, unavailable, verify, onConfirmed, update, readyTime, keptHeading, zoneReview, onReject, children }: ConfirmationProps) {
   const warningId = useId()
   const visit = activeVisit === undefined ? undefined : verifiedVisits?.[activeVisit]
   const member = zoneReview?.member
@@ -110,7 +112,10 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
   const [step, setStep] = useState<Step>('review')
 
   async function confirm() {
-    if (!pending && (!verify || await verify())) setStep('confirmed')
+    if (!pending && (!verify || await verify())) {
+      setStep('confirmed')
+      onConfirmed?.()
+    }
   }
 
   // Reconcile before rendering actions so a new crossing can never inherit a decision.
@@ -134,6 +139,7 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
             {verifiedVisits.map(({ visitId, zones, privateRoadAssociation, notices, reserve }, index) => (
               <li key={visitId} aria-current={activeVisit === index}
                 className="flex flex-wrap items-center gap-x-2 rounded-lg px-2 py-1 aria-current:bg-blue-50 aria-current:inset-ring-2 aria-current:inset-ring-[#2256dd]">
+                {activeVisit === index && step !== 'confirmed' && keptHeading}
                 {activeVisit === index && focused && update && <div className="basis-full">{update}</div>}
                 <p className="min-w-0 flex-1">
                   Stop {index + 1} · {reserve && 'Reserve · '}<span className="font-medium">{zones.length > 1 && overviewReject && step !== 'confirmed'

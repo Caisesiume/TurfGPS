@@ -153,6 +153,10 @@ button:not(:disabled), select {
     gap: 4px;
   }
 
+  .private-review > div > [role=status] {
+    padding-block: 0;
+  }
+
   .private-review > div > section {
     min-height: 3rem;
   }

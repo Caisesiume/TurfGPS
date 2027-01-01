@@ -200,7 +200,8 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const { report, route, active, setActive, editable, edit, pending, error, revision } = session
   const { zones } = geometry
   const remaining = zones.flatMap((zone, index) => session.kept.has(zone.id) ? [] : [index])
-  const focused = !!geometry.private_access && !!remaining.length && active !== undefined && !session.proposal && !session.unavailable
+  const inspecting = !!geometry.private_access && active !== undefined && !session.proposal && !session.unavailable
+  const focused = inspecting && !!remaining.length
   const zoneId = useId()
   const privatePanel = useRef<HTMLDivElement>(null)
   const privateHeading = useRef<HTMLParagraphElement>(null)
@@ -214,10 +215,16 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const lastSkipped = useRef(false)
 
   function revealVisit() {
-    const row = visitList.current?.querySelector('[aria-current="true"]')
-    row?.scrollIntoView?.({ block: 'nearest' })
+    const row = visitList.current?.querySelector<HTMLElement>('[aria-current="true"]')
     const title = privateHeading.current
     const panel = details.current
+    // Start at the kept heading or, after confirmation, the name of an
+    // oversized visit. Nearest-edge scrolling can leave its name clipped.
+    if (panel && row && (row.contains(title) || (!title && row.offsetHeight > panel.clientHeight))) {
+      panel.scrollTop += row.getBoundingClientRect().top - panel.getBoundingClientRect().top
+      return
+    }
+    row?.scrollIntoView?.({ block: 'nearest' })
     if (!title || !panel) return
     // A sticky heading can cover the start of the selected visit. On short
     // screens the heading scrolls with the list and takes priority instead.
@@ -267,7 +274,10 @@ function SelectedRoute({ session, geometry, info, editor }: {
       if (changed) (offer ?? panel)?.focus({ preventScroll: true })
       // During review the update and Undo travel with the selected visit.
       // Otherwise the offer, verification status or error is above the list.
-      if (focused || (active !== undefined && !pending && !error && !session.proposal)) revealVisit()
+      // Verification removes the kept heading. Only a new pin selection
+      // should scroll the confirmed estimate away again.
+      const showVisit = privateHeading.current || moveFocus.current
+      if (focused || (showVisit && active !== undefined && !pending && !error && !session.proposal)) revealVisit()
       else if (panel && (changed || pending || error || moveFocus.current)) {
         panel.scrollTop = 0
         if (privatePanel.current) revealPrivatePanel(privatePanel.current)
@@ -361,8 +371,8 @@ function SelectedRoute({ session, geometry, info, editor }: {
     const ready = !remaining.length && !session.proposal && !session.unavailable
     const zoneHeading = (
       <p ref={privateHeading} id={zoneId} aria-live="polite" aria-atomic="true"
-        className="private-heading text-sm font-semibold wrap-anywhere text-[#006451]">
-        {focused && selected && <>
+        className={(focused ? 'private-heading' : 'min-w-0 basis-full') + ' text-sm font-semibold wrap-anywhere text-[#006451]'}>
+        {inspecting && selected && <>
           Zone {active + 1} of {zones.length} · {selected.name} · {canKeep ? 'Pending' : 'Kept'}
           {!visit?.reserve && <SelectedZoneFacts facts={selected.facts} />}
           {selected.walk && <span className="block">Walk{selected.walk.outbound_metres !== undefined &&
@@ -396,6 +406,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
           }}>
           <RouteConfirmation key={revision} journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}
             details={details} pending={!!pending || !!session.proposal} unavailable={session.unavailable}
+            keptHeading={ready && inspecting && zoneHeading}
             readyTime={ready && <div className="pb-1">{time}</div>}
             zoneReview={remaining.length ? {
               zoneId,
@@ -407,6 +418,9 @@ function SelectedRoute({ session, geometry, info, editor }: {
               reveal: revealVisit,
             } : undefined}
             verify={report.review ? session.verify : undefined}
+            onConfirmed={() => {
+              if (details.current) details.current.scrollTop = 0
+            }}
             update={report.review && <ReviewUpdate session={session} />}
             onReject={editable ? zone => edit({ action: 'reject', zone, requestReserve: true }) : undefined}>
             <section aria-label="Route details" className="space-y-1 py-2 text-sm wrap-anywhere">
