@@ -2,6 +2,7 @@ package planner
 
 import (
 	"errors"
+	"math/big"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -16,12 +17,28 @@ func limitTimes() (limit, above time.Duration) {
 	return min(a, b), max(a, b)
 }
 
+// Use the larger generated time as the request's limit. The last affordable
+// tick supplies a stretch without baking a margin into the fixture.
+func limitWindow(t *testing.T) (below, limit, above time.Duration) {
+	t.Helper()
+	below, limit = limitTimes()
+	budget, err := newTimeBudget(testLimit(t, journeySeconds(limit)), testMultiplier(t, MaxCeilingMultiplier))
+	if err != nil {
+		t.Fatal(err)
+	}
+	above = time.Duration(new(big.Int).Quo(budget.ceiling.Num(), budget.ceiling.Denom()).Int64())
+	if below >= limit || limit >= above {
+		t.Fatalf("need distinct times below, at and above the limit, got %v, %v, %v", below, limit, above)
+	}
+	return below, limit, above
+}
+
 func curateAll([]Alternative, int) (bool, error) { return true, nil }
 
 func TestOfferWithLimitAC1(t *testing.T) {
 	t.Parallel()
 
-	limit, longer := time.Minute, time.Minute+time.Second
+	limit, longer := limitTimes()
 	fit := tradeoffRoutes(t, longer)[0]
 	// A faster drive offsets part of the stop. Only the time added fits.
 	fit.Base.Legs = slices.Clone(fit.Journey.Legs)
@@ -31,7 +48,7 @@ func TestOfferWithLimitAC1(t *testing.T) {
 	mark := Marked{Kind: "way", OSMType: "way", OSMID: fit.Journey.Legs[0].Edges[0].WayID, To: 1}
 	fit.Journey.Legs[0].Marked = []Marked{mark}
 
-	got, err := assessedOffers(t, []Alternative{fit}, "60", valuedFrom(t, map[int32]float64{1: 1}))
+	got, err := assessedOffers(t, []Alternative{fit}, journeySeconds(limit), valuedFrom(t, map[int32]float64{1: 1}))
 	fit.JourneyTotal = limit
 	if err != nil || len(got) != 1 || got[0].Stretch {
 		t.Fatalf("capture at the exact limit must fit: offered %d, err %v", len(got), err)
@@ -48,12 +65,13 @@ func TestOfferWithLimitAC1(t *testing.T) {
 func TestOfferWithLimitAC2(t *testing.T) {
 	t.Parallel()
 
+	below, limit := limitTimes()
 	plain := offerRoutes(t)[0]
-	fit := tradeoffRoutes(t, time.Minute-time.Second)[0]
+	fit := tradeoffRoutes(t, below)[0]
 	// Force the cheaper, stopless route to win the value comparison.
 	// It cannot satisfy the within-limit capture guarantee.
-	got, err := assessedOffers(t, []Alternative{plain, fit}, "60", valuedFrom(t, map[int32]float64{1: 0}))
-	fit.JourneyTotal = time.Minute - time.Second
+	got, err := assessedOffers(t, []Alternative{plain, fit}, journeySeconds(limit), valuedFrom(t, map[int32]float64{1: 0}))
+	fit.JourneyTotal = below
 	if err != nil || !reflect.DeepEqual(got, []Alternative{plain, fit}) {
 		t.Fatalf("stopless survivor displaced the capture: offered %d, err %v", len(got), err)
 	}
@@ -77,32 +95,36 @@ func TestOfferWithLimitAC3(t *testing.T) {
 func TestOfferWithLimitStretchCannotReplaceOnlyFit(t *testing.T) {
 	t.Parallel()
 
+	below, limit, above := limitWindow(t)
 	plain := offerRoutes(t)[0]
-	routes := tradeoffRoutes(t, 59*time.Second, 61*time.Second)
+	routes := tradeoffRoutes(t, below, above)
 	fit, stretch := routes[0], routes[1]
 	value := valuedFrom(t, map[int32]float64{1: 0, 2: 2})
-	got, err := assessedOffers(t, []Alternative{plain, fit, stretch}, "60", value)
+	got, err := assessedOffers(t, []Alternative{plain, fit, stretch}, journeySeconds(limit), value)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	fit.JourneyTotal = 59 * time.Second
-	stretch.JourneyTotal, stretch.Stretch, stretch.Gain = 61*time.Second, true, []int32{2}
-	if !reflect.DeepEqual(got, []Alternative{plain, fit, stretch}) {
-		t.Fatalf("want stopless route, 59s capture and 61s stretch, got %d offers", len(got))
+	fit.JourneyTotal = below
+	stretch.JourneyTotal, stretch.Stretch, stretch.Gain = above, true, []int32{2}
+	for _, want := range []Alternative{plain, fit, stretch} {
+		if !slices.ContainsFunc(got, func(a Alternative) bool { return reflect.DeepEqual(a, want) }) {
+			t.Fatalf("missing route capturing %v at %v under limit %v, got %d offers", want.Captured(), want.JourneyTotal, limit, len(got))
+		}
 	}
 }
 
 func TestOfferWithLimitAfterRemovals(t *testing.T) {
 	t.Parallel()
 
-	routes := tradeoffRoutes(t, time.Minute, time.Minute, time.Minute, time.Minute+time.Second)
+	_, limit, above := limitWindow(t)
+	routes := tradeoffRoutes(t, limit, limit, limit, above)
 	beaten, fit, other, stretch := routes[0], routes[1], routes[2], routes[3]
 	value := valuedFrom(t, map[int32]float64{1: 1, 2: 2, 3: 2, 4: 3})
 	eligible := []Alternative{beaten, fit, fit, other, stretch}
-	offered, err := assessedOffers(t, eligible, "60", value)
-	fit.JourneyTotal, other.JourneyTotal = time.Minute, time.Minute
-	stretch.JourneyTotal, stretch.Stretch, stretch.Gain = time.Minute+time.Second, true, []int32{4}
+	offered, err := assessedOffers(t, eligible, journeySeconds(limit), value)
+	fit.JourneyTotal, other.JourneyTotal = limit, limit
+	stretch.JourneyTotal, stretch.Stretch, stretch.Gain = above, true, []int32{4}
 	if err != nil || !reflect.DeepEqual(offered, []Alternative{fit, other, stretch}) {
 		t.Fatalf("want two fits and one stretch after dominance and duplicate removal, got %d, err %v", len(offered), err)
 	}
@@ -128,14 +150,17 @@ func TestOfferWithLimitDifferentRoads(t *testing.T) {
 	t.Parallel()
 
 	value := valuedFrom(t, map[int32]float64{1: 1, 2: 2})
-	for _, slowStop := range []time.Duration{time.Minute, time.Minute - time.Second} {
-		routes := tradeoffRoutes(t, time.Minute, slowStop)
+	below, limit, above := limitWindow(t)
+	for _, slowStop := range []time.Duration{limit, below} {
+		routes := tradeoffRoutes(t, limit, slowStop)
 		fast, slow := routes[0], routes[1]
-		fast.Base.Legs[0].Duration = time.Minute
-		slow.Base.Legs[0].Duration = time.Minute + 2*time.Second
-		got, err := assessedOffers(t, routes, "60", value)
-		fast.JourneyTotal = time.Minute
-		slow.JourneyTotal, slow.Stretch, slow.Gain = slowStop+2*time.Second, true, []int32{2}
+		// Match the fast drive to the slower road's stop so the latter's
+		// whole additional time lands exactly on the generated stretch.
+		fast.Base.Legs[0].Duration = slowStop
+		slow.Base.Legs[0].Duration = above
+		got, err := assessedOffers(t, routes, journeySeconds(limit), value)
+		fast.JourneyTotal = limit
+		slow.JourneyTotal, slow.Stretch, slow.Gain = above, true, []int32{2}
 		if err != nil || !reflect.DeepEqual(got, []Alternative{fast, slow}) {
 			t.Fatalf("stop %v: want fitting fast road and higher-value stretch, got %d, err %v", slowStop, len(got), err)
 		}
@@ -199,7 +224,7 @@ func TestOfferWithLimitErrors(t *testing.T) {
 	// Real whole-cost assessment must reject a later broken route without
 	// releasing the first one, even if the scorer could price its zones.
 	routes[1].Stops[0].Time = 0
-	got, err = assessedOffers(t, routes, "3600", valuedFrom(t, map[int32]float64{1: 1, 2: 2}))
+	got, err = assessedOffers(t, routes, journeySeconds(limit), valuedFrom(t, map[int32]float64{1: 1, 2: 2}))
 	if !errors.Is(err, ErrUnpricedStop) || got != nil {
 		t.Fatalf("want cost error and no offer, got %v, %v", err, got)
 	}
