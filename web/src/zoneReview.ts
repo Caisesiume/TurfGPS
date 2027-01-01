@@ -3,7 +3,6 @@ import { stoppingNotice } from './useStopEditor'
 import type { Point } from './journey'
 import { checkedPrivateReview, parseReviewEdit, type MapZone, type parse, type RouteGeometry } from './StopReview'
 
-export type { Review } from './StopReview'
 export type ReviewAction = { action: 'reject'; zone: number; requestReserve?: true } | { action: 'accept'; zone: number } | { action: 'undo' }
 type Report = ReturnType<typeof parse>
 type Snapshot = { report: Report; route: number }
