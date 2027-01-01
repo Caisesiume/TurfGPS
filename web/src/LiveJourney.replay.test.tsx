@@ -154,6 +154,17 @@ test('kept pins reveal individual facts at a shared stop without changing consen
   expect(reveal).not.toHaveBeenCalled()
   click(/^Zone 3, FarPark/)
   expect(reveal).toHaveBeenCalled()
+  // A taller confirmed visit must reveal its name even after scrolling and reselecting.
+  const panel = screen.getByRole('region', { name: 'Stops and route details' })
+  Object.defineProperty(panel, 'clientHeight', { value: 94 })
+  Object.defineProperty(row, 'offsetHeight', { value: 110 })
+  panel.getBoundingClientRect = () => new DOMRect(0, 277, 300, 94)
+  row.getBoundingClientRect = () => new DOMRect(0, 277 + 40 - panel.scrollTop, 300, 110)
+  for (const pin of [/^Zone 1, NearPark/, /^Zone 2, MiddlePark/, /^Zone 2, MiddlePark/]) {
+    panel.scrollTop = 56
+    click(pin)
+    expect(panel.scrollTop).toBe(40)
+  }
   screen.getByText('Route confirmed')
   expect(screen.queryByText(/· Kept/)).toBeNull()
   expect(screen.queryByRole('button', { name: /Suggest another|Use this route/ })).toBeNull()

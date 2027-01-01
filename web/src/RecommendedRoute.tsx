@@ -215,12 +215,12 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const lastSkipped = useRef(false)
 
   function revealVisit() {
-    const row = visitList.current?.querySelector('[aria-current="true"]')
+    const row = visitList.current?.querySelector<HTMLElement>('[aria-current="true"]')
     const title = privateHeading.current
     const panel = details.current
-    // The kept heading starts the row. A shared visit can be taller than
-    // the details panel, even when the same pin is selected again.
-    if (panel && row?.contains(title)) {
+    // Start at the kept heading or, after confirmation, the name of an
+    // oversized visit. Nearest-edge scrolling can leave its name clipped.
+    if (panel && row && (row.contains(title) || (!title && row.offsetHeight > panel.clientHeight))) {
       panel.scrollTop += row.getBoundingClientRect().top - panel.getBoundingClientRect().top
       return
     }
