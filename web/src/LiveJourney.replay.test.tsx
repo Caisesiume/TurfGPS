@@ -123,6 +123,43 @@ test.each(['confirm', 'undo', 'skip', 'walk'])('private reserve from the Go hand
   }
 })
 
+test('kept pins reveal individual facts at a shared stop without changing consent', async () => {
+  const post = setup(true)
+  const headers = { 'Content-Type': 'application/vnd.turfgps.private-review+json' }
+  post.mockResolvedValueOnce(Response.json(JSON.parse(groupFacts)[0], { headers }))
+  post.mockResolvedValueOnce(new Response(null, { status: 204, headers }))
+  click(plan)
+  await screen.findByText('Requires private road')
+  keepZones(3)
+  click(/^Zone 2, MiddlePark/)
+  const row = screen.getByRole('listitem', { current: true })
+  expect(row.textContent).toContain('Zone 2 of 3 · MiddlePark · Kept')
+  expect(row.textContent).toContain('0 pts · 6 pts/h · +24 s')
+  expect(row.textContent).toContain('12 m to this zone')
+  screen.getByText('Extra time · +1 min 53 s')
+  expect(screen.getAllByRole('button', { name: /Suggest another/ })).toHaveLength(3)
+  expect(screen.queryByRole('button', { name: /Keep zone|Review zones|I confirm/ })).toBeNull()
+  click('Use this route')
+  click(/^Zone 1, NearPark/)
+  expect(row.textContent).toContain('117 pts · 0 pts/h · Water Zone · +24 s')
+  expect(row.textContent).toContain('6 m to this zone')
+  expect(row.textContent).not.toContain('6 pts/h')
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
+  screen.getByText('This route includes private property. Please reconsider this route.')
+  expect(post).toHaveBeenCalledTimes(1)
+  const reveal = vi.fn()
+  row.scrollIntoView = reveal
+  click(/I confirm taking/)
+  await screen.findByText('Route confirmed')
+  expect(reveal).not.toHaveBeenCalled()
+  click(/^Zone 3, FarPark/)
+  expect(reveal).toHaveBeenCalled()
+  screen.getByText('Route confirmed')
+  expect(screen.queryByText(/· Kept/)).toBeNull()
+  expect(screen.queryByRole('button', { name: /Suggest another|Use this route/ })).toBeNull()
+  expect(post).toHaveBeenCalledTimes(2)
+})
+
 test('private group opt-in reprices FarPark after removing MiddlePark at the same stop', async () => {
   const post = setup(true)
   for (const body of JSON.parse(groupFacts)) {

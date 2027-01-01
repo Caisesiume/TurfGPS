@@ -80,6 +80,34 @@ test('marked recommendations retain each verified notice through confirmation an
   screen.getByRole('button', { name: 'Review zones' })
 })
 
+test('read-only kept pins reveal only the current facts and never enable rejection', () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
+  render(<Review />)
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  click('Review zones')
+  click('Keep zone')
+  click('Keep zone')
+  click('Zone 1, Pier')
+  const panel = screen.getByRole('region', { name: 'Stops and route details' })
+  const pier = within(panel).getByRole('listitem', { current: true })
+  expect(pier.textContent).toContain('88 pts · 1 pts/h · Bridge')
+  expect(within(pier).getAllByText('Requires private road')).toHaveLength(1)
+  panel.scrollTop = 180
+  pier.getBoundingClientRect = () => new DOMRect(0, 40 - panel.scrollTop, 320, 240)
+  click('Zone 1, Pier')
+  expect(panel.scrollTop).toBe(40)
+  click('Zone 2, Oak')
+  expect(screen.getByText(/Zone 2 of 2 · Oak · Kept/).getAttribute('aria-live')).toBe('polite')
+  expect(panel.textContent).not.toContain('88 pts')
+  expect(screen.queryByRole('button', { name: /Suggest another|Keep zone|Review zones/ })).toBeNull()
+  screen.getByRole('button', { name: 'Use this route' })
+  click('Use this route')
+  panel.scrollTop = 90
+  click('I confirm taking this route across private property')
+  screen.getByText('Route confirmed')
+  expect(panel.scrollTop).toBe(0)
+})
+
 test('a kept pin resumes at the outstanding zone and an identical read-only replan clears partial choices', () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
   const { rerender } = render(<Review />)
