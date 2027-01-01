@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { journeyRequest, type Input, type Point } from './journey'
-import { validatePrivateAccess, type PrivateAccess } from './privateVisits'
+import { validatePrivateAccess, validateReserveVisit, type PrivateAccess, type PrivateVisit } from './privateVisits'
 
 export type MapZone = Point & {
   id: number
@@ -30,7 +30,7 @@ type SelectedReserve = {
   stoppingUnverified: true
   upperBoundSeconds: string
 }
-export type ReserveProposal = SelectedReserve & { zone: MapZone }
+export type ReserveProposal = SelectedReserve & { zone: MapZone; privateVisit?: PrivateVisit; requiresWalk?: boolean }
 export type Review = {
   token: string
   revision: number
@@ -140,9 +140,9 @@ function validZone(zone: unknown): zone is MapZone {
     (!hasWalk || validWalk(zone.walk, zone.stop, zone))
 }
 
-function reserveBound(value: unknown, proposal: boolean) {
+function reserveBound(value: unknown, proposal: boolean, privateProposal = false) {
   if (!exactFields(value, 'coordinateBorderline', 'stoppingUnverified', 'upperBoundSeconds',
-    ...(proposal ? ['zone'] : []))) return
+    ...(proposal ? ['zone'] : []), ...(privateProposal ? ['privateVisit', 'requiresWalk'] : []))) return
   if (value.coordinateBorderline !== true || value.stoppingUnverified !== true ||
     (proposal && (!validZone(value.zone) || value.zone.walk?.outbound_metres !== undefined || value.zone.id > 2147483647))) return
   const nanos = durationNanos(value.upperBoundSeconds)
@@ -204,8 +204,10 @@ function decodeServiceReport(text: string, placed: boolean, requestedReserve: bo
   let members = 0
   let invalidInteger = false
   let privateCount = 0
+  let bindingCount = 0
   const report = JSON.parse(text, function (this: unknown, key, value: unknown, context?: { source?: string }) {
     if (key === 'private_access') privateCount++
+    if (key === 'privateVisit') bindingCount++
     if (!requestedReserve && (key === 'reserve' || key === 'additionalTimeRangeSeconds')) throw new Error('Unsolicited reserve')
     if (value && typeof value === 'object' && !Array.isArray(value)) members += Object.keys(value).length
     if (typeof value === 'number' && (Array.isArray(this) || ['revision', 'removed', 'suggested', 'id', 'zone', 'leg', 'mark', 'vertex', 'from', 'to'].includes(key)) &&
@@ -216,6 +218,9 @@ function decodeServiceReport(text: string, placed: boolean, requestedReserve: bo
   })
   if (members !== text.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length - 1) throw new Error('Duplicate field')
   if (invalidInteger && (placed || privateCount || report?.review !== undefined)) throw new Error('Invalid report integer')
+  if (bindingCount && (bindingCount !== 1 || !privateCount || !report?.review?.reserve?.privateVisit)) {
+    throw new Error('Misplaced private visit')
+  }
   if (privateCount && (privateCount !== 1 || report?.routeInfo?.[0]?.map?.private_access === undefined)) {
     throw new Error('Misplaced private access')
   }
@@ -236,7 +241,7 @@ export function checkedPrivateReview(report: Report) {
 
 function validEditRoute(info: RouteInfo, visits: StopNotice[], mode: EditMode, suggested: number) {
   // Rejection comparisons omit the replacement. It must own a separate visit.
-  if (mode === 'private' && suggested && !visits.some(v => v.zone === suggested && !v.additionalZones)) return false
+  if (info.map?.private_access && suggested && !visits.some(v => v.zone === suggested && !v.additionalZones)) return false
   let bound = 0n
   for (const visit of visits) {
     if (visit.reserve === undefined) {
@@ -270,12 +275,22 @@ function validReview(report: Report, edit?: EditMode) {
     canUndo !== (removed > 0 || edit === 'accept') || (!removed && suggested !== 0) ||
     (edit === 'accept' && removed !== 0)) return false
   if (edit ? revision <= 0 || routes.length !== 1 || !routes[0] : revision !== 0 || canUndo) return false
+  const access = report.routeInfo?.[0]?.map?.private_access
   if (offered && (!canUndo || suggested !== 0 || !reserve ||
-    !reserveBound(reserve, true) || reserve.zone.id === removed)) return false
+    !reserveBound(reserve, true, !!access) || reserve.zone.id === removed)) return false
   if (edit && !exactFields(report, 'routes', 'routeInfo', 'candidateLimitNotice', 'review')) return false
   return report.routeInfo?.every((info, i) => {
     if (!info.map) return false
     if (edit ? !validEditRoute(info, report.routes[i]!, edit, suggested) : info.additionalTimeSeconds === undefined) return false
+    if (access && edit) {
+      const selected = report.routes[i]!.filter(stop => stop.reserve)
+      const count = selected.length + Number(offered)
+      if (count > 1 || (count && info.zoneDataStale)) return false
+      if (reserve) {
+        if (reserve.requiresWalk !== !!reserve.zone.walk) return false
+        validateReserveVisit(access, info.map.legs, reserve.zone, reserve.privateVisit)
+      }
+    }
     const ids = new Set(info.map.zones.map(zone => zone.id))
     return ids.size === info.map.zones.length && info.map.zones.every(zone => zone.id <= 2147483647) &&
       !ids.has(removed) && (!suggested || ids.has(suggested)) && (!reserve || !ids.has(reserve.zone.id))
@@ -292,10 +307,12 @@ export function parse(text: string, source: 'file' | 'service' = 'file', input?:
   return report
 }
 
-export function parseReviewEdit(text: string, previous: RouteGeometry, mode: EditMode = 'legacy') {
+export function parseReviewEdit(text: string, previous: RouteGeometry, mode: EditMode | 'private-reserve' | 'private-accept' = 'legacy') {
   const placed = previous.locations && { locations: previous.locations, indices: previous.placed_stop_indices! }
-  if (!!previous.private_access !== (mode === 'private')) throw new Error('Private review mismatch')
-  return readReport(text, 'service', placed, mode, mode === 'private' && 'review')
+  const isPrivate = mode === 'private' || mode === 'private-reserve' || mode === 'private-accept'
+  if (!!previous.private_access !== isPrivate) throw new Error('Private review mismatch')
+  const edit = mode === 'private-reserve' ? 'reserve' : mode === 'private-accept' ? 'accept' : mode
+  return readReport(text, 'service', placed, edit, isPrivate && 'review')
 }
 
 function readReport(text: string, source: 'file' | 'service', placed?: PlacementEcho, edit?: EditMode, privateVisits: PrivateMode = false) {
@@ -328,15 +345,17 @@ function readReport(text: string, source: 'file' | 'service', placed?: Placement
     const info = data.routeInfo[0]
     const hasPrivate = info?.map?.private_access !== undefined
     const editable = privateVisits === 'review'
-    const finalRemoval = edit === 'private' && !!data.review?.removed && !data.review.suggested
+    // Undo of an acceptance can restore the empty route after the last rejection.
+    const allowEmpty = editable && !!edit && !data.review?.suggested && (!!data.review?.removed || edit === 'reserve')
     if (hasPrivate && ((!editable && privateVisits !== true) || placed || data.routes.length !== 1 ||
       (editable && data.review?.routes?.[0] !== true) ||
       !exactFields(data, 'routes', 'routeInfo', 'candidateLimitNotice', ...(editable ? ['review'] : [])) ||
-      !exactFields(info, 'stretch', 'zoneDataStale', 'additionalTimeSeconds', 'map') ||
-      !data.routes[0]!.every(stop => exactFields(stop, 'zone', 'notices', ...(stop.additionalZones?.length ? ['additionalZones'] : []))))) {
+      (!edit && !exactFields(info, 'stretch', 'zoneDataStale', 'additionalTimeSeconds', 'map')) ||
+      !data.routes[0]!.every(stop => exactFields(stop, 'zone', 'notices', ...(stop.additionalZones?.length ? ['additionalZones'] : []),
+        ...(edit && stop.reserve ? ['reserve'] : []))))) {
       throw new Error('Unsupported private report')
     }
-    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed, privateVisits, finalRemoval))) {
+    if (!data.routeInfo.every((info, i) => validMap(info.map, data.routes[i]!, placed, privateVisits, allowEmpty))) {
       throw new Error('Invalid route map')
     }
   }

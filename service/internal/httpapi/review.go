@@ -34,6 +34,17 @@ type wireReserve struct {
 	CoordinateBorderline bool               `json:"coordinateBorderline"`
 	StoppingUnverified   bool               `json:"stoppingUnverified"`
 	UpperBoundSeconds    string             `json:"upperBoundSeconds"`
+	RequiresWalk         *bool              `json:"requiresWalk,omitempty"`
+	PrivateVisit         *privateVisit      `json:"privateVisit,omitempty"`
+}
+
+func (r *wireReserve) bindPrivateWalk(required bool) error {
+	walk := r.Zone.Walk
+	if required != (walk != nil) || walk != nil && (len(walk.Outbound) < 2 || len(walk.Return) < 2) {
+		return errRouteMap
+	}
+	r.RequiresWalk = &required
+	return nil
 }
 
 // Validate every mapped route before retaining any of them. Unsupported
@@ -112,19 +123,30 @@ func parseReview(data []byte) (reviewRequest, error) {
 	return reviewRequest{}, planner.ErrReviewChange
 }
 
+func (q reviewRequest) allowsPrivate(state reviewState, selected *planner.ZoneReview) bool {
+	if !q.private || state.privateGroup && !q.distances {
+		return false
+	}
+	// A locally declined proposal never became part of the selection.
+	if q.action == "accept" || selected.RequiresReserveMedia(q.action == "undo") {
+		return q.distances && q.reserve
+	}
+	return true
+}
+
 func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewState, []byte, error) {
 	if q.route >= len(state.routes) || state.routes[q.route] == nil {
 		return reviewState{}, nil, planner.ErrReviewChange
 	}
 	selected := state.routes[q.route]
 	private := selected.IsPrivate()
-	if private && (!q.private || q.action == "accept" || state.privateGroup && !q.distances) {
+	if private && !q.allowsPrivate(state, selected) {
 		return reviewState{}, nil, planner.ErrReviewChange
 	}
 	var next *planner.ZoneReview
 	var offer planner.PresentedAlternative
 	var err error
-	if !q.reserve && selected.RequiresReserveMedia(q.action == "undo") {
+	if !private && !q.reserve && selected.RequiresReserveMedia(q.action == "undo") {
 		return reviewState{}, nil, planner.ErrReviewChange
 	}
 	switch q.action {
@@ -160,18 +182,29 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 	meta := wireReview{Token: q.token, Revision: q.revision + 1, Routes: []bool{true}}
 	meta.Removed, meta.Suggested, meta.CanUndo = next.Change()
 	state.disclosed = 0
-	if !private && q.reserve && q.action == "reject" && meta.Suggested == 0 {
+	if q.reserve && (!private || q.distances) && q.action == "reject" && meta.Suggested == 0 {
 		proposal, err := next.ReserveProposal(ctx)
 		if err != nil {
 			return reviewState{}, nil, err
 		}
-		if proposal != nil {
+		if proposal != nil && (!private || proposal.PrivateVisit != nil) {
 			zone, err := encodeRecommendationZone(proposal.Zone)
 			if err != nil {
 				return reviewState{}, nil, err
 			}
 			state.disclosed = zone.ID
 			meta.Reserve = &wireReserve{Zone: zone, CoordinateBorderline: true, StoppingUnverified: true, UpperBoundSeconds: proposal.UpperBoundSeconds}
+			if private {
+				if err := meta.Reserve.bindPrivateWalk(proposal.RequiresWalk); err != nil {
+					return reviewState{}, nil, err
+				}
+				visit, err := encodePrivateVisit(offer.Journey, *proposal.PrivateVisit, proposal.Zone.Stop)
+				if err != nil {
+					return reviewState{}, nil, err
+				}
+				visit.Zone = zone.ID
+				meta.Reserve.PrivateVisit = &visit
+			}
 		}
 	}
 	report["review"] = meta
@@ -223,7 +256,7 @@ func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
 			if !q.private {
 				err = planner.ErrReviewChange
 			} else {
-				err = store.verify(ctx, q.token, q.revision, q.distances)
+				err = store.verify(ctx, q)
 			}
 		} else if err == nil {
 			body, err = store.update(ctx, q.token, q.revision, func(state reviewState) (reviewState, []byte, error) {

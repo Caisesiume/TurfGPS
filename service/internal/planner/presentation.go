@@ -27,15 +27,16 @@ type PresentedStop struct {
 
 // PresentedAlternative keeps the curated route and visit order.
 type PresentedAlternative struct {
-	JourneyTotal time.Duration // Priced subtotal when JourneyUpper is set.
-	JourneyUpper *time.Duration
-	Stretch      bool
-	Gain         []int32
-	Journey      Journey
-	Stops        []PresentedStop
-	Base         Journey
-	review       *reviewIndex
-	privateProof *reviewIndex // Edited visits only. Cannot start another review.
+	JourneyTotal   time.Duration // Priced subtotal when JourneyUpper is set.
+	JourneyUpper   *time.Duration
+	Stretch        bool
+	Gain           []int32
+	Journey        Journey
+	Stops          []PresentedStop
+	Base           Journey
+	review         *reviewIndex
+	privateReserve *privateReserveReport
+	privateProof   *reviewIndex // Edited visits only. Cannot start another review.
 }
 
 // RecommendationView supplies design-owned text and displays one result.

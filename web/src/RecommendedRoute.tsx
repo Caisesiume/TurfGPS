@@ -136,7 +136,7 @@ function reviewMessage({ report, route, pending, active, skipped, undidReserve }
 function ReviewUpdate({ session }: { session: Session }) {
   const { pending, error, canUndo, edit } = session
   const message = error ? undefined : reviewMessage(session)
-  const offer = !pending && session.active === undefined && session.proposal
+  const offer = !pending && (session.active === undefined || session.proposal?.privateVisit) && session.proposal
   if (!message && !error && !offer) return null
   const undo = canUndo && <button type="button" disabled={!!pending} onClick={() => edit({ action: 'undo' })}
     className="ml-auto min-h-11 shrink-0 rounded-full px-3 font-semibold text-[#2256dd] active:bg-blue-100 disabled:opacity-50">Undo</button>
@@ -176,6 +176,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const notice = useRef<{ first: number; scrollTop: number } | undefined>(undefined)
   const moveFocus = useRef(false)
   const lastRevision = useRef(0)
+  const lastSkipped = useRef(false)
 
   function showZoneForKeyboard(event: React.FocusEvent<HTMLDivElement>) {
     // Tab can scroll the zone name away before the action row becomes sticky.
@@ -214,8 +215,13 @@ function SelectedRoute({ session, geometry, info, editor }: {
     const panel = details.current
     if (geometry.private_access) {
       if (panel && (pending || error)) panel.scrollTop = 0
-      if (revision !== lastRevision.current) panel?.focus({ preventScroll: true })
+      if (revision !== lastRevision.current || (session.skipped && !lastSkipped.current)) {
+        if (panel) panel.scrollTop = 0
+        const target = panel?.querySelector<HTMLElement>('[data-reserve-offer]') ?? panel
+        target?.focus({ preventScroll: true })
+      }
       lastRevision.current = revision
+      lastSkipped.current = session.skipped
       return
     }
     if (session.skipped && !pending && !error) moveFocus.current = true
@@ -300,6 +306,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
         zones: [zones[first]!, ...zones.slice(first + 1, first + count)],
         privateRoadAssociation: mark === null ? null : JSON.stringify([mark, journey.legs[leg]!.marked![mark]]),
         notices: stop.notices,
+        reserve: !!stop.reserve,
       }
     })
     return (
@@ -310,10 +317,10 @@ function SelectedRoute({ session, geometry, info, editor }: {
         }} />
         <div className="review-panel mx-auto flex! min-h-0 w-full max-w-xl basis-[50dvh] flex-col overflow-hidden!">
           <RouteConfirmation key={revision} journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}
-            details={details} pending={!!pending} unavailable={session.unavailable}
+            details={details} pending={!!pending || !!session.proposal} unavailable={session.unavailable}
             verify={report.review ? session.verify : undefined}
             update={report.review && <ReviewUpdate session={session} />}
-            onReject={editable ? zone => edit({ action: 'reject', zone }) : undefined}>
+            onReject={editable ? zone => edit({ action: 'reject', zone, requestReserve: true }) : undefined}>
             <section aria-label="Route details" className="space-y-1 py-2 text-sm wrap-anywhere">
               {range ? <ReserveRange range={range} /> : (
                 <p><strong>Extra time · {addedTime(info.additionalTimeSeconds)}</strong> · {info.stretch ? 'Over time limit' : 'Within time limit'}</p>

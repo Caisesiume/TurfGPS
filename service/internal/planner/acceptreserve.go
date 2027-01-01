@@ -9,6 +9,9 @@ import (
 
 func (s reviewSelection) without(pos int) reviewSelection {
 	s.accepted = maps.Clone(s.accepted)
+	if s.accepted[s.ids[pos]] {
+		s.private = nil
+	}
 	delete(s.accepted, s.ids[pos])
 	s.ids = slices.Delete(slices.Clone(s.ids), pos, pos+1)
 	return s
@@ -39,7 +42,11 @@ func (z *ZoneReview) AcceptReserve(ctx context.Context, id int32) (*ZoneReview, 
 	// proposal. The successor checks the candidate alongside retained stops.
 	before := ZoneReview{index: z.index, bound: z.bound, selected: *z.previous}
 	checked := make(reviewChecks)
-	if _, err := before.report(ctx, checked); err != nil {
+	if z.IsPrivate() {
+		if err := z.recheckPrivateProposal(ctx, checked); err != nil {
+			return nil, PresentedAlternative{}, err
+		}
+	} else if _, err := before.report(ctx, checked); err != nil {
 		return nil, PresentedAlternative{}, err
 	}
 	previous := z.selected
@@ -47,7 +54,7 @@ func (z *ZoneReview) AcceptReserve(ctx context.Context, id int32) (*ZoneReview, 
 	maps.Copy(accepted, previous.accepted)
 	accepted[id] = true
 	next := &ZoneReview{index: z.index, bound: z.bound, previous: &previous, selected: reviewSelection{
-		ids: z.index.insertVisit(previous.ids, id), excluded: previous.excluded, accepted: accepted,
+		ids: z.index.insertVisit(previous.ids, id), excluded: previous.excluded, accepted: accepted, private: z.pending,
 	}}
 	return next.verified(ctx, checked)
 }
@@ -80,17 +87,27 @@ func (r *reviewIndex) joinReserves(ctx context.Context, a *Alternative, selectio
 		if err != nil || d.road == nil || seen[id] || selection.excluded[id] || c.uncertainty != (AccessUncertainty{CoordinateBorderline: true, StoppingUnverified: true}) {
 			return 0, ErrReviewStale
 		}
-		offer, err := r.reserveAccess(ctx, d)
-		if err != nil || offer != OfferEligible {
-			return 0, reviewFailure(ctx, err)
+		var s Stop
+		if r.terms.drive != nil {
+			var binding privateReserveBinding
+			s, binding, err = r.proveReserve(ctx, id, selection, bound)
+			if err != nil || selection.private == nil || binding != *selection.private {
+				return 0, reviewFailure(ctx, err)
+			}
+		} else {
+			offer, err := r.reserveAccess(ctx, d)
+			if err != nil || offer != OfferEligible {
+				return 0, reviewFailure(ctx, err)
+			}
+
+			s = Stop{
+				Zone: id, At: c.reviewPosition.At, routeVertex: new(c.routeIndex),
+				access: AccessUncertain, Uncertainty: c.uncertainty,
+				walk: c.walk, path: c.traversal.coordinate.path,
+			}
 		}
 		seen[id] = true
 		checked[id] = reviewVisit{base: r.base, zone: c.zone, position: c.reviewPosition, vertex: c.routeIndex}
-		s := Stop{
-			Zone: id, At: c.reviewPosition.At, routeVertex: new(c.routeIndex),
-			access: AccessUncertain, Uncertainty: c.uncertainty,
-			walk: c.walk, path: c.traversal.coordinate.path,
-		}
 		a.Stops = append(a.Stops, s)
 		upper += bound.duration
 		if upper < 0 {

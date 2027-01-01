@@ -73,12 +73,12 @@ test('a lost private edit reply cannot authorize confirmation of the earlier rev
   await expect(editReview(initial(), 0, reject, signal)).rejects.not.toBeInstanceOf(ReviewUnavailableError)
 })
 
-function checkHeaders(post: ReturnType<typeof respond>) {
+function checkHeaders(post: ReturnType<typeof respond>, reserve = false) {
   const accept = new Headers(post.mock.calls[0]![1].headers).get('Accept')!
   for (const type of [media, legacy, 'application/vnd.turfgps.review+json', 'application/vnd.turfgps.route+json']) {
     expect(accept.split(', ')).toContain(type)
   }
-  expect(accept).not.toContain('reserve')
+  expect(accept.split(', ').includes('application/vnd.turfgps.reserve+json')).toBe(reserve)
 }
 
 test('negotiates distinct read-only and editable initial private reports', async () => {
@@ -134,7 +134,7 @@ test('last rejection keeps the warning and Undo restores the original occurrence
   await expect(editReview(report, 0, reject, signal)).rejects.toThrow()
   const post = respond(payload([], 1, 7))
   const empty = await editReview(report, 0, reject, signal)
-  checkHeaders(post)
+  checkHeaders(post, true)
   expect(empty).toMatchObject(payload([], 1, 7))
   const snapshot = { report, route: 0 }
   const drift = payload([7], 2)
@@ -208,13 +208,35 @@ function grouped(ids: number[], revision = 0, removed = 0, suggested = 0) {
   return { body, map, zones }
 }
 
+test('a pending reserve must own a separate visit and preserve every checked group prefix', async () => {
+  const report = initial(grouped([7, 9, 11]).body)
+  const { body, map, zones } = grouped([9, 11], 1, 7)
+  function offer(vertex: number) {
+    const stop = map.legs[1]!.shape[vertex]!
+    const reserve = {
+      coordinateBorderline: true, stoppingUnverified: true, upperBoundSeconds: '10',
+      zone: { id: 12, name: 'Reserve', stop, ...stop },
+      privateVisit: { zone: 12, leg: 1, vertex, mark: null }, requiresWalk: false,
+    }
+    respond({ ...body, review: { ...body.review, reserve } })
+  }
+  offer(1)
+  await expect(editReview(report, 0, reject, signal)).rejects.toBeInstanceOf(ReviewUnavailableError)
+  offer(2)
+  expect(await editReview(report, 0, reject, signal)).toMatchObject(body)
+  zones[0]!.walk.outbound_metres++
+  zones[0]!.walk.return_metres++
+  offer(2)
+  await expect(editReview(report, 0, reject, signal)).rejects.toBeInstanceOf(ReviewUnavailableError)
+})
+
 test.each([7, 9, 11])('rejects member %i and restores the exact checked group on Undo', async zone => {
   const ids = [7, 9, 11]
   const report = initial(grouped(ids).body)
   const remaining = grouped(ids.filter(id => id !== zone), 1, zone)
   const post = respond(remaining.body)
   const next = await editReview(report, 0, { ...reject, zone }, signal)
-  checkHeaders(post)
+  checkHeaders(post, true)
   expect(JSON.parse(String(post.mock.calls[0]![1].body))).toMatchObject({ action: 'reject', zone })
   expect(next).toMatchObject(remaining.body)
   const snapshot = { report, route: 0 }

@@ -431,8 +431,7 @@ distances. Each zone has its own action. Surviving members retain their
 order and checked walk prefixes. Replacements need a separate visit.
 The handler and browser replay `web/src/testdata/private-group.json`.
 Rejection, a priced replacement and one-step Undo recheck
-the selection, access evidence and time ceiling. Private reviews never
-propose or accept a reserve. Each edited
+the selection, access evidence and time ceiling. Each edited
 response must retain the private review media type, route geometry,
 warnings and exact proof for every unchanged visit. Removing the last
 suggestion leaves the route warning and Undo available. Confirmation
@@ -442,6 +441,28 @@ rechecks the current selection and revision without extending the idle
 period. An expired or unverifiable review requires a new plan.
 The HTTP handler and browser replay share
 the four responses in `web/src/testdata/private-review.json`.
+
+**Optional reserve on a warned drive.** `NewPrivateZoneReviewWithBound`
+can offer one unpriced reserve when no timed replacement fits. It needs
+a configured bound, fresh zone data, a reviewed borderline coordinate
+and proof of a separate, unique visit on the unchanged drive.
+`privatereserve.go` checks the target, map publication, car and walking
+evidence again before the visit can enter a report. A missing proof or
+an exceeded ceiling withholds the reserve. An unbound review still
+supports priced edits.
+
+The browser negotiates walk distances and reserve support on rejection.
+The response keeps the private review media type. A proposal carries
+`review.reserve.privateVisit` and remains outside the plan. Repeated
+coordinates use the verified leg, vertex and marking. The proposal's
+`requiresWalk` flag must match its paired paths. Unpriced walks have
+no numeric distance fields. Skip leaves
+the current revision unchanged. Acceptance uses the disclosed zone and
+revision, keeps the stop unpriced and widens the displayed time range.
+Undo after acceptance removes the reserve. An affected visit keeps its
+road notice through confirmation. The shared Go and browser fixture
+is `web/src/testdata/private-reserve.json`. The walking case uses
+`web/src/testdata/private-walk-reserve.json`.
 
 `service/cmd/turfgps/terrain.go` supplies the default 30-minute idle period
 or a positive `TURFGPS_REVIEW_IDLE_TIMEOUT` override. The in-memory store

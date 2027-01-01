@@ -12,7 +12,7 @@ type PrivateVisit struct{ Leg, Vertex, Mark int }
 func (a PresentedAlternative) PrivateVisits() ([]PrivateVisit, bool) {
 	drive := a.Journey.ordinary
 	if drive == nil || drive != a.Base.ordinary || drive.load.ID <= 0 || drive.load.SHA256 == "" ||
-		(len(a.Stops) == 0 && a.privateProof == nil) || a.JourneyUpper != nil || len(drive.route.Locations) != len(drive.route.Legs)+1 ||
+		(len(a.Stops) == 0 && a.privateProof == nil) || (a.JourneyUpper != nil) != (a.privateReserve != nil) || len(drive.route.Locations) != len(drive.route.Legs)+1 ||
 		!a.Base.sameCheckedDrive(drive.route) || !a.Journey.sameCheckedDrive(drive.route) {
 		return nil, false
 	}
@@ -39,9 +39,11 @@ func (a PresentedAlternative) PrivateVisits() ([]PrivateVisit, bool) {
 	var members []Stop
 	visits := make([]PrivateVisit, len(a.Stops))
 	previous := -1
+	sawReserve := false
 	for i, p := range a.Stops {
 		s := p.Stop
-		if p.ReserveUpperBound != 0 || !s.reportableVisit() || *s.routeVertex <= previous {
+		reserve := p.ReserveUpperBound != 0
+		if s.routeVertex == nil || !s.network.singleWay() || (!reserve && !s.reportableVisit()) || *s.routeVertex <= previous {
 			return nil, false
 		}
 		previous = *s.routeVertex
@@ -56,7 +58,13 @@ func (a PresentedAlternative) PrivateVisits() ([]PrivateVisit, bool) {
 			}
 			seen[id] = true
 		}
-		if s.verified != nil && s.additional == nil && r == nil {
+		if reserve {
+			if sawReserve || !a.matchesPrivateReserve(p, v) {
+				return nil, false
+			}
+			sawReserve = true
+			members = append(members, s)
+		} else if s.verified != nil && s.additional == nil && r == nil {
 			members = append(members, s)
 		} else {
 			checked, ok := r.visitMembers(s, ids)
@@ -66,6 +74,9 @@ func (a PresentedAlternative) PrivateVisits() ([]PrivateVisit, bool) {
 			members = append(members, checked...)
 		}
 		visits[i] = v
+	}
+	if sawReserve != (a.privateReserve != nil) {
+		return nil, false
 	}
 	// Recheck every individual network correlation and warnedVisit against
 	// the exact global occurrence, in the order of the presented captures.

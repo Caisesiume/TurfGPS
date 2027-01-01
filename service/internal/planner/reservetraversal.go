@@ -27,15 +27,25 @@ func (c ClassifiedCandidate) reserveTraversalOK() bool {
 // Keep the reviewed record and evidence providers, never a pricing callback,
 // resolved car, cached road lookup or previous offer decision.
 type coordinateProof struct {
-	review CoordinateReview
-	checks AccessChecks
-	path   *checkedWalkPath
-	ways   []PedestrianWay
+	identity privateReserveIdentity
+	review   CoordinateReview
+	checks   AccessChecks
+	path     *checkedWalkPath
+	ways     []PedestrianWay
 }
 
 func newCoordinateProof(r CoordinateReview, checks AccessChecks, v AccessValidation) *coordinateProof {
+	identity := screenedReserveIdentity(checks, r.Screen.Site)
+	if identity.drive != nil && v.path != nil {
+		path := *v.path
+		path.outbound = slices.Clone(path.outbound)
+		path.back = slices.Clone(path.back)
+		path.retraced = slices.Clone(path.retraced)
+		v.path = &path
+	}
 	return &coordinateProof{
-		review: r, path: v.path, ways: slices.Clone(v.Connection.Ways),
+		identity: identity,
+		review:   r, path: v.path, ways: slices.Clone(v.Connection.Ways),
 		checks: AccessChecks{
 			routeServices: true, reserveOnly: true, coordinateScreen: checks.coordinateScreen,
 			Excluded: checks.Excluded, ground: checks.ground, Walk: checks.Walk,
@@ -53,13 +63,15 @@ func (b DetourBase) recheckCoordinate(ctx context.Context, c ClassifiedCandidate
 	checks.load, checks.vertex = b.load, c.routeIndex
 	checks.road, checks.resolve = publishedRoad(source, b.load), b.road.resolve
 	checks.roadPolicy, checks.tolerance, checks.maximumWalk = b.road.stopping, b.road.direct, b.road.maximumWalk
-	checks.selectOffer = b.roadOffers().atVisit(c.reviewPosition.At, c.routeIndex).selectOffer
+	checks.routeOffers = b.roadOffers().atVisit(c.reviewPosition.At, c.routeIndex)
+	checks.selectOffer = checks.routeOffers.selectOffer
 	fresh := ClassifiedCandidate{zone: c.zone}
 	if err := fresh.checkPosition(ctx, checks, c.reviewPosition, nil); err != nil {
 		return OfferWithheld, err
 	}
 	q := fresh.traversal
-	if q == nil || q.coordinate == nil || q.coordinate.review != proof.review || q.site != p.site ||
+	if q == nil || q.coordinate == nil || q.coordinate.identity != proof.identity ||
+		q.coordinate.review != proof.review || q.site != p.site ||
 		q.walk != p.walk || !slices.Equal(q.coordinate.ways, proof.ways) ||
 		!slices.EqualFunc(fresh.outbound, c.outbound, sameReserveSegment) {
 		return OfferWithheld, nil
@@ -67,6 +79,7 @@ func (b DetourBase) recheckCoordinate(ctx context.Context, c ClassifiedCandidate
 	if p.walk.RoundTrip > 0 {
 		a, b := proof.path, q.coordinate.path
 		if a == nil || b == nil || a.site != p.site || b.site != p.site ||
+			(proof.identity.drive != nil && !slices.Equal(a.retraced, b.retraced)) ||
 			!slices.Equal(a.outbound, b.outbound) || !slices.Equal(a.back, b.back) {
 			return OfferWithheld, nil
 		}

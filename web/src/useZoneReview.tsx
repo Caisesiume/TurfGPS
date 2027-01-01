@@ -28,13 +28,19 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   const editable = !unavailable && !!review?.routes[route]
 
   const info = report.routeInfo?.[route]
-  const proposal = editable && !info?.map?.private_access && !info?.zoneDataStale ? review?.reserve : undefined
+  const privateRoute = !!info?.map?.private_access
+  const reserve = review?.reserve
+  const visit = reserve?.privateVisit
+  const boundVisit = visit && visit.zone === reserve?.zone.id && (visit.mark === null || Number.isInteger(visit.mark))
+  const proposal = editable && !info?.zoneDataStale && (!privateRoute || (!skipped && boundVisit))
+    ? reserve : undefined
 
   function dismissReserve() {
     if (!review || request.current) return
     setSkipped(true)
     setError(undefined)
-    setUpdated({ ...report, review: { ...review, reserve: undefined } })
+    // Private verification and Undo require the original checked report.
+    if (!privateRoute) setUpdated({ ...report, review: { ...review, reserve: undefined } })
   }
 
   function choose(index: number) {
@@ -50,7 +56,7 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
   }
 
   async function verify() {
-    if (!review || !info?.map?.private_access || unavailable || request.current) return false
+    if (!review || !privateRoute || proposal || unavailable || request.current) return false
     const controller = new AbortController()
     request.current = controller
     setPending('verify')
@@ -74,6 +80,7 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
 
   async function edit(action: ReviewAction) {
     if (!review || unavailable || request.current || editor?.editing) return
+    if (privateRoute && action.action === 'accept' && proposal?.zone.id !== action.zone) return
     const controller = new AbortController()
     request.current = controller
     setPending(action.action)
@@ -119,7 +126,7 @@ export default function useZoneReview(initial: Report, editor?: StopEditor) {
             setRoute(0)
             setActive(undefined)
             return
-          } else if (review.reserve) {
+          } else if (!privateRoute && review.reserve) {
             setUpdated({ ...report, review: { ...review, reserve: undefined } })
           }
         }

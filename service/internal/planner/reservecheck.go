@@ -2,6 +2,7 @@ package planner
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 )
@@ -88,7 +89,7 @@ func (r *reviewIndex) reserveAccess(ctx context.Context, d DetourCandidate) (Sto
 // Reject has already verified the outgoing and retained visits. Reserves
 // share one bound and have no ranking, so keep discovery order.
 func (z *ZoneReview) firstReserve(ctx context.Context, current map[int32]bool, retained time.Duration) (int32, error) {
-	if !z.bound.fits(z.index.terms.budget, retained, len(z.selected.accepted)+1) {
+	if (z.IsPrivate() && len(z.selected.accepted) > 0) || !z.bound.fits(z.index.terms.budget, retained, len(z.selected.accepted)+1) {
 		return 0, nil
 	}
 	for _, id := range z.index.order {
@@ -97,6 +98,17 @@ func (z *ZoneReview) firstReserve(ctx context.Context, current map[int32]bool, r
 		}
 		if id <= 0 || current[id] || z.selected.excluded[id] {
 			continue
+		}
+		if z.IsPrivate() {
+			_, proof, err := z.index.proveReserve(ctx, id, z.selected, z.bound)
+			if err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return 0, err
+				}
+				continue
+			}
+			z.pending = &proof
+			return id, nil
 		}
 		d, err := z.index.reserveCandidate(id)
 		if err != nil {
@@ -125,6 +137,20 @@ func (z *ZoneReview) RecheckReserve(ctx context.Context) (int32, error) {
 	if z.reserve == 0 || z.previous == nil {
 		return 0, nil
 	}
+	if z.IsPrivate() {
+		checked := make(reviewChecks)
+		if err := z.recheckPrivateProposal(ctx, checked); err != nil {
+			return 0, err
+		}
+		_, binding, err := z.index.proveReserve(ctx, z.reserve, z.selected, z.bound)
+		if err != nil || binding != *z.pending {
+			return 0, reviewFailure(ctx, err)
+		}
+		if _, _, err := z.verified(ctx, checked); err != nil {
+			return 0, err
+		}
+		return z.reserve, nil
+	}
 	before := ZoneReview{index: z.index, selected: *z.previous, bound: z.bound}
 	offer, err := before.CheckReserve(ctx, z.removed, z.reserve, z.bound)
 	if err != nil || offer != OfferEligible {
@@ -138,6 +164,8 @@ func (z *ZoneReview) RecheckReserve(ctx context.Context) (int32, error) {
 type ReserveProposal struct {
 	Zone              MapZone
 	UpperBoundSeconds string
+	RequiresWalk      bool
+	PrivateVisit      *PrivateVisit
 }
 
 // ReserveProposal exposes only an independently reviewed coordinate screen.
@@ -162,5 +190,16 @@ func (z *ZoneReview) ReserveProposal(ctx context.Context) (*ReserveProposal, err
 	if err := b.planner.checkDetourLoad(ctx, b.load); err != nil {
 		return nil, reviewFailure(ctx, err)
 	}
-	return &ReserveProposal{Zone: zone, UpperBoundSeconds: journeySeconds(z.bound.duration)}, nil
+	proposal := &ReserveProposal{
+		Zone:              zone,
+		UpperBoundSeconds: journeySeconds(z.bound.duration),
+		RequiresWalk:      p.walk.RoundTrip > 0,
+	}
+	if z.IsPrivate() {
+		if zone != z.pending.zone {
+			return nil, ErrReviewStale
+		}
+		proposal.PrivateVisit = new(z.pending.visit)
+	}
+	return proposal, nil
 }
