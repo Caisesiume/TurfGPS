@@ -260,6 +260,24 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
       if (approach.scale > detail.scale) detail = approach
     }
   }
+  const onScreen = (p: XY) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height
+  const controlsLeft = width - 52
+  const clearOfControls = (p: XY, halfWidth: number, halfHeight: number) =>
+    p.x + halfWidth <= controlsLeft || p.y - halfHeight >= 153
+  function projectToScreen(p: XY, camera: View) {
+    return { x: width / 2 + (p.x - camera.x) * camera.scale, y: height / 2 + (p.y - camera.y) * camera.scale }
+  }
+  // On short drives the focused view can still show both endpoints.
+  // Leave the 10px pin radius plus a small gap beside the controls.
+  if (detail && detail.scale > overview.scale && focus && !selectedWalk) {
+    const camera = detail
+    const ends = [stops[0]!, stops.at(-1)!].map(p => projectToScreen(p, camera))
+    const shift = Math.max(0, ...ends.filter(p => !clearOfControls(p, 12, 10)).map(p => p.x + 12 - controlsLeft))
+    if (shift && ends.every(p => onScreen(p) && p.x - shift >= 28) &&
+      [focus.stop, focus.point].every(p => projectToScreen(p, camera).x - shift >= 48)) {
+      detail = { ...camera, x: camera.x + shift / camera.scale }
+    }
+  }
   const automatic = detail && detail.scale > overview.scale ? detail : overview
   const view = current?.view === 'overview' ? overview : current?.view ?? automatic
   const move = (next: View | 'overview') => setCamera({ journey, view: next, zone: active })
@@ -272,7 +290,7 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
   }
 
   function screen(p: XY) {
-    return { x: width / 2 + (p.x - view.x) * view.scale, y: height / 2 + (p.y - view.y) * view.scale }
+    return projectToScreen(p, view)
   }
   function points(path: XY[]) {
     return path.map(screen).map(p => p.x + ',' + p.y).join(' ')
@@ -308,8 +326,6 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
   const clearOfAnchors = (p: XY, halfWidth: number, halfHeight: number) =>
     anchors.every(q => Math.abs(q.x - p.x) > halfWidth + 5 || Math.abs(q.y - p.y) > halfHeight + 5)
   const stopPoint = focus && screen(focus.stop)
-  const clearOfControls = (p: XY, halfWidth: number, halfHeight: number) =>
-    p.x + halfWidth <= width - 52 || p.y - halfHeight >= 153
   const offsets = [[0, -30], [0, 30], [-40, 0], [40, 0], [-40, -30], [40, 30], [-40, 30], [40, -30]] as const
   const stopLabel = stopPoint && (clearOfAnchors(stopPoint, 23, 14) && clearOfPaths(stopPoint, walks, 27, 18) ? stopPoint :
     offsets.map(([dx, dy]) => ({ x: stopPoint.x + dx, y: stopPoint.y + dy }))
@@ -367,11 +383,11 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
   // A leader ties each displaced number back to its exact position.
   if (stopLabel) occupied.push(stopLabel)
   const clearOfStops = (p: XY) => carStops.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29) &&
+    labels.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 32) &&
     anchors.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 29) && clearOfPaths(p, walks, 25, 25)
   const bottomEdge = height - 22
   const visible = (p: XY) => p.x >= 22 && p.x <= width - 22 && p.y >= 22 && p.y <= bottomEdge &&
     clearOfControls(p, 22, 22)
-  const onScreen = (p: XY) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height
   const reserved = occupied.length
   const markers = anchors.map(anchor => {
     const free = (p: XY) => visible(p) && clearOfStops(p) && occupied.every(q => Math.hypot(p.x - q.x, p.y - q.y) >= 44)

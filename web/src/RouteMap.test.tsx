@@ -376,6 +376,40 @@ test('a full map keeps every coincident target selectable without stacking butto
   expect(pick).toHaveBeenCalledWith(zones[59]!.stop)
 })
 
+test.each([false, true])('narrow drive keeps the endpoint clear of zone and zoom buttons (focused %s)', focused => {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe() {
+      this.callback([{ contentRect: { width: 320, height: 176 } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    disconnect() {}
+  })
+  try {
+    const point = (i: number) => ({ latitude: 57, longitude: 11 + i / 1000 })
+    const drive: Journey = {
+      locations: [point(0), point(8)], zone_data_stale: false,
+      legs: [
+        { shape: [0, 1, 2, 4].map(point), warned: true, marked: [{ kind: 'way', osm_type: 'w', osm_id: '1', from: 1, to: 2 }] },
+        { shape: [4, 6, 8].map(point), warned: false },
+      ],
+    }
+    const stop = point(focused ? 2 : 6)
+    const zone = { id: 1, name: 'Park', ...stop, stop }
+    render(<RouteMap journey={drive} zones={[zone]} active={focused ? 0 : undefined} />)
+    const pin = screen.getByRole('button', { name: 'Zone 1, Park' })
+    const [x, y] = points('Leg 2').at(-1)!
+    expect(x! + 10).toBeLessThanOrEqual(268)
+    expect(Math.hypot(parseFloat(pin.style.left) - x!, parseFloat(pin.style.top) - y!)).toBeGreaterThanOrEqual(32)
+    const startX = points('Leg 1')[0]![0]!
+    expect(startX).toBeGreaterThan(10)
+    expect(x! - startX).toBeGreaterThanOrEqual(focused ? 200 : 195)
+    expect(points('Private stretch 1')).toEqual(points('Leg 1').slice(1, 3))
+    expect(screen.getByText('End')).toBeTruthy()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 test('a nearby zone cannot cover its separate car stop on the overview', () => {
   const stop = { latitude: 0, longitude: 0.005 }
   const shape = [{ ...stop, longitude: 0 }, stop, { ...stop, longitude: 0.01 }]
