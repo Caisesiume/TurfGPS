@@ -1377,9 +1377,11 @@ entire legal branch.
 **Checking the via-way fixture.** The Valhalla job checks a closed
 component of seven synthetic one-way roads in the actual build extract.
 It binds each continuous car route to directed source segments, including
-the approach to the bend on way 13. The approach from 11 retains a
-different turn history from the approach from 12. The explicit OSM
-restriction excludes 11 → 13 → 14. The engine must demonstrate all eleven
+the bend on way 13. The offline check reads the decoded restriction
+from the pinned extract and matches complete ways in sequence. It carries
+the history from 11 across both segments of 13, rejects a restart at the
+bend or a restricted exit to 14, and keeps the approach from 12 distinct.
+The engine must demonstrate all eleven
 allowed transitions, including the straight route from 12. A missing
 witness fails the check. The test compares the access load, engine stamp,
 extract and routing tile contents before and after the routes. The planner
