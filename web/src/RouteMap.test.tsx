@@ -769,6 +769,23 @@ test('names each crossing by leg and visible location, using the actual gate poi
   }
 })
 
+test('lays out the full selected crossing caption beside the key and resets it with the picker', () => {
+  render(<RouteMap journey={{ ...journey, legs: [{
+    shape: [start, { ...start, latitude: 60.001 }, { ...via, latitude: 60.002 }, via],
+    warned: true, marked: [
+      { kind: 'way', osm_type: 'w', osm_id: '1', from: 1, to: 2 },
+      { kind: 'way', osm_type: 'w', osm_id: '2', from: 0, to: 3 },
+    ],
+  }, journey.legs[1]!] }} />)
+  const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Jump to a private crossing' })
+  for (const value of ['0', '1', '']) {
+    fireEvent.change(picker, { target: { value } })
+    const caption = picker.parentElement!.querySelector('span[aria-hidden="true"]')
+    expect(caption?.textContent).toBe(picker.selectedOptions[0]!.text)
+    expect(caption?.classList.contains('whitespace-normal')).toBe(true)
+  }
+})
+
 test('reveals the map on selection without moving keyboard focus', () => {
   render(<RouteMap journey={journey} />)
   const map = screen.getByRole('img', { name: /Driving route/ })

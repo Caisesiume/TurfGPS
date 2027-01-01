@@ -523,6 +523,9 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
       before = after
     }
   }
+  const crossingCount = `${crossings.length} ${crossings.length === 1 ? 'crossing' : 'crossings'}`
+  const crossingLabels = crossings.map(({ gate, leg, location }, i) =>
+    `${i + 1} · ${gate ? 'Gate' : 'Stretch'} · Leg ${leg} · ${location}`)
   return (
     <div className="review-map relative flex min-h-56 flex-1 flex-col bg-[#eaf0f2] text-sm text-[#112337]">
       <div className="relative min-h-40 flex-1 overflow-hidden">
@@ -708,24 +711,30 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
           </svg>
           Private property
         </span>
-        <select aria-label="Jump to a private crossing" className="min-h-11 w-[7.5rem] max-w-[43%] bg-white text-right font-medium text-slate-600"
-          value={current?.selected ?? ''}
-          onChange={event => {
-            map.current?.scrollIntoView?.({ block: 'nearest' })
-            if (!event.target.value) {
-              setCamera(undefined)
-              return
-            }
-            const i = Number(event.target.value)
-            const { path, gate } = crossings[i]!
-            const detail = fit(path, gate ? 60 : 0.01, size)
-            setCamera({ journey, zone: active, selected: i, view: { ...detail, scale: Math.max(overview.scale, detail.scale) } })
-          }}>
-          <option value="">{crossings.length} {crossings.length === 1 ? 'crossing' : 'crossings'}</option>
-          {crossings.map(({ gate, leg, location }, i) => (
-            <option key={i} value={i}>{i + 1} · {gate ? 'Gate' : 'Stretch'} · Leg {leg} · {location}</option>
-          ))}
-        </select>
+        <div className="relative min-w-11 flex-1 text-slate-600 focus-within:outline-2">
+          <span aria-hidden="true" className="flex min-h-11 items-center justify-end gap-1 text-right whitespace-normal wrap-anywhere">
+            {current?.selected === undefined ? crossingCount : crossingLabels[current.selected]}
+            <svg width="12" height="12" className="shrink-0" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M2 4l4 4 4-4" />
+            </svg>
+          </span>
+          <select aria-label="Jump to a private crossing" className="absolute inset-0 h-full w-full opacity-0"
+            value={current?.selected ?? ''}
+            onChange={event => {
+              map.current?.scrollIntoView?.({ block: 'nearest' })
+              if (!event.target.value) {
+                setCamera(undefined)
+                return
+              }
+              const i = Number(event.target.value)
+              const { path, gate } = crossings[i]!
+              const detail = fit(path, gate ? 60 : 0.01, size)
+              setCamera({ journey, zone: active, selected: i, view: { ...detail, scale: Math.max(overview.scale, detail.scale) } })
+            }}>
+            <option value="">{crossingCount}</option>
+            {crossingLabels.map((label, i) => <option key={i} value={i}>{label}</option>)}
+          </select>
+        </div>
       </div>}
     </div>
   )
