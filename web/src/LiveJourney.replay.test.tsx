@@ -5,6 +5,7 @@ import { apiBaseUrl } from './api'
 import verifiedReport from './testdata/private-visits.json?raw'
 import privateRevisions from './testdata/private-review.json?raw'
 import groupRevisions from './testdata/private-group.json?raw'
+import groupFacts from './testdata/private-group-facts.json?raw'
 import reserveRevisions from './testdata/private-reserve.json?raw'
 import walkingReserveRevisions from './testdata/private-walk-reserve.json?raw'
 
@@ -120,6 +121,30 @@ test.each(['confirm', 'undo', 'skip', 'walk'])('private reserve from the Go hand
     screen.getByText('0 min to +1 min 30 s')
     expect(new Headers(post.mock.calls[3]![1].headers).get('Accept')).toContain(reserve)
   }
+})
+
+test('private group opt-in reprices FarPark after removing MiddlePark at the same stop', async () => {
+  const post = setup(true)
+  for (const body of JSON.parse(groupFacts)) {
+    post.mockResolvedValueOnce(Response.json(body, { headers: { 'Content-Type': 'application/vnd.turfgps.private-review+json' } }))
+  }
+  click(plan)
+  await screen.findByText('Requires private road')
+  click('Review zones')
+  expect(screen.getByText(/Zone 1 of 3 · NearPark/).textContent).toContain('117 pts · 0 pts/h · Water Zone · +24 s')
+  click(/^Zone 3, FarPark/)
+  expect(screen.getByText(/Zone 3 of 3 · FarPark/).textContent).toContain('0 pts · 0 pts/h · +36 s')
+  click(/^Zone 2, MiddlePark/)
+  expect(screen.getByText(/Zone 2 of 3 · MiddlePark/).textContent).toContain('0 pts · 6 pts/h · +24 s')
+  click('Suggest another instead of MiddlePark at stop 1 (2 of 3)')
+  await screen.findByText(/No replacement fits/)
+  expect(request(post, 1, '/recommendations/review')).toEqual({ token, revision: 0, route: 0, action: 'reject', zone: 8 })
+  for (const [, init] of post.mock.calls) {
+    expect(new Headers(init.headers).get('Accept')?.split(/,\s*/)).toContain('application/vnd.turfgps.zone-facts+json')
+  }
+  click(/^Zone 2, FarPark/)
+  expect(screen.getByText(/Zone 2 of 2 · FarPark/).textContent).toContain('0 pts · 0 pts/h · +48 s')
+  expect(screen.getAllByText('Requires private road')).toHaveLength(1)
 })
 
 test('one shared car stop retains its notice through a middle rejection, Undo and final server verification', async () => {

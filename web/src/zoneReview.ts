@@ -46,21 +46,24 @@ function sameDrive(a: RouteGeometry, b: RouteGeometry) {
 
 // Compare visits in order, ignoring only the one changed zone on each side.
 // Use numeric tuples so JSON member order cannot change a checked walk.
-function zoneIdentity(zone: MapZone) {
+function zoneIdentity(zone: MapZone, restoreTime = false) {
+  // Shared edits can change marginal time. Only Undo must reproduce it exactly.
+  const facts = zone.facts
   const coordinates = ({ latitude, longitude }: Point) => [latitude, longitude]
   return [zone.id, zone.name, coordinates(zone), coordinates(zone.stop),
     zone.walk?.outbound.map(coordinates), zone.walk?.return.map(coordinates),
-    zone.walk?.outbound_metres, zone.walk?.return_metres]
+    zone.walk?.outbound_metres, zone.walk?.return_metres,
+    facts?.takeoverPoints, facts?.pointsPerHour, facts?.typeId, restoreTime ? facts?.additionalTimeSeconds : undefined]
 }
 
-function visits(report: Report, route: number, omit = 0) {
+function visits(report: Report, route: number, { omit, restoreTime }: { omit?: number; restoreTime?: boolean } = {}) {
   const { zones, private_access } = report.routeInfo![route]!.map!
   let index = 0
   return report.routes[route]!.flatMap((visit, i) => {
     const proof = private_access?.visits[i]
     const kept = [visit.zone, ...visit.additionalZones ?? []].flatMap(id => {
       const zone = zones[index++]!
-      return id === omit ? [] : [zoneIdentity(zone)]
+      return id === omit ? [] : [zoneIdentity(zone, restoreTime)]
     })
     return kept.length ? [{ kept, proof: proof && [proof.leg, proof.vertex, proof.mark], notices: visit.notices, bound: visit.reserve?.upperBoundSeconds }] : []
   })
@@ -76,7 +79,7 @@ function matchesRejection(before: Report, route: number, after: Report, removed:
     sameDrive(original, updated) &&
     before.candidateLimitNotice === after.candidateLimitNotice &&
     before.routeInfo![route]!.zoneDataStale === after.routeInfo![0]!.zoneDataStale &&
-    JSON.stringify(visits(before, route, removed)) === JSON.stringify(visits(after, 0, review.suggested))
+    JSON.stringify(visits(before, route, { omit: removed })) === JSON.stringify(visits(after, 0, { omit: review.suggested }))
 }
 
 function matchesAcceptance(before: Report, after: Report) {
@@ -100,7 +103,7 @@ function matchesAcceptance(before: Report, after: Report) {
     updated.additionalTimeRangeSeconds?.lower === (original.additionalTimeRangeSeconds?.lower ?? original.additionalTimeSeconds) &&
     original.stretch === updated.stretch && original.zoneDataStale === updated.zoneDataStale &&
     before.candidateLimitNotice === after.candidateLimitNotice && sameDrive(original.map!, updated.map!) &&
-    JSON.stringify(visits(before, 0)) === JSON.stringify(visits(after, 0, id))
+    JSON.stringify(visits(before, 0)) === JSON.stringify(visits(after, 0, { omit: id }))
 }
 
 function validSnapshot(current: Report, snapshot: Snapshot) {
@@ -207,7 +210,7 @@ export async function editReview(report: Report, route: number, action: ReviewAc
         before.additionalTimeRangeSeconds?.lower !== restored.additionalTimeRangeSeconds?.lower ||
         before.additionalTimeRangeSeconds?.upper !== restored.additionalTimeRangeSeconds?.upper ||
         before.zoneDataStale !== restored.zoneDataStale || !sameDrive(before.map!, restored.map!) ||
-        JSON.stringify(visits(previous, index)) !== JSON.stringify(visits(next, 0))) throw new Error()
+        JSON.stringify(visits(previous, index, { restoreTime: true })) !== JSON.stringify(visits(next, 0, { restoreTime: true }))) throw new Error()
     }
     if (isPrivate && action.action !== 'undo') privateUndo.set(next, report.review)
     return next

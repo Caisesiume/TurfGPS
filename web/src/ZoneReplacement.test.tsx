@@ -11,7 +11,7 @@ afterEach(() => {
 })
 
 const token = 'A'.repeat(43)
-const accept = 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json'
+const accept = 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json, application/vnd.turfgps.zone-facts+json'
 const uncertainty = 'We’re unsure whether you can stop here.'
 const limit = 'Only some candidates were checked.'
 const point = (longitude: number) => ({ latitude: 57, longitude })

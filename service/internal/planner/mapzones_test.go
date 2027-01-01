@@ -32,9 +32,17 @@ func TestMapZonesSharedAndFallback(t *testing.T) {
 			shared[0].individuals = admittedFixture(b, []Stop{{Zone: 8, At: shops, Time: cost}, {Zone: 7, At: shops, Time: limit}})
 			return shared, nil
 		}
-		want := []MapZone{{8, "Eight", Point{Latitude: 58, Longitude: 12}, shops, nil}, {7, "Seven", Point{Latitude: 57, Longitude: 11}, shops, nil}}
+		want := []MapZone{
+			{8, "Eight", Point{Latitude: 58, Longitude: 12}, shops, nil, zoneFacts{id: 8, selected: true}},
+			{7, "Seven", Point{Latitude: 57, Longitude: 11}, shops, nil, zoneFacts{id: 7, selected: true, timed: fallback}},
+		}
+		for i, z := range want {
+			want[i].facts.name, want[i].facts.point, want[i].facts.stop = z.Name, z.Point, z.Stop
+			want[i].facts.stopTime = limit
+		}
 		if fallback {
 			want = want[1:]
+			want[0].facts.marginal = limit
 		}
 		found := false
 		view := RecommendationView{Show: func(_ context.Context, offers []PresentedAlternative, _ string) error {
@@ -93,8 +101,11 @@ func TestMapZonesStopOrder(t *testing.T) {
 	view := RecommendationView{Show: func(_ context.Context, offers []PresentedAlternative, _ string) error {
 		got, err := offers[0].MapZones()
 		want := []MapZone{
-			{2, "Second", Point{Latitude: 58, Longitude: 12}, home, nil},
-			{1, "First", Point{Latitude: 57, Longitude: 11}, shops, nil},
+			{2, "Second", Point{Latitude: 58, Longitude: 12}, home, nil, zoneFacts{id: 2, selected: true}},
+			{1, "First", Point{Latitude: 57, Longitude: 11}, shops, nil, zoneFacts{id: 1, selected: true}},
+		}
+		for i, z := range want {
+			want[i].facts.name, want[i].facts.point, want[i].facts.stop = z.Name, z.Point, z.Stop
 		}
 		if err != nil || !slices.Equal(got, want) {
 			t.Fatalf("got %v, %v want %v", got, err, want)

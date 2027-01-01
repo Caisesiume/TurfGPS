@@ -13,6 +13,7 @@ type MapZone struct {
 	Point Point
 	Stop  Point
 	path  *checkedWalkPath
+	facts zoneFacts
 }
 
 // Keep both checked directions private and immutable across stop copies.
@@ -78,7 +79,7 @@ func promotedMapZones(base Journey, roads []Promotion) promotedZones {
 				zones[z.ID] = MapZone{}
 				continue
 			}
-			zones[z.ID] = MapZone{ID: z.ID, Name: z.Name, Point: Point{Latitude: z.Latitude, Longitude: z.Longitude}}
+			zones[z.ID] = MapZone{facts: freezeZoneFacts(z), ID: z.ID, Name: z.Name, Point: Point{Latitude: z.Latitude, Longitude: z.Longitude}}
 		}
 	}
 	return zones
@@ -90,6 +91,19 @@ func (zones promotedZones) forStop(s Stop) []MapZone {
 	for i, id := range ids {
 		z := zones[id]
 		z.Stop = s.At
+		// Reserve bounds are added after presentation. Bind only ordinary
+		// visits here, before callers can edit the exported stop.
+		if !s.Uncertainty.CoordinateBorderline && z.facts.id == id {
+			f := &z.facts
+			f.selected = true
+			f.name, f.point, f.stop = z.Name, z.Point, z.Stop
+			f.stopTime = s.Time
+			if s.additional == nil && s.Time > 0 {
+				f.marginal, f.timed = s.Time, true
+			} else if s.additional != nil && len(s.additional.marginals) == len(ids) && s.additional.marginals[i] >= 0 {
+				f.marginal, f.timed = s.additional.marginals[i], true
+			}
+		}
 		out[i] = z
 	}
 	return out
@@ -114,6 +128,9 @@ func (a PresentedAlternative) MapZones() ([]MapZone, error) {
 				z.path = s.path
 			} else if s.access == AccessParkAndWalk && s.additional != nil && len(s.additional.paths) == len(ids) {
 				z.path = s.additional.paths[i]
+			}
+			if s.ReserveUpperBound != 0 || s.Time != z.facts.stopTime {
+				z.facts = zoneFacts{}
 			}
 			seen[id] = true
 			out = append(out, z)

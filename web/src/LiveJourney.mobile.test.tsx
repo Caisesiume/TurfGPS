@@ -62,9 +62,10 @@ test('editing closes the driving review and restores the trigger without resetti
 })
 
 test('opens a mapped report once and restores the same ranked trip on edit', async () => {
+  const name = 'LongUnbrokenHillName'.repeat(3)
   const map = {
     legs: [{ shape: [origin, destination] }],
-    zones: [{ id: 7, name: 'Hill', ...origin, stop: origin }],
+    zones: [{ id: 7, name, ...origin, stop: origin, facts: { takeoverPoints: 180, pointsPerHour: 5 } }],
   }
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
     routes: [[{ zone: 7, notices: [] }]],
@@ -80,6 +81,11 @@ test('opens a mapped report once and restores the same ranked trip on edit', asy
   const edit = await screen.findByRole('button', { name: 'Back to edit' })
   expect(time.form?.hasAttribute('inert')).toBe(true)
   expect(screen.getByRole('region', { name: 'Route with zones' }).contains(edit)).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Review zones' }))
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name }))
+  expect(screen.getByText('180 pts · 5 pts/h')).toBeTruthy()
+  expect(screen.getByRole('group', { name: 'Map key' })).toBeTruthy()
+  expect(screen.getByRole('img', { name: /Driving route/ })).toBeTruthy()
   fireEvent.click(edit)
   expect(edit.isConnected).toBe(false)
   expect(document.activeElement).toBe(plan)

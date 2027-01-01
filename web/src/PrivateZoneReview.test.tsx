@@ -86,15 +86,24 @@ function openConfirmation(count: number) {
 }
 
 test('focused actions and one persistent announcement follow Keep across visits', () => {
-  render(<RecommendedRoute report={groupedReport()} onEdit={vi.fn()} />)
+  const data = groupedReport()
+  const zones = data.routeInfo![0]!.map!.zones
+  zones[0]!.facts = { takeoverPoints: 0, pointsPerHour: 1 }
+  zones[1]!.facts = { takeoverPoints: 10, pointsPerHour: 2, additionalTimeSeconds: '30' }
+  render(<RecommendedRoute report={data} onEdit={vi.fn()} />)
   fireEvent.click(button(/^Review zones$/))
   const keep = button(/^Keep zone$/)
   keep.focus()
   const live = screen.getByText(/Zone 1 of 3 · Pier/).closest('[aria-live="polite"]')!
+  expect(live.textContent).toContain('0 pts · 1 pts/h')
   for (const name of ['Oak', 'Lake']) {
+    live.scrollTop = 60
     fireEvent.click(keep)
     expect(document.activeElement).toBe(keep)
+    expect(live.scrollTop).toBe(0)
     expect(live.textContent).toContain(name)
+    if (name === 'Oak') expect(live.textContent).toContain('10 pts · 2 pts/h · +30 s')
+    else expect(live.textContent).not.toContain('pts')
     expect(screen.getAllByRole('button', { name: /Suggest another/ })).toHaveLength(1)
     expect(button(new RegExp('Suggest another.*' + name)).parentElement).toBe(keep.parentElement)
   }
@@ -117,7 +126,11 @@ test('focused rejection targets the second member and preserves it on retry', as
 
 test('a later replacement and Undo reveal the selected visit with its update', async () => {
   const initial = report([1, 2])
-  vi.mocked(editReview).mockResolvedValueOnce(report([1, 3], 1, 2, 3)).mockResolvedValueOnce(report([1, 2], 2))
+  const replacement = report([1, 3], 1, 2, 3)
+  const restored = report([1, 2], 2)
+  replacement.routeInfo![0]!.map!.zones[1]!.facts = { takeoverPoints: 35, pointsPerHour: 2 }
+  restored.routeInfo![0]!.map!.zones[1]!.facts = { takeoverPoints: 77, pointsPerHour: 0 }
+  vi.mocked(editReview).mockResolvedValueOnce(replacement).mockResolvedValueOnce(restored)
   const original = HTMLElement.prototype.scrollIntoView
   const reveal = vi.fn()
   HTMLElement.prototype.scrollIntoView = reveal
@@ -129,6 +142,10 @@ test('a later replacement and Undo reveal the selected visit with its update', a
       const row = screen.getAllByRole('listitem')[1]!
       expect(reveal.mock.contexts).toContain(row)
       expect(row.contains(update)).toBe(true)
+      const lake = row.textContent?.includes('Lake')
+      expect(screen.getByText(/Zone 2 of 2/).textContent).toContain(lake ? '35 pts · 2 pts/h' : '77 pts · 0 pts/h')
+      expect(screen.getAllByText('Requires private road')).toHaveLength(lake ? 1 : 2)
+      expectOutstanding()
       if (row.textContent?.includes('Lake')) fireEvent.click(within(row).getByRole('button', { name: 'Undo' }))
     }
   } finally {

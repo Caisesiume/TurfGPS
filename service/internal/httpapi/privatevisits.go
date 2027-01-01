@@ -89,7 +89,7 @@ func privateMarks(l planner.Leg) ([]privateMark, error) {
 	return marks, nil
 }
 
-func buildPrivateReport(ctx context.Context, offers []planner.PresentedAlternative, notice string, distances bool) (map[string]any, error) {
+func buildPrivateReport(ctx context.Context, offers []planner.PresentedAlternative, notice string, features mapFeatures) (map[string]any, error) {
 	if len(offers) != 1 {
 		return nil, errWarning
 	}
@@ -106,7 +106,7 @@ func buildPrivateReport(ctx context.Context, offers []planner.PresentedAlternati
 	if err := planner.WriteStopNotices(&plain)(ctx, offers, notice); err != nil {
 		return nil, err
 	}
-	report, err := attachMaps(ctx, &plain, offers, 0, distances, access)
+	report, err := attachMaps(ctx, &plain, offers, 0, features, access)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

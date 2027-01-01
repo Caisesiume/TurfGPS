@@ -28,6 +28,7 @@ type visitRoad struct {
 	stale       *bool
 	barrierWay  *int64
 	unmarked    bool
+	withFacts   bool
 	mixed       bool
 	grouped     bool
 	walkReserve bool
@@ -76,19 +77,25 @@ func (road visitRoad) Crossings(_ context.Context, edges []planner.Edge) ([]plan
 }
 
 func (road visitRoad) ZonesInCorridor(context.Context, []corridor.Point, float64) ([]corridor.Zone, error) {
+	zones := []corridor.Zone{{ID: 7, Name: "VisitPark", Latitude: visitAt.Latitude, Longitude: visitAt.Longitude}}
 	if road.grouped {
-		return []corridor.Zone{
+		zones = []corridor.Zone{
 			{ID: 7, Name: "NearPark", Latitude: 57.00005, Longitude: visitAt.Longitude},
 			{ID: 8, Name: "MiddlePark", Latitude: 57.00010, Longitude: visitAt.Longitude},
 			{ID: 9, Name: "FarPark", Latitude: 57.00015, Longitude: visitAt.Longitude},
-		}, nil
-	}
-	zones := []corridor.Zone{{ID: 7, Name: "VisitPark", Latitude: visitAt.Latitude, Longitude: visitAt.Longitude}}
-	if road.mixed {
+		}
+	} else if road.mixed {
 		if road.walkReserve {
 			zones[0].Latitude = 57.00005
 		}
 		zones = append(zones, corridor.Zone{ID: 8, Name: "PublicPark", Latitude: clearVisitAt.Latitude, Longitude: clearVisitAt.Longitude})
+	}
+	if road.withFacts {
+		kind := int16(3)
+		zones[0].TakeoverPoints, zones[0].TypeID = 117, &kind
+		if road.mixed || road.grouped {
+			zones[1].PointsPerHour = 6
+		}
 	}
 	return zones, nil
 }
@@ -130,7 +137,11 @@ func (road visitRoad) visitCandidates(ctx context.Context, b planner.DetourBase)
 			}, nil
 		},
 		BasePrice: func(_ context.Context, z corridor.Zone, pos planner.StoppingPosition, _ planner.StoppingRoad, _ planner.AccessClass) (planner.Stop, error) {
-			return planner.Stop{Zone: z.ID, At: pos.At, Time: time.Minute}, nil
+			price := time.Minute
+			if road.withFacts && z.ID == 7 {
+				price += time.Nanosecond
+			}
+			return planner.Stop{Zone: z.ID, At: pos.At, Time: price}, nil
 		},
 	}
 	if road.grouped || road.mixed {
@@ -631,4 +642,19 @@ func TestPrivateGroupHTTP(t *testing.T) {
 	edit(withoutDistance, 4, `"action":"undo"`, 400)
 	read(edit(opt, 4, `"action":"undo"`, 200), 5, 0, 9)
 	edit(opt, 5, verify, 204)
+}
+
+func TestPrivateGroupFactsReplay(t *testing.T) {
+	const opt = editAccept + ", " + walkDistanceMedia + ", " + privateVisitsMedia + ", " + privateReviewMedia + ", " + factsAccept
+	const journey = `{"origin":{"latitude":57,"longitude":11},"destination":{"latitude":57,"longitude":11.004},"additional_time_seconds":180}`
+	h := visitHandler(t, visitRoad{zoneCopy: zoneCopy{held: true}, grouped: true, withFacts: true}, true, time.Minute)
+	start := privatePost(t, h, "/recommendations", opt, journey, 200, privateReviewMedia)
+	var result struct{ Review wireReview }
+	if err := json.Unmarshal([]byte(start), &result); err != nil {
+		t.Fatal(err)
+	}
+	token := result.Review.Token
+	body := fmt.Sprintf(`{"token":"%s","revision":0,"route":0,"action":"reject","zone":8}`, token)
+	remaining := privatePost(t, h, "/recommendations/review", opt, body, 200, privateReviewMedia)
+	checkPrivateReplay(t, "../../../web/src/testdata/private-group-facts.json", token, start, remaining)
 }

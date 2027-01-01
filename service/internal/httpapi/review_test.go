@@ -95,11 +95,11 @@ func TestUnsupportedReviewReturnsOriginalMap(t *testing.T) {
 		Locations: []planner.Point{a, b}, Legs: []planner.Leg{{Shape: []planner.Point{a, b}}},
 	}}}
 	var want, got bytes.Buffer
-	if err := mappedReport(&want, 0, false)(t.Context(), offers, "limit"); err != nil {
+	if err := mappedReport(&want, 0, mapFeatures{})(t.Context(), offers, "limit"); err != nil {
 		t.Fatal(err)
 	}
 	// A nil store catches any attempted allocation for unsupported routes.
-	if err := startReview(&got, 0, nil, planner.ReserveBound{}, false)(t.Context(), offers, "limit"); err != nil {
+	if err := startReview(&got, 0, nil, planner.ReserveBound{}, mapFeatures{})(t.Context(), offers, "limit"); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got.Bytes(), want.Bytes()) {

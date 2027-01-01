@@ -82,3 +82,14 @@ test('rejects selected IDs as removed, suggested or pending and checks the mappe
   expect(() => accept(walked({ return: [point, point] }))).toThrow()
   expect(() => accept(walked({ outbound_metres: 5, return_metres: 5 }))).toThrow()
 })
+
+test('facts belong only to priced map zones, never accepted or proposed reserves', () => {
+  const facts = { takeoverPoints: 0, pointsPerHour: 1 }
+  const withFacts = (id: number) => ({ ...accepted, routeInfo: [{ ...info, map: { ...map,
+    zones: map.zones.map(z => z.id === id ? { ...z, facts } : z) } }] })
+  expect(accept(withFacts(1))).toMatchObject(withFacts(1))
+  expect(() => accept(withFacts(2))).toThrow()
+  const pending = { ...reserve, zone: { ...zone(5), facts } }
+  const data = { ...accepted, review: { ...review, removed: 4, reserve: pending } }
+  expect(() => parseReviewEdit(JSON.stringify(data), map, 'reserve')).toThrow()
+})

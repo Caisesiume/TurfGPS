@@ -12,6 +12,7 @@ afterEach(() => {
 function Review({ road = '9223372036854775807' }: { road?: string }) {
   const shape = [11, 11.01, 11.02, 11.03, 11.04, 11.05, 11.06].map(longitude => ({ latitude: 57, longitude }))
   const zones = ['Pier', 'Oak'].map((name, i) => ({
+    facts: i === 0 ? { takeoverPoints: 88, pointsPerHour: 1, typeId: 8 } : undefined,
     id: 810 - i, name, ...shape[i + 1]!, stop: shape[i + 1]!,
   }))
   const way = { kind: 'way' as const, osm_type: 'w', osm_id: road, from: 0, to: 3 }
@@ -61,6 +62,9 @@ test('marked recommendations retain each verified notice through confirmation an
   expect(screen.queryByText('Use this route')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Review zones' }))
   for (const name of ['Zone 1, Pier', 'Zone 2, Oak']) {
+    const live = screen.getByText(/Zone [12] of 2/).closest('[aria-live="polite"]')!
+    expect(live.textContent?.includes('88 pts · 1 pts/h · Bridge')).toBe(name.includes('Pier'))
+    expect(screen.getByText(/This route includes private property/)).toBeTruthy()
     expect(screen.getByRole('button', { name }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByRole('button', { name: /Use this route|I confirm taking|Suggest another/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Keep zone' }))

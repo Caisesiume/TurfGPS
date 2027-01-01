@@ -11,7 +11,7 @@ export const apiBaseUrl: string = import.meta.env.VITE_API_BASE_URL
 const privateVisitMedia = 'application/vnd.turfgps.private-visits+json'
 export const recommendationHeaders = {
   'Content-Type': 'application/json',
-  Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json',
+  Accept: 'application/vnd.turfgps.review+json, application/vnd.turfgps.route+json, application/json, application/vnd.turfgps.walk-distance+json, application/vnd.turfgps.zone-facts+json',
 }
 
 export const reserveMedia = 'application/vnd.turfgps.reserve+json'

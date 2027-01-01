@@ -49,13 +49,13 @@ func (r *wireReserve) bindPrivateWalk(required bool) error {
 
 // Validate every mapped route before retaining any of them. Unsupported
 // alternatives keep their indices but cannot be selected for editing.
-func startReview(out *bytes.Buffer, placed int, store *reviewStore, bound planner.ReserveBound, distances bool) func(context.Context, []planner.PresentedAlternative, string) error {
+func startReview(out *bytes.Buffer, placed int, store *reviewStore, bound planner.ReserveBound, features mapFeatures) func(context.Context, []planner.PresentedAlternative, string) error {
 	return func(ctx context.Context, offers []planner.PresentedAlternative, notice string) error {
-		report, err := buildMappedReport(ctx, offers, notice, placed, distances)
+		report, err := buildMappedReport(ctx, offers, notice, placed, features)
 		if err != nil {
 			return err
 		}
-		state := reviewState{routes: make([]*planner.ZoneReview, len(offers)), notice: notice, placed: placed}
+		state := reviewState{routes: make([]*planner.ZoneReview, len(offers)), notice: notice, placed: placed, facts: features.facts}
 		meta := wireReview{Routes: make([]bool, len(offers))}
 		supported := false
 		for i, a := range offers {
@@ -95,10 +95,11 @@ func attachReview(ctx context.Context, store *reviewStore, state reviewState, me
 }
 
 type reviewRequest struct {
-	token, action               string
-	revision, route             int
-	zone                        int32
-	reserve, distances, private bool
+	token, action    string
+	revision, route  int
+	zone             int32
+	reserve, private bool
+	mapFeatures
 }
 
 func parseReview(data []byte) (reviewRequest, error) {
@@ -135,7 +136,7 @@ func (q reviewRequest) allowsPrivate(state reviewState, selected *planner.ZoneRe
 }
 
 func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewState, []byte, error) {
-	if q.route >= len(state.routes) || state.routes[q.route] == nil {
+	if q.facts != state.facts || q.route >= len(state.routes) || state.routes[q.route] == nil {
 		return reviewState{}, nil, planner.ErrReviewChange
 	}
 	selected := state.routes[q.route]
@@ -171,9 +172,9 @@ func (q reviewRequest) apply(ctx context.Context, state reviewState) (reviewStat
 	var report map[string]any
 	offers := []planner.PresentedAlternative{offer}
 	if private {
-		report, err = buildPrivateReport(ctx, offers, state.notice, q.distances)
+		report, err = buildPrivateReport(ctx, offers, state.notice, q.mapFeatures)
 	} else {
-		report, err = buildMappedReport(ctx, offers, state.notice, state.placed, q.distances)
+		report, err = buildMappedReport(ctx, offers, state.notice, state.placed, q.mapFeatures)
 	}
 	if err != nil {
 		return reviewState{}, nil, err
@@ -249,7 +250,7 @@ func reviewHandler(store *reviewStore, timeout time.Duration) http.HandlerFunc {
 		q, err := parseReview(data)
 		// Existing map clients validate the exact review key set.
 		q.private = acceptsPrivateReview(r.Header)
-		q.distances = explicitlyAccepts(r.Header, walkDistanceMedia)
+		q.mapFeatures = requestedMapFeatures(r.Header)
 		q.reserve = explicitlyAccepts(r.Header, "application/vnd.turfgps.reserve+json")
 		var body []byte
 		if err == nil && q.action == "verify" {

@@ -74,3 +74,83 @@ button:not(:disabled), select {
     max-height: none;
   }
 }
+
+.private-route {
+  container-type: size;
+}
+
+.private-route .private-review {
+  display: flex;
+  overflow: hidden;
+}
+
+.private-review > p {
+  max-height: 30%;
+  overflow-y: auto;
+}
+
+.scroll-cue {
+  display: none;
+}
+
+/* Keep the map stationary. Facts, warnings and visits share the space
+   above the sticky controls, including when text zoom wraps the labels. */
+@container (height < 50rem) {
+  .private-route .review-map {
+    flex: 1 0 auto;
+  }
+
+  /* Three map controls, their gap, divider and top inset. */
+  .private-route .review-map > :first-child {
+    min-height: calc(8.75rem + 16px);
+  }
+
+  .private-route .private-review {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-bottom: 6rem;
+    padding: 0 1rem max(.75rem, env(safe-area-inset-bottom));
+    gap: .5rem;
+  }
+
+  .private-review > p {
+    order: -2;
+    margin: 0;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .private-review .scroll-cue {
+    display: block;
+    float: right;
+    color: #475569;
+    font-size: .75rem;
+  }
+
+  .private-review > p:empty {
+    margin-bottom: -.5rem;
+  }
+
+  .private-review > div {
+    display: contents;
+  }
+
+  .private-review > div > section {
+    flex: none;
+    overflow: visible;
+  }
+
+  .private-review > div > [role=alert] {
+    order: -1;
+  }
+
+  .private-review > div > :last-child {
+    position: sticky;
+    bottom: 0;
+    box-shadow: 0 0 0 .5rem white, 0 2rem 0 2rem white;
+  }
+
+  .private-review > div > :last-child:not(button) {
+    background: white;
+  }
+}
