@@ -152,10 +152,6 @@ func sameParkingPosition(a planner.SourceSpan, x float64, b planner.SourceSpan, 
 	return a.WayID == b.WayID && a.Segment == b.Segment && a.A == b.A && a.B == b.B && x == y
 }
 
-func partitionParking(ctx context.Context, traces [][]planner.SourceSpan, lookup func(int, []planner.SourceSpan) ([]ParkingFootprint, error)) (ParkingPartition, error) {
-	return partitionParkingBranches(ctx, traces, nil, warnedSource{}, lookup)
-}
-
 func partitionParkingBranches(ctx context.Context, traces [][]planner.SourceSpan, branches []planner.SourceSpan, source warnedSource, lookup func(int, []planner.SourceSpan) ([]ParkingFootprint, error)) (ParkingPartition, error) {
 	var zero ParkingPartition
 	if err := ctx.Err(); err != nil {

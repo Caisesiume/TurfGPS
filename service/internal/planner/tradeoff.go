@@ -2,40 +2,9 @@ package planner
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"time"
 )
-
-// Beaten returns a curation rule for one user's zone values (FR-015,
-// #14). A rival must be at least as good on both measures and strictly
-// better on one. Exact ties and genuine tradeoffs stay in production order.
-// The rule is stateless and may ask for the same zone's value repeatedly.
-func Beaten(value ZoneValue) Removal {
-	return func(produced []Alternative, i int) (bool, error) {
-		candidate, err := tradeoff(produced[i], value)
-		if err != nil {
-			return false, err
-		}
-
-		for j, other := range produced {
-			if j == i {
-				continue
-			}
-
-			rival, err := tradeoff(other, value)
-			if err != nil {
-				return false, fmt.Errorf("comparing with alternative %d: %w", j, err)
-			}
-
-			if rival.beats(candidate) {
-				return true, nil
-			}
-		}
-
-		return false, nil
-	}
-}
 
 type tradeoffScore struct {
 	cost  time.Duration
@@ -44,16 +13,6 @@ type tradeoffScore struct {
 
 func (s tradeoffScore) beats(other tradeoffScore) bool {
 	return s.cost <= other.cost && s.worth >= other.worth && (s.cost < other.cost || s.worth > other.worth)
-}
-
-func tradeoff(a Alternative, value ZoneValue) (tradeoffScore, error) {
-	cost, err := a.AdditionalTime()
-	if err != nil {
-		return tradeoffScore{}, err
-	}
-
-	worth, err := checkedWorth(a, value)
-	return tradeoffScore{cost: cost, worth: worth}, err
 }
 
 func checkedWorth(a Alternative, value ZoneValue) (float64, error) {

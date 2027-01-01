@@ -16,7 +16,6 @@ func TestUncertainCandidateNeverCompetes(t *testing.T) {
 	t.Parallel()
 	type outcome struct {
 		offers  []PresentedAlternative
-		scores  []tradeoffScore
 		lookups []int32
 	}
 	run := func(extra bool) outcome {
@@ -62,27 +61,16 @@ func TestUncertainCandidateNeverCompetes(t *testing.T) {
 		err := p.PresentRecommendations(t.Context(), req, nil, evaluate, value, RecommendationView{
 			Show: func(_ context.Context, offers []PresentedAlternative, _ string) error {
 				result.offers = offers
-				for _, offer := range offers {
-					a := Alternative{Journey: offer.Journey, Base: offer.Base}
-					for _, s := range offer.Stops {
-						a.Stops = append(a.Stops, s.Stop)
-					}
-					score, err := tradeoff(a, value)
-					if err != nil {
-						return err
-					}
-					result.scores = append(result.scores, score)
-				}
 				return nil
 			}})
-		if err != nil || len(result.scores) == 0 || len(result.lookups) == 0 || extra && assessed != 3 {
-			t.Fatalf("incomplete comparison: %v, %d scores, %d assessed", err, len(result.scores), assessed)
+		if err != nil || len(result.offers) == 0 || len(result.lookups) == 0 || extra && assessed != 3 {
+			t.Fatalf("incomplete comparison: %v, %d offers, %d assessed", err, len(result.offers), assessed)
 		}
 		return result
 	}
 	a, b := run(false), run(true)
 	if !reflect.DeepEqual(a, b) {
-		t.Fatalf("offers, order, cost or value changed: %v vs %v", a.scores, b.scores)
+		t.Fatalf("offers, whole costs or value lookups changed: %v vs %v", a, b)
 	}
 }
 

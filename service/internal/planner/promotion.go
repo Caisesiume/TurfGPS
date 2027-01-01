@@ -18,7 +18,6 @@ func WithPromotionCap(count int, origin string) Option {
 			return errors.New("promotion requires a positive cap and documented origin")
 		}
 		p.promotionCap = count
-		p.promotionOrigin = strings.TrimSpace(origin)
 		return nil
 	}
 }

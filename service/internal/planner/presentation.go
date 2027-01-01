@@ -122,10 +122,6 @@ func (p *Planner) PresentRecommendations(ctx context.Context, req Request, choos
 
 // Only surviving visits need copy. Even the same zone on another road
 // can have a different approach. Prepare every notice before calling Show.
-func (view RecommendationView) showOffers(ctx context.Context, result []Alternative, notice string, roads ...Promotion) error {
-	return view.showWithReview(ctx, result, notice, roads, nil, timeBudget{}, nil)
-}
-
 func (view RecommendationView) showWithReview(ctx context.Context, result []Alternative, notice string, roads []Promotion, pools []reviewPool, budget timeBudget, value ZoneValue) error {
 	presented := make([]PresentedAlternative, len(result))
 	var review *reviewIndex

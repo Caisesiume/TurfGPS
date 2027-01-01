@@ -11,6 +11,10 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/corridor"
 )
 
+func NewZoneReview(a PresentedAlternative) *ZoneReview {
+	return NewZoneReviewWithBound(a, ReserveBound{})
+}
+
 // Two equal legs. Only two of the four early visits fit their share.
 // The remaining visits are independent, priced alternatives to the second.
 func zoneReviewOffer(t *testing.T) (PresentedAlternative, *changedPublication) {

@@ -1,6 +1,7 @@
 package accessstore
 
 import (
+	"context"
 	"errors"
 	"math"
 	"slices"
@@ -8,6 +9,10 @@ import (
 
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
+
+func partitionParking(ctx context.Context, traces [][]planner.SourceSpan, lookup func(int, []planner.SourceSpan) ([]ParkingFootprint, error)) (ParkingPartition, error) {
+	return partitionParkingBranches(ctx, traces, nil, warnedSource{}, lookup)
+}
 
 func TestParkingPartition(t *testing.T) {
 	f := planner.SourceSpan{WayID: 7, A: 1, B: 2, To: 1, GateB: true}

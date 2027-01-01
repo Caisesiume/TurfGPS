@@ -247,13 +247,6 @@ func (g warnedParkingGraph) validComparison(base warnedTraversal) bool {
 		g.followsTurns([]warnedTraversal{base}) && withinWarnedBound(base, []warnedTraversal{base})
 }
 
-func (g warnedParkingGraph) parkingSeeds(base warnedTraversal) []parkingTurnState {
-	if !g.validComparison(base) {
-		return nil
-	}
-	return g.comparisonSeeds(base, nil)
-}
-
 // Only validated comparison histories can start a parking turn. Any clear
 // arrival, even with a different history or direction, defeats "only across".
 func (g warnedParkingGraph) comparisonSeeds(base warnedTraversal, stops []warnedProofStop) []parkingTurnState {

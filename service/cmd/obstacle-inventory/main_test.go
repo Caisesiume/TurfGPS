@@ -102,7 +102,7 @@ func TestExtract(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := inventory(bytes.NewReader(data), &out, 100000, ""); err != nil {
+	if err := newScan(&out, 100000).run(bytes.NewReader(data), ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, part := range []string{`"way","id":"44500665"`, `"bridge":`, fmt.Sprintf(`"pbf_sha256":"%x"`, sha256.Sum256(data))} {
@@ -111,10 +111,10 @@ func TestExtract(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if err := inventory(bytes.NewReader(data), &out, 1, ""); err == nil || out.Len() != 0 {
+	if err := newScan(&out, 1).run(bytes.NewReader(data), ""); err == nil || out.Len() != 0 {
 		t.Fatal("expected dependency limit before output")
 	}
-	if err := inventory(bytes.NewReader(data[:len(data)-1]), &out, 100000, ""); err == nil {
+	if err := newScan(&out, 100000).run(bytes.NewReader(data[:len(data)-1]), ""); err == nil {
 		t.Fatal("accepted truncated input")
 	}
 }

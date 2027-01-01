@@ -175,10 +175,6 @@ func newScan(w io.Writer, limit int) *scan {
 
 // Re-read instead of retaining the extract or assuming nodes precede ways.
 // Only the emit pass writes objects. The digest trailer commits to all reads.
-func inventory(f io.ReadSeeker, w io.Writer, limit int, expected string) error {
-	return newScan(w, limit).run(f, expected)
-}
-
 func (s *scan) run(f io.ReadSeeker, expected string) error {
 	var digest string
 	last := emit
