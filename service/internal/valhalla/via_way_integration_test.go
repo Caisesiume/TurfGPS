@@ -144,7 +144,7 @@ func decodeHistorySource(data []byte) (*historyFixture, string, error) {
 	return f, digest, nil
 }
 
-func checkedHistorySource(t *testing.T, path string) (map[int64]osmpbf.Way, map[int64]planner.Point, string) {
+func checkedHistorySource(t *testing.T, path string) (*historyFixture, string) {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -154,12 +154,13 @@ func checkedHistorySource(t *testing.T, path string) (map[int64]osmpbf.Way, map[
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f.ways, f.points, digest
+	return f, digest
 }
 
 func readHistoryFixture(t *testing.T) map[int64]planner.Point {
 	t.Helper()
-	_, points, _ := checkedHistorySource(t, historyPath)
+	f, _ := checkedHistorySource(t, historyPath)
+	points := f.points
 	offsets := make(map[int64]planner.Point, len(points))
 	for id, p := range points {
 		offsets[id-historyBase] = p
@@ -168,7 +169,8 @@ func readHistoryFixture(t *testing.T) map[int64]planner.Point {
 }
 
 func TestViaWayHistoryFixture(t *testing.T) {
-	ways, points, digest := checkedHistorySource(t, historyPath)
+	f, digest := checkedHistorySource(t, historyPath)
+	ways, points := f.ways, f.points
 	if len(ways) != 7 || ways[historyBase+13].ID != historyBase+13 || !maps.Equal(points, historyCoordinates) || digest != historySHA256 {
 		t.Fatal("wrong history source identities or digest")
 	}

@@ -77,12 +77,10 @@ func TestParkingTileVersion(t *testing.T) {
 	}
 }
 
-// The isolated source fixes every permitted successor except the one
-// explicitly forbidden by relation 21. Exercise all eleven transitions.
-// The two via-way histories are assigned from each original approach,
-// never by stitching a departure from node 4 to a previous arrival.
+// Exercise all eleven pinned transitions with continuous engine routes.
 func TestViaWayEngineWitnesses(t *testing.T) {
-	ways, points, extract := checkedHistorySource(t, requiredEnv(t, "TURFGPS_TEST_ACT_FILE"))
+	source, extract := checkedHistorySource(t, requiredEnv(t, "TURFGPS_TEST_ACT_FILE"))
+	ways, points := source.ways, source.points
 	engine, err := New(engineUnderTest(t), 30*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -119,13 +117,9 @@ func TestViaWayEngineWitnesses(t *testing.T) {
 		if err != nil || len(path) < 2 || path[0].From != start || path[len(path)-1].To != end {
 			t.Fatalf("unbound drive %v: %+v, %v", ends, route.Edges, err)
 		}
-		var walk []parkingexport.State
-		for _, segment := range path {
-			history := 1
-			if path[0].Way == historyBase+11 && segment.Way == historyBase+13 {
-				history = 2
-			}
-			walk = append(walk, parkingexport.State{Way: segment.Way, Segment: segment.Index, From: segment.From, To: segment.To, Hi: 1, History: history})
+		walk, err := viaWayWalk(ways, source.restriction, path)
+		if err != nil {
+			t.Fatalf("route %v: %v", ends, err)
 		}
 		paths = append(paths, walk)
 	}
