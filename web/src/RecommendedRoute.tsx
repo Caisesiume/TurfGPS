@@ -212,6 +212,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
   const visitList = useRef<HTMLOListElement>(null)
   const details = useRef<HTMLElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const reserveActions = useRef<HTMLDivElement>(null)
   const review = useRef<HTMLButtonElement>(null)
   const notice = useRef<{ first: number; scrollTop: number } | undefined>(undefined)
   const moveFocus = useRef(false)
@@ -235,9 +236,21 @@ function SelectedRoute({ session, geometry, info, editor }: {
     else if (row) panel.scrollTop -= Math.max(0, title.getBoundingClientRect().bottom - row.getBoundingClientRect().top)
   }
 
+  function revealReserveActions() {
+    const row = reserveActions.current
+    const button = document.activeElement
+    const panel = details.current
+    if (!row || !panel || !(button instanceof HTMLElement) || !row.contains(button)) return
+    // Include the zone label unless wrapping leaves room only for the focused action.
+    const target = row.offsetHeight <= panel.clientHeight ? row : button
+    target.scrollIntoView?.({ block: 'nearest' })
+  }
+
   function showZoneForKeyboard(event: React.FocusEvent<HTMLDivElement>) {
+    if (!event.target.matches(':focus-visible')) return
+    if (reserveActions.current) return revealReserveActions()
     // Tab can scroll the zone name away before the action row becomes sticky.
-    if (details.current && event.target.matches(':focus-visible')) details.current.scrollTop = 0
+    if (details.current) details.current.scrollTop = 0
   }
 
   function openDetails(first?: number) {
@@ -265,6 +278,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
       const footer = review.current?.parentElement
       const row = panel?.querySelector<HTMLElement>('[data-notice]:focus')
       if (panel && row && footer) revealNotice(panel, row, footer)
+      revealReserveActions()
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
@@ -299,7 +313,11 @@ function SelectedRoute({ session, geometry, info, editor }: {
       moveFocus.current = true
     }
     if (panel && (active !== undefined || pending || error)) panel.scrollTop = 0
-    if (!moveFocus.current) return
+    if (!moveFocus.current) {
+      // Previous can retain keyboard focus across a change of zone.
+      if (document.activeElement?.matches(':focus-visible')) revealReserveActions()
+      return
+    }
     moveFocus.current = false
     if (active !== undefined) {
       heading.current?.focus({ preventScroll: true })
@@ -466,7 +484,9 @@ function SelectedRoute({ session, geometry, info, editor }: {
             )
           })}
         </div>}
-        {editor?.sheet ?? <section ref={details} aria-label="Route details" className="relative max-h-[39dvh] shrink-0 scroll-pb-16 space-y-2 overflow-y-auto bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]">
+        {editor?.sheet ?? <section ref={details} aria-label="Route details"
+          className={'relative max-h-[39dvh] shrink-0 space-y-2 overflow-y-auto bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]' +
+            (range && selected && editable ? '' : ' scroll-pb-16')}>
           <div className="flex items-center justify-between gap-3" aria-live="polite">
             {selected && active !== undefined ? (
               <div className="min-w-0">
@@ -542,9 +562,13 @@ function SelectedRoute({ session, geometry, info, editor }: {
             </>
           )}
           {active !== undefined && selected && editable && (
-            // With a reserve time range, pinned touch controls can cover Undo and the stopping notice.
-            <div onFocus={showZoneForKeyboard} className={navigation + ' items-stretch gap-2 text-sm' +
-              (range ? '' : ' [@media(min-height:40rem)]:sticky')}>
+            // Keep the zone with the actions without overlaying Undo or stopping notices.
+            <div onFocus={showZoneForKeyboard} ref={range ? reserveActions : undefined}
+              role={range ? 'group' : undefined} aria-labelledby={range ? zoneId : undefined}
+              className={'items-stretch gap-2 text-sm ' + (range
+                ? 'flex flex-wrap py-1 wrap-anywhere'
+                : navigation + ' [@media(min-height:40rem)]:sticky')}>
+              {range && <span id={zoneId} className="w-full font-semibold">Zone {active + 1} · {selected.name}</span>}
               <button type="button" aria-label="Previous" className={secondary + ' disabled:opacity-40'}
                 disabled={!!pending || active === 0} onClick={() => stepTo(active - 1)}>
                 <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
