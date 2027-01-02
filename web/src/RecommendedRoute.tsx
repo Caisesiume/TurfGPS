@@ -622,7 +622,7 @@ function RouteSession({ report: initial, onEdit, editor }: Props) {
               </span>
             )}
             <span className="flex items-center gap-1.5">
-              <span aria-hidden="true" className="grid size-5 place-items-center rounded-full bg-[#007664] text-xs font-bold text-white">1</span>
+              <span aria-hidden="true" className="grid size-5 min-h-[1.25em] min-w-[1.25em] place-items-center leading-none rounded-full bg-[#007664] text-xs font-bold text-white">1</span>
               Zone
             </span>
           </div>
