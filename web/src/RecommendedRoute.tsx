@@ -134,7 +134,7 @@ function RouteChooser({ report, route, disabled, onChoose }: {
 
 type Session = ReturnType<typeof useZoneReview>
 
-function reviewMessage({ report, route, pending, active, skipped, undidReserve }: Session) {
+function reviewMessage({ report, route, pending, active, kept, skipped, undidReserve }: Session) {
   if (pending === 'verify') return 'Checking review…'
   if (pending === 'undo') return 'Undoing change…'
   if (pending === 'accept') return 'Checking reserve…'
@@ -149,11 +149,14 @@ function reviewMessage({ report, route, pending, active, skipped, undidReserve }
   if (!review.suggested) return 'Zone removed. No replacement fits. Zones with uncertain timing are unavailable.'
   const info = report.routeInfo![route]!
   const zones = info.map!.zones
-  if (info.map!.private_access) return 'Suggested replacement · ' + zones.find(zone => zone.id === review.suggested)!.name
+  const name = zones.find(zone => zone.id === review.suggested)!.name
+  const accepted = kept.has(review.suggested)
+  const status = accepted ? 'Replacement kept' : 'Suggested replacement'
+  if (info.map!.private_access) return status + ' · ' + name
   if (active !== undefined && zones[active]!.id === review.suggested) {
-    return info.additionalTimeRangeSeconds ? 'Suggested replacement' : 'Suggested replacement · Route extra time ' + addedTime(info.additionalTimeSeconds)
+    return info.additionalTimeRangeSeconds ? status : status + ' · Route extra time ' + addedTime(info.additionalTimeSeconds)
   }
-  return 'Suggested zone · ' + zones.find(zone => zone.id === review.suggested)!.name
+  return (accepted ? status : 'Suggested zone') + ' · ' + name
 }
 
 function ReviewUpdate({ session }: { session: Session }) {

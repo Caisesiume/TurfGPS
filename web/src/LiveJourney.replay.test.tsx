@@ -24,18 +24,25 @@ const pier = { id: 82, name: 'Pier', stop: point(11.01) }
 const oak = { id: 14, name: 'Oak', stop: point(11.03) }
 const hill = { id: 35, name: 'Hill', stop: point(11.035) }
 
-function proposal(revision = 0) {
+function proposal(revision = 0, compare = false) {
   const changed = revision === 1
   const zones = [pier, changed ? hill : oak]
   const map = {
     legs: [{ shape: [origin, pier.stop, first] }, { shape: [first, oak.stop, hill.stop, second] }, { shape: [second, origin] }],
     zones: zones.map(zone => ({ ...zone, ...zone.stop })),
   }
+  const visits = zones.map(zone => ({ zone: zone.id, notices: [zone.name + ' parking unverified.'] }))
+  const info = { map, stretch: false, zoneDataStale: false, additionalTimeSeconds: changed ? '160' : '120' }
+  const routeInfo = [info]
+  const routes = [visits]
+  if (compare) {
+    routes.unshift(visits.slice(0, 1))
+    routeInfo.unshift({ ...info, additionalTimeSeconds: '60', map: { ...map, zones: map.zones.slice(0, 1) } })
+  }
   return Response.json({
-    routes: [zones.map(zone => ({ zone: zone.id, notices: [zone.name + ' parking unverified.'] }))],
+    routes, routeInfo,
     candidateLimitNotice: '',
-    routeInfo: [{ map, stretch: false, zoneDataStale: false, additionalTimeSeconds: changed ? '160' : '120' }],
-    review: { token, revision, routes: [true], removed: changed ? oak.id : 0, suggested: changed ? hill.id : 0, canUndo: changed },
+    review: { token, revision, routes: routes.map(() => true), removed: changed ? oak.id : 0, suggested: changed ? hill.id : 0, canUndo: changed },
   })
 }
 
@@ -90,8 +97,15 @@ test.each(['confirm', 'undo', 'skip', 'walk'])('private reserve from the Go hand
   }
   post.mockResolvedValueOnce(new Response(null, { status: 204, headers: { 'Content-Type': media } }))
   click(plan)
-  fireEvent.click(await screen.findByRole('button', { name: /Suggest another.*PublicPark/ }))
+  await screen.findByRole('button', { name: /Suggest another.*PublicPark/ })
+  expectPins('PublicPark')
+  screen.getByText('Extra time · +1 min')
+  click(/Suggest another.*PublicPark/)
   await screen.findByRole('group', { name: 'Optional reserve VisitPark' })
+  expectPins()
+  screen.getByText('Extra time · 0 min')
+  screen.getByText(/Widens the route time range by up to \+1 min 30 s/)
+  expect(request(post, 1, '/recommendations/review')).toEqual({ token, revision: 0, route: 0, action: 'reject', zone: 8 })
   expect(screen.getAllByText('Requires private road')).toHaveLength(1)
   expect((button('Use this route') as HTMLButtonElement).disabled).toBe(true)
   expect(screen.queryByRole('button', { name: /I confirm/ })).toBeNull()
@@ -100,21 +114,33 @@ test.each(['confirm', 'undo', 'skip', 'walk'])('private reserve from the Go hand
     click('Skip')
     await screen.findByText(/Reserve skipped/)
   } else {
-    click('Accept reserve VisitPark')
+    const accept = button('Accept reserve VisitPark')
+    fireEvent.click(accept)
+    fireEvent.click(accept)
     await screen.findByText('Reserve accepted.')
+    expectPins('VisitPark')
+    expect(screen.queryByRole('group', { name: 'Optional reserve VisitPark' })).toBeNull()
     screen.getByText('0 min to +1 min 30 s')
     expect(request(post, 2, '/recommendations/review')).toEqual({ token, revision: 1, route: 0, action: 'accept', zone: 7 })
     if (decision === 'undo') {
       click(/Undo/)
       await screen.findByText('Reserve removed.')
+      expect(request(post, 3, '/recommendations/review')).toEqual({ token, revision: 2, route: 0, action: 'undo' })
+      expectPins()
+      screen.getByText('Extra time · 0 min')
+      expect(screen.queryByText(/VisitPark|PublicPark|Uncertain coordinates|upper bound|Requires private road/)).toBeNull()
     }
   }
   if (keep) keepZones(1)
   click('Use this route')
   click(/I confirm taking/)
+  click(/I confirm taking/)
   await screen.findByText('Route confirmed')
+  expectPins(...(keep ? ['VisitPark'] : []))
+  expect(screen.queryByRole('button', { name: /Undo|Suggest another|Accept reserve|I confirm/ })).toBeNull()
   screen.getByLabelText('Private stretch 1')
   const revision = decision === 'skip' ? 1 : keep ? 2 : 3
+  expect(post).toHaveBeenCalledTimes(revision + 2)
   expect(request(post, revision + 1, '/recommendations/review')).toEqual({ token, revision, route: 0, action: 'verify' })
   expect(screen.queryAllByText('Requires private road')).toHaveLength(keep ? 1 : 0)
   if (keep) {
@@ -354,31 +380,66 @@ async function reviewSecondZone() {
   screen.getByText('Zone 2 of 2 · Stop 2 of 2')
 }
 
-test('round trip preserves waypoint and zone order through replacement, undo and return to the planner', async () => {
-  const post = setup().mockResolvedValueOnce(proposal())
+function expectPins(...names: string[]) {
+  const pins = screen.queryAllByRole('button', { name: /^Zone \d+,/ })
+  expect(pins.map(pin => pin.getAttribute('aria-label'))).toEqual(names.map((name, i) => 'Zone ' + (i + 1) + ', ' + name))
+}
+
+test('round trip keeps the selected alternative through replacement, Keep, Undo and return to the planner', async () => {
+  const post = setup().mockResolvedValueOnce(proposal(0, true))
     .mockResolvedValueOnce(proposal(1)).mockResolvedValueOnce(proposal(2))
-  await reviewSecondZone()
+  click(plan)
+  await screen.findByRole('heading', { name: '1 zone' })
+  keepZones(1)
+  screen.getByText('1 of 1 kept · 0 to review')
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog', { hidden: true })
+  dialog.showModal ??= () => { dialog.open = true }
+  dialog.close ??= () => { dialog.open = false }
+  click('Choose a route')
+  click(/^Route 2/)
+  expectPins('Pier', 'Oak')
+  screen.getByText('+2 min')
+  screen.getByText('0 of 2 kept · 2 to review')
+  click('Review zones')
+  click('Keep zone')
+  screen.getByRole('heading', { name: 'Oak' })
   expect(request(post, 0, '/recommendations')).toMatchObject({
     origin, intermediates: [first, second], destination: origin, additional_time_seconds: 180,
   })
   click('Suggest another')
+  click('Suggest another')
   await screen.findByRole('heading', { name: 'Hill' })
+  expectPins('Pier', 'Hill')
   screen.getByText('0 of 2 kept · 2 to review')
-  expect(request(post, 1, '/recommendations/review')).toEqual({ token, revision: 0, route: 0, action: 'reject', zone: oak.id })
+  expect(request(post, 1, '/recommendations/review')).toEqual({ token, revision: 0, route: 1, action: 'reject', zone: oak.id })
   screen.getByText('Hill parking unverified.')
   screen.getByText(/Suggested replacement.*2 min 40 s/)
   click('Previous')
   screen.getByRole('heading', { name: 'Pier' })
   click('Keep zone')
   screen.getByRole('heading', { name: 'Hill' })
+  click('Keep zone')
+  screen.getByText('2 of 2 kept · 0 to review')
+  screen.getByText('+2 min 40 s')
+  screen.getByText('Replacement kept · Hill')
+  expect(screen.queryByText(/Suggested zone|Suggested replacement|Oak parking/)).toBeNull()
+  expect(post).toHaveBeenCalledTimes(2)
+  click('Undo')
   click('Undo')
   await screen.findByRole('heading', { name: 'Oak' })
+  screen.getByText('0 of 2 kept · 2 to review')
   expect(request(post, 2, '/recommendations/review')).toEqual({ token, revision: 1, route: 0, action: 'undo' })
   screen.getByText('Oak parking unverified.')
   expect(screen.queryByText('Hill parking unverified.')).toBeNull()
   click('Keep zone')
   screen.getByRole('heading', { name: '2 zones' })
-  expect(screen.queryByText('Route confirmed')).toBeNull()
+  keepZones(1)
+  expectPins('Pier', 'Oak')
+  screen.getByText('2 of 2 kept · 0 to review')
+  screen.getByText('+2 min')
+  screen.getByText('Pier parking unverified.')
+  screen.getByText('Oak parking unverified.')
+  expect(screen.queryByText(/Hill|Undo|Route confirmed/)).toBeNull()
   expect(post).toHaveBeenCalledTimes(3)
   click('Back to edit')
   expect(document.activeElement).toBe(button(plan))
