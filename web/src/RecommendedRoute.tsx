@@ -190,6 +190,27 @@ function revealNotice(panel: HTMLElement, row: HTMLElement, footer: HTMLElement)
   else if (rect.bottom > bottom) panel.scrollTop += rect.bottom - bottom
 }
 
+// Sticky navigation can be visible inside details but clipped by the short-screen
+// wrapper or the route itself. Adjust those from the inside out without moving
+// the selected zone or undoing the reserve panel's own scroll position.
+function revealKeyboardFocus(panel: HTMLElement | null) {
+  const target = document.activeElement
+  if (!(target instanceof HTMLElement) || !panel?.contains(target) || !target.matches(':focus-visible')) return
+  const wrapper = panel.closest<HTMLElement>('.zone-details')
+  const route = panel.closest<HTMLElement>('.route-review')
+  if (wrapper) revealIn(wrapper, target)
+  if (route) revealIn(route, target)
+}
+
+function revealIn(viewport: HTMLElement, target: HTMLElement) {
+  const bounds = viewport.getBoundingClientRect()
+  const rect = target.getBoundingClientRect()
+  if (!rect.height || rect.height > bounds.height) return
+  const margin = Math.min(4, (bounds.height - rect.height) / 2)
+  if (rect.top < bounds.top + margin) viewport.scrollTop += rect.top - bounds.top - margin
+  else if (rect.bottom > bounds.bottom - margin) viewport.scrollTop += rect.bottom - bounds.bottom + margin
+}
+
 function revealPrivatePanel(panel: HTMLElement) {
   panel.scrollTop = 0
   // On very short screens the map and minimum review height exceed the viewport.
@@ -279,6 +300,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
       const row = panel?.querySelector<HTMLElement>('[data-notice]:focus')
       if (panel && row && footer) revealNotice(panel, row, footer)
       revealReserveActions()
+      revealKeyboardFocus(privatePanel.current ?? panel)
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
@@ -301,6 +323,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
         panel.scrollTop = 0
         if (privatePanel.current) revealPrivatePanel(privatePanel.current)
       }
+      revealKeyboardFocus(privatePanel.current)
       moveFocus.current = false
       lastRevision.current = revision
       lastSkipped.current = session.skipped
@@ -316,6 +339,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
     if (!moveFocus.current) {
       // Previous can retain keyboard focus across a change of zone.
       if (document.activeElement?.matches(':focus-visible')) revealReserveActions()
+      revealKeyboardFocus(panel)
       return
     }
     moveFocus.current = false
@@ -426,6 +450,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
           else openDetails(index)
         }} />
         <div ref={privatePanel} className="review-panel private-review mx-auto min-h-0 w-full max-w-xl basis-[50dvh] flex-col"
+          onFocus={() => revealKeyboardFocus(privatePanel.current)}
           onFocusCapture={event => {
             // Restore the estimate without scrolling the focused action out of reach.
             if (details.current && event.target.closest('[role=group][aria-describedby], [data-use-route]')) details.current.scrollTop = 0
@@ -484,7 +509,7 @@ function SelectedRoute({ session, geometry, info, editor }: {
             )
           })}
         </div>}
-        {editor?.sheet ?? <section ref={details} aria-label="Route details"
+        {editor?.sheet ?? <section ref={details} aria-label="Route details" onFocus={() => revealKeyboardFocus(details.current)}
           className={'relative max-h-[39dvh] shrink-0 space-y-2 overflow-y-auto bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_22px_#10233a09]' +
             (range && selected && editable ? '' : ' scroll-pb-16')}>
           <div className="flex items-center justify-between gap-3" aria-live="polite">

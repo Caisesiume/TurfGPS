@@ -91,6 +91,33 @@ function keyboardFocus(button: HTMLElement) {
   }
 }
 
+test('initial keyboard review reveals cropped actions without scrolling the zone away', () => {
+  network()
+  render(view(report([pier, oak])))
+  const route = screen.getByRole('region', { name: 'Route with zones' })
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  route.getBoundingClientRect = () => new DOMRect(0, 0, 360, 740)
+  click('Review zones')
+  const suggest = screen.getByRole('button', { name: 'Suggest another' })
+  suggest.getBoundingClientRect = () => new DOMRect(136, 736 - route.scrollTop, 88, 96)
+  panel.scrollTop = 90
+  keyboardFocus(suggest)
+  expectPinnedNavigation(suggest, 'Pier')
+  expect(suggest.getBoundingClientRect().bottom).toBeLessThanOrEqual(736)
+  // Landscape can clip the same sticky action inside a shorter scroll area.
+  const wrapper = panel.parentElement!
+  const offset = route.scrollTop
+  route.getBoundingClientRect = () => new DOMRect(0, 0, 568, 320)
+  wrapper.getBoundingClientRect = () => new DOMRect(24, 112, 544, 152)
+  suggest.getBoundingClientRect = () => new DOMRect(160, 176 - wrapper.scrollTop, 199, 96)
+  const matches = vi.spyOn(suggest, 'matches').mockReturnValue(true)
+  fireEvent.resize(window)
+  matches.mockRestore()
+  expect(suggest.getBoundingClientRect().bottom).toBeLessThanOrEqual(260)
+  expect(route.scrollTop).toBe(offset)
+  expectPinnedNavigation(suggest, 'Pier')
+})
+
 test('Keep moves focus to each new zone so repeated Enter cannot keep it too', () => {
   network()
   render(view(report([pier, oak, hill, lake])))
