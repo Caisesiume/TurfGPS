@@ -387,6 +387,14 @@ test('the stretch explanation does not present a database ID as a zone number', 
   expect(details.textContent).not.toContain('439')
 })
 
+test('the decorative zone number scales with text even when the map key fixes spacing', () => {
+  review()
+  const key = within(screen.getByRole('group', { name: 'Map key' }))
+  const number = within(key.getByText('Zone')).getByText('1')
+  expect(number.getAttribute('aria-hidden')).toBe('true')
+  expect([...number.classList]).toEqual(expect.arrayContaining(['min-w-[1.25em]', 'min-h-[1.25em]', 'leading-none']))
+})
+
 test('shows a matching walk key only on the alternative with a visible walk', () => {
   review(undefined, undefined, true)
   const key = () => within(screen.getByRole('group', { name: 'Map key' }))
