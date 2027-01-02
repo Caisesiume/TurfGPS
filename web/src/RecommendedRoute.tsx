@@ -542,7 +542,9 @@ function SelectedRoute({ session, geometry, info, editor }: {
             </>
           )}
           {active !== undefined && selected && editable && (
-            <div onFocus={showZoneForKeyboard} className={navigation + ' [@media(min-height:40rem)]:sticky items-stretch gap-2 text-sm'}>
+            // With a reserve time range, pinned touch controls can cover Undo and the stopping notice.
+            <div onFocus={showZoneForKeyboard} className={navigation + ' items-stretch gap-2 text-sm' +
+              (range ? '' : ' [@media(min-height:40rem)]:sticky')}>
               <button type="button" aria-label="Previous" className={secondary + ' disabled:opacity-40'}
                 disabled={!!pending || active === 0} onClick={() => stepTo(active - 1)}>
                 <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">

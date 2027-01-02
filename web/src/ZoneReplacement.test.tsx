@@ -47,12 +47,12 @@ function network() {
   return post
 }
 
-function checkRequest(post: ReturnType<typeof network>, index: number, body?: object) {
+function checkRequest(post: ReturnType<typeof network>, index: number, body?: object, reserveUndo = false) {
   const [url, init] = post.mock.calls[index]!
   expect(url).toBe(apiBaseUrl + '/recommendations' + (body ? '/review' : ''))
   expect(init.method).toBe('POST')
   const headers = new Headers(init.headers)
-  const optIn = body && 'action' in body && body.action !== 'undo'
+  const optIn = body && 'action' in body && (body.action !== 'undo' || reserveUndo)
   expect(headers.get('accept')).toBe(accept + (optIn ? ', application/vnd.turfgps.reserve+json' : ''))
   expect(headers.get('content-type')).toBe('application/json')
   if (body) expect(JSON.parse(String(init.body))).toEqual({ token, ...body })
@@ -515,6 +515,34 @@ test.each([
   } finally {
     bounds.mockRestore()
   }
+})
+
+test('accepted reserve leaves Undo and warnings above the scrolling touch actions, with keyboard pinning', async () => {
+  const post = network().mockResolvedValueOnce(Response.json(offer()))
+    .mockResolvedValueOnce(Response.json(accepted()))
+    .mockResolvedValueOnce(Response.json(report([lake], 3)))
+  render(view(report([pier, lake])))
+  click('Review zones')
+  click('Suggest another')
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept reserve Oak' }))
+  await screen.findByText('Reserve accepted.')
+  screen.getByText(/Uncertain coordinates/)
+  screen.getByText(uncertainty)
+  screen.getByText(limit)
+  const undo = screen.getByRole('button', { name: 'Undo' })
+  const keep = screen.getByRole('button', { name: 'Keep zone' })
+  // At 360 × 740 the height-based sticky row put Keep over Undo. jsdom has no hit testing.
+  const pinning = [...keep.parentElement!.classList].filter(name => name.endsWith('sticky'))
+  expect(pinning).toEqual(['has-[:focus-visible]:sticky'])
+  screen.getByRole('region', { name: 'Route details' }).scrollTop = 95
+  keyboardFocus(keep)
+  expectPinnedNavigation(keep, 'Oak')
+  keyboardFocus(undo)
+  fireEvent.click(undo)
+  await screen.findByText('Reserve removed.')
+  pins('Lake')
+  checkRequest(post, 2, { revision: 2, route: 0, action: 'undo' }, true)
+  expect(post).toHaveBeenCalledTimes(3)
 })
 
 test('only explicit consent adds the reserve, widens time and allows undo to the dropped route', async () => {
