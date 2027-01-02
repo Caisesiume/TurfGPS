@@ -731,6 +731,27 @@ jobs:
           wc -l "$RUNNER_TEMP/extract.opl"
           echo "TURFGPS_TEST_EXTRACT_OPL=$RUNNER_TEMP/extract.opl" >> "$GITHUB_ENV"
 
+      # This newer OSM snapshot has a real via-way restriction. Keep its
+      # tiles separate from the service, database and synthetic controls.
+      - name: Valhalla — check Vörtgatan turn history
+        if: steps.scope.outputs.routing == 'true'
+        run: |
+          src=service/internal/valhalla/testdata/vortgatan/turn.osm
+          echo "404f22808173e06b3983bfc7a2bff2ee4df859bbf78fa035d381595e789da38f  $src" | sha256sum -c -
+          data="$(mktemp -d "$RUNNER_TEMP/vortgatan.XXXXXXXX")"
+          osmium cat "$src" -o "$data/turn.osm.pbf"
+          osmium check-refs -r "$data/turn.osm.pbf"
+          sha="$(sha256sum "$data/turn.osm.pbf" | cut -d' ' -f1)"
+          stamp="$(python3 -c 'import sys; print(int(sys.argv[1][:16], 16))' "$sha")"
+          docker run --rm --network none -v "$data:/data" -e STAMP="$stamp" "$VALHALLA_IMAGE" sh -ec '
+            valhalla_build_config --mjolnir-tile-dir /data/tiles --mjolnir-tile-extract "" \
+              --mjolnir-traffic-extract "" --mjolnir-keep-osm-node-ids true \
+              --mjolnir-dataset-id "$STAMP" > /data/valhalla.json
+            valhalla_build_tiles -c /data/valhalla.json /data/turn.osm.pbf'
+          echo "$sha  $data/turn.osm.pbf" | sha256sum -c -
+          docker run --rm --network none --read-only -v "$data:/data:ro" \
+            turn-probe /data/valhalla.json "$stamp" vortgatan
+
       # go test's exit status is the step's (the job's shell runs with
       # pipefail). The tagged files fail rather than skip without their inputs,
       # and a skip anywhere in the run is red too. The access tests share the

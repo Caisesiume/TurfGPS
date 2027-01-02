@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="Overpass API via overpass-rust v.0.5.0">
+<note>The data included in this document is from www.openstreetmap.org. The data is made available under ODbL.</note>
+<meta osm_base="2027-01-02T13:07:36Z"/>
+
+  <node id="71612237" lat="57.6894252" lon="11.9944304"/>
+  <node id="302399565" lat="57.6895785" lon="11.9946323"/>
+  <node id="496248256" lat="57.6899337" lon="11.9939276"/>
+  <node id="496248259" lat="57.6906057" lon="11.9931914"/>
+  <node id="642989817" lat="57.6896052" lon="11.9947822">
+    <tag k="crossing" v="traffic_signals"/>
+    <tag k="crossing:markings" v="no"/>
+    <tag k="highway" v="crossing"/>
+  </node>
+  <node id="1304766596" lat="57.6915124" lon="11.9921664"/>
+  <node id="3352221201" lat="57.6902853" lon="11.9938906"/>
+  <node id="3501601652" lat="57.6897728" lon="11.9957096"/>
+  <node id="3501601653" lat="57.6899654" lon="11.9942256"/>
+  <node id="3501601661" lat="57.6894971" lon="11.9947155"/>
+  <node id="3501601669" lat="57.6895619" lon="11.9945426">
+    <tag k="railway" v="level_crossing"/>
+  </node>
+  <node id="3501601670" lat="57.6895473" lon="11.9944722">
+    <tag k="railway" v="level_crossing"/>
+  </node>
+  <node id="3501601671" lat="57.6895190" lon="11.9943471"/>
+  <node id="11035793955" lat="57.6897625" lon="11.9958508"/>
+  <node id="11190932158" lat="57.6897057" lon="11.9941688">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="road_marking" v="stop_line"/>
+    <tag k="stroke" v="solid"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <node id="11190932159" lat="57.6896206" lon="11.9949101">
+    <tag k="highway" v="traffic_signals"/>
+    <tag k="road_marking" v="stop_line"/>
+    <tag k="stroke" v="solid"/>
+    <tag k="traffic_signals:direction" v="forward"/>
+  </node>
+  <way id="145067950">
+    <nd ref="1304766596"/>
+    <nd ref="496248259"/>
+    <nd ref="496248256"/>
+    <nd ref="11190932158"/>
+    <nd ref="3501601671"/>
+    <tag k="cycleway:left" v="no"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="lanes" v="2"/>
+    <tag k="lit" v="yes"/>
+    <tag k="maxspeed" v="50"/>
+    <tag k="name" v="Mölndalsvägen"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="parking:both" v="no"/>
+    <tag k="priority_road" v="designated"/>
+    <tag k="sidewalk:left" v="no"/>
+    <tag k="sidewalk:right" v="separate"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="328402924">
+    <nd ref="302399565"/>
+    <nd ref="3501601653"/>
+    <nd ref="3352221201"/>
+    <tag k="cycleway:left" v="no"/>
+    <tag k="cycleway:right" v="separate"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="lanes" v="2"/>
+    <tag k="lit" v="yes"/>
+    <tag k="maxspeed" v="50"/>
+    <tag k="name" v="Mölndalsvägen"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="priority_road" v="designated"/>
+    <tag k="sidewalk" v="separate"/>
+    <tag k="smoothness" v="excellent"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="343291186">
+    <nd ref="3501601661"/>
+    <nd ref="302399565"/>
+    <tag k="cycleway:right" v="separate"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="lanes" v="2"/>
+    <tag k="lit" v="yes"/>
+    <tag k="maxspeed" v="50"/>
+    <tag k="name" v="Mölndalsvägen"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="sidewalk" v="no"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="343291189">
+    <nd ref="11035793955"/>
+    <nd ref="3501601652"/>
+    <nd ref="11190932159"/>
+    <nd ref="642989817"/>
+    <nd ref="302399565"/>
+    <tag k="highway" v="unclassified"/>
+    <tag k="lanes" v="2"/>
+    <tag k="lit" v="yes"/>
+    <tag k="maxspeed" v="50"/>
+    <tag k="name" v="Vörtgatan"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="1142125064">
+    <nd ref="3501601671"/>
+    <nd ref="71612237"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="lanes" v="2"/>
+    <tag k="lit" v="yes"/>
+    <tag k="maxspeed" v="50"/>
+    <tag k="name" v="Mölndalsvägen"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="parking:both" v="no"/>
+    <tag k="sidewalk:left" v="no"/>
+    <tag k="sidewalk:right" v="separate"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="1142125065">
+    <nd ref="302399565"/>
+    <nd ref="3501601669"/>
+    <nd ref="3501601670"/>
+    <nd ref="3501601671"/>
+    <tag k="highway" v="unclassified"/>
+    <tag k="lanes" v="2"/>
+    <tag k="maxspeed" v="50"/>
+    <tag k="name" v="Vörtgatan"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="smoothness" v="excellent"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <relation id="15458403">
+    <member type="way" ref="343291186" role="from"/>
+    <member type="way" ref="1142125065" role="via"/>
+    <member type="way" ref="1142125064" role="to"/>
+    <tag k="restriction" v="no_u_turn"/>
+    <tag k="type" v="restriction"/>
+  </relation>
+
+</osm>
