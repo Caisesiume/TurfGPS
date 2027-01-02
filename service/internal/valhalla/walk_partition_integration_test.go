@@ -3,6 +3,7 @@
 package valhalla
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -11,14 +12,31 @@ import (
 	"github.com/Caisesiume/TurfGPS/service/internal/planner"
 )
 
+type partitionReport struct {
+	count                     int
+	conflict                  bool
+	exact, single, mismatched [6][6]bool
+}
+
+// indexedEdges rejects short shapes before attributing any edges. Recognize
+// only a decodable singleton, never an empty shape or a generic parse error.
+func singleVertexTrace(raw []byte) bool {
+	var response traceResponse
+	if json.Unmarshal(raw, &response) != nil || response.Shape.value == nil {
+		return false
+	}
+	points, err := decodeShape(*response.Shape.value)
+	return err == nil && len(points) == 1
+}
+
 // Count partitions of this short route into literal directed edge walks.
 // Each interval is checked even when an earlier split succeeded. Conflicting
 // attributions of identical geometry veto the entire result.
-func walkPartitions(t *testing.T, route []planner.Point, ids []int64, probe func(int, int) ([]byte, error)) int {
+func walkPartitions(t *testing.T, route []planner.Point, ids []int64, probe func(int, int) ([]byte, error)) partitionReport {
 	t.Helper()
 	counts := make([]int, len(route))
 	counts[0] = 1
-	conflict := false
+	var report partitionReport
 	for i := range len(route) - 1 {
 		for j := i + 1; j < len(route); j++ {
 			raw, err := probe(i, j)
@@ -33,10 +51,16 @@ func walkPartitions(t *testing.T, route []planner.Point, ids []int64, probe func
 			part := route[i : j+1]
 			edges, err := indexedEdges(raw, part, slices.Equal[[]planner.Point])
 			if err != nil {
+				if singleVertexTrace(raw) {
+					report.single[i][j] = true
+					t.Logf("%d..%d one-point trace", i, j)
+					continue
+				}
 				var mismatch *traceMismatch
 				if !errors.As(err, &mismatch) {
 					t.Fatal(err)
 				}
+				report.mismatched[i][j] = true
 				t.Logf("%d..%d %v", i, j, mismatch.describe(part, err))
 				continue
 			}
@@ -47,17 +71,18 @@ func walkPartitions(t *testing.T, route []planner.Point, ids []int64, probe func
 			ways := movingWays(edges)
 			if !slices.Equal(ways, ids[i:j]) {
 				t.Logf("%d..%d conflicting ways %v", i, j, ways)
-				conflict = true
+				report.conflict = true
 				continue
 			}
 			t.Logf("%d..%d exact %v", i, j, ways)
+			report.exact[i][j] = true
 			counts[j] += counts[i]
 		}
 	}
-	if conflict {
-		return 0
+	if !report.conflict {
+		report.count = counts[len(route)-1]
 	}
-	return counts[len(route)-1]
+	return report
 }
 
 func TestWalkPartitionControls(t *testing.T) {
@@ -85,10 +110,29 @@ func TestWalkPartitionControls(t *testing.T) {
 				edges := append(slices.Clone(tc.extra), traceEdge{WayID: way, EndShapeIndex: j - i})
 				return []byte(traceAnswer(encodeShape(p), edges...)), nil
 			})
-			if got != tc.want {
-				t.Fatalf("got %d partitions, want %d", got, tc.want)
+			if got.count != tc.want || got.conflict != (tc.name == "ambiguous") {
+				t.Fatalf("got %d partitions, conflict %t, want %d", got.count, got.conflict, tc.want)
 			}
 		})
+	}
+}
+
+func TestWalkPartitionSingletonControl(t *testing.T) {
+	points := []planner.Point{traceA, traceB, traceC}
+	one := traceAnswer(encodeShape(points[:1]), traceEdge{WayID: 7})
+	for _, bad := range []string{"{", "{}", traceAnswer(""), traceAnswer("_"), traceAnswer(encodeShape(points)), `{"shape":"??","shape":"??"}`} {
+		if singleVertexTrace([]byte(bad)) {
+			t.Fatalf("misclassified %q", bad)
+		}
+	}
+	got := walkPartitions(t, points, []int64{7, 7}, func(i, j int) ([]byte, error) {
+		if i == 0 && j == 1 {
+			return []byte(one), nil
+		}
+		return []byte(traceAnswer(encodeShape(points[i:j+1]), traceEdge{WayID: 7, EndShapeIndex: j - i})), nil
+	})
+	if !got.single[0][1] || got.exact[0][1] || !got.exact[1][2] || got.count != 1 {
+		t.Fatal("singleton must block only the split and allow later probes")
 	}
 }
 
@@ -137,8 +181,8 @@ func TestWalkPartitionEndpointControl(t *testing.T) {
 			if move {
 				want = 0
 			}
-			if n != want || calls != 15 {
-				t.Fatalf("endpoint %d moved %t: %d partitions in %d calls", endpoint, move, n, calls)
+			if n.count != want || calls != 15 {
+				t.Fatalf("endpoint %d moved %t: %d partitions in %d calls", endpoint, move, n.count, calls)
 			}
 		}
 		slices.Reverse(route)
@@ -167,7 +211,7 @@ func TestWalkPartitionsAtServiceJunction(t *testing.T) {
 	}
 	checkJunctionGaps(t, out)
 	var forward []int64
-	paired := true
+
 	for _, d := range []struct {
 		name      string
 		points    []planner.Point
@@ -205,11 +249,30 @@ func TestWalkPartitionsAtServiceJunction(t *testing.T) {
 			t.Fatal("inconsistent reverse ways")
 		}
 		t.Logf("encoded displacement at %d: %.4f m", d.displaced, metresFrom(d.points[d.displaced], want[d.displaced:d.displaced+1]))
-		n := walkPartitions(t, d.points, ids, func(i, j int) ([]byte, error) {
+		calls := 0
+		report := walkPartitions(t, d.points, ids, func(i, j int) ([]byte, error) {
+			calls++
 			return c.post(t.Context(), c.traceURL, walkTraceRequest(d.points[i:j+1]))
 		})
-		t.Logf("%s exact partitions %d", d.name, n)
-		paired = paired && n > 0
+		t.Logf("%s exact partitions %d", d.name, report.count)
+		if calls != 15 {
+			t.Errorf("%s checked %d intervals, want 15", d.name, calls)
+		}
+		if report.conflict || report.count != 0 {
+			t.Errorf("%s unexpected reconstruction: count %d, conflict %t", d.name, report.count, report.conflict)
+		}
+		// Actions job 165045799690 observed every outbound mismatch and
+		// the exact return prefix before stopping at the first singleton.
+		if d.name == "out" {
+			for i := range 5 {
+				for j := i + 1; j <= 5; j++ {
+					if !report.mismatched[i][j] {
+						t.Errorf("out %d..%d: expected indexed shape mismatch", i, j)
+					}
+				}
+			}
+		} else if !report.exact[0][4] || !report.single[1][2] || !report.mismatched[0][5] {
+			t.Error("return must reproduce the four-span prefix, collapsed 1..2 and mismatched full route")
+		}
 	}
-	t.Logf("paired exact core: %t; neither approach established", paired)
 }
