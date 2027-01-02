@@ -123,6 +123,7 @@ test('placed stop buttons never share a target with each other or a zone when sp
     fireEvent.click(button)
     expect(select).toHaveBeenLastCalledWith(i)
     if (!button.style.left) continue
+    expect([...button.classList]).toEqual(expect.arrayContaining(['[--spacing:4px]', 'w-24', 'h-11', '-translate-1/2']))
     const x = parseFloat(button.style.left), y = parseFloat(button.style.top)
     for (const other of targets) {
       expect(Math.abs(x - other.x) >= 48 + other.half || Math.abs(y - other.y) >= 44).toBe(true)

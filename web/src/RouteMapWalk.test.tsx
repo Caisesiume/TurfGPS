@@ -57,6 +57,47 @@ test.each([false, true])('fits the entire retrace across the dateline and preser
   expect(path()).toEqual(overview)
 })
 
+function observeSize() {
+  let resize: (width: number, height: number) => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) {
+      resize = (width, height) => act(() => {
+        callback([{ contentRect: { width, height } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+      })
+    }
+    observe() {}
+    disconnect() {}
+  })
+  return (width: number, height: number) => resize(width, height)
+}
+
+// Map rectangles measured at 740 × 360 with 100%, 150% and 200% text.
+// jsdom has no hit testing, so also check the CSS spacing and offsets.
+test.each([[370, 324], [332, 306], [196, 352]] as const)('a selected 30 m walk clears Fit and zoom at %i × %i', (w, h) => {
+  const resize = observeSize()
+  const end = { ...stop, longitude: stop.longitude + 0.00027 }
+  const walk = { outbound: [stop, end], return: [end, stop] }
+  render(<RouteMap journey={journey} zones={[{ ...zone, ...end, walk }]} active={0} />)
+  resize(w, h)
+  const pin = screen.getByLabelText('Zone 1, East')
+  const fit = screen.getByLabelText('Fit route')
+  const out = screen.getByLabelText('Zoom out')
+  const controls = fit.parentElement!
+  expect([...controls.classList]).toEqual(expect.arrayContaining(['[--spacing:4px]', 'right-2', 'top-3', 'gap-2', 'text-xl']))
+  for (const button of [fit, screen.getByLabelText('Zoom in'), out]) {
+    expect(controls.contains(button)).toBe(true)
+    expect(button.classList.contains('size-11')).toBe(true)
+  }
+  expect(out.previousElementSibling!.classList.contains('h-px')).toBe(true)
+  expect([...pin.classList]).toEqual(expect.arrayContaining(['[--spacing:4px]', 'size-11', '-translate-1/2']))
+  expect(parseFloat(pin.style.left) + 22 <= w - 52 || parseFloat(pin.style.top) - 22 >= 153).toBe(true)
+  const width = () => path()[1]![0] - path()[0]![0]
+  const before = width()
+  expect(before).toBeCloseTo(w - 124)
+  fireEvent.click(out)
+  expect(width()).toBeCloseTo(before / 2)
+})
+
 test('selecting a short walk leaves visible dashes between the car and zone dots', () => {
   const end = { ...stop, latitude: 0.0001 }
   const walk = { outbound: [stop, end], return: [end, stop] }
@@ -75,16 +116,7 @@ test('selecting a short walk leaves visible dashes between the car and zone dots
 })
 
 test('a short shared approach keeps two dash periods between anchors through rotation', () => {
-  let resize: (width: number, height: number) => void
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: ResizeObserverCallback) {
-      resize = (width, height) => act(() => {
-        callback([{ contentRect: { width, height } } as ResizeObserverEntry], this as unknown as ResizeObserver)
-      })
-    }
-    observe() {}
-    disconnect() {}
-  })
+  const resize = observeSize()
   const car = { latitude: 0, longitude: 0 }
   const near = { ...car, longitude: 0.0001 }
   const far = { ...car, longitude: 0.0027 }
@@ -99,7 +131,7 @@ test('a short shared approach keeps two dash periods between anchors through rot
   const trace = () => screen.getByLabelText('Walk to zones 1–2 and back').getAttribute('points')!
     .split(' ').map(pair => pair.split(',').map(Number))
   for (const [width, height] of [[320, 224], [284, 320], [320, 224]] as const) {
-    resize!(width, height)
+    resize(width, height)
     const detail = trace()
     expect(detail).toHaveLength(3)
     expect.soft(detail[1]![0]! - detail[0]![0]!).toBeGreaterThan(40)
