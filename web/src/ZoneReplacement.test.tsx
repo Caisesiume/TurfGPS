@@ -517,7 +517,7 @@ test.each([
   }
 })
 
-test('accepted reserve leaves Undo and warnings above the scrolling touch actions, with keyboard pinning', async () => {
+test('reserve actions scroll with their zone and never pin over Undo or warnings on keyboard focus', async () => {
   const post = network().mockResolvedValueOnce(Response.json(offer()))
     .mockResolvedValueOnce(Response.json(accepted()))
     .mockResolvedValueOnce(Response.json(report([lake], 3)))
@@ -533,10 +533,26 @@ test('accepted reserve leaves Undo and warnings above the scrolling touch action
   const keep = screen.getByRole('button', { name: 'Keep zone' })
   // At 360 × 740 the height-based sticky row put Keep over Undo. jsdom has no hit testing.
   const pinning = [...keep.parentElement!.classList].filter(name => name.endsWith('sticky'))
-  expect(pinning).toEqual(['has-[:focus-visible]:sticky'])
-  screen.getByRole('region', { name: 'Route details' }).scrollTop = 95
-  keyboardFocus(keep)
-  expectPinnedNavigation(keep, 'Oak')
+  expect(pinning).toEqual([])
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  expect(panel.scrollTop).toBe(0)
+  const actions = screen.getByRole('group', { name: 'Zone 1 · Oak' })
+  expect(panel.classList.contains('scroll-pb-16')).toBe(false)
+  expect(actions.contains(keep)).toBe(true)
+  actions.scrollIntoView = vi.fn()
+  panel.scrollTop = 95
+  for (const button of [screen.getByRole('button', { name: 'Suggest another' }), keep]) {
+    keyboardFocus(button)
+    expect(document.activeElement).toBe(button)
+    expect(panel.scrollTop).toBe(95)
+  }
+  expect(actions.scrollIntoView).toHaveBeenCalledTimes(2)
+  // When enlarged controls outgrow the panel, prioritize the focused button.
+  Object.defineProperty(actions, 'offsetHeight', { value: 160 })
+  Object.defineProperty(panel, 'clientHeight', { value: 120 })
+  keep.scrollIntoView = vi.fn()
+  fireEvent.resize(window)
+  expect(keep.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
   keyboardFocus(undo)
   fireEvent.click(undo)
   await screen.findByText('Reserve removed.')
