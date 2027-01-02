@@ -117,7 +117,7 @@ EdgeLabel origin(const Arm& in, const cost_ptr_t& car) {
   const auto cost = car->PartialEdgeCost(in.edge, in.id, in.tile, TimeInfo::invalid(), flow, 0, 1);
   bool destonly = false;
   auto mask = car->GetExemptedAccessRestrictions(in.edge, in.tile, in.id, 0, 0, &destonly);
-  EdgeLabel label(kInvalidLabel, in.id, in.edge, cost, cost.cost, TravelMode::kDrive,
+  EdgeLabel label(kInvalidLabel, in.id, in.edge, cost, cost.cost, sif::TravelMode::kDrive,
                   in.edge->length(), kInvalidRestriction, !car->IsClosed(in.edge, in.tile),
                   (flow & kDefaultFlowMask) != 0, InternalTurn::kNoTurn, 0, destonly,
                   (in.edge->forwardaccess() & kTruckAccess) != 0, mask);
