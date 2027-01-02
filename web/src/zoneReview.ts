@@ -222,9 +222,6 @@ export async function editReview(report: Report, route: number, action: ReviewAc
     return next
   } catch {
     // A successful HTTP response may have advanced the review on the service.
-    if (isPrivate || report.review?.reserve || report.routeInfo?.[route]?.additionalTimeRangeSeconds) {
-      throw new ReviewUnavailableError(replan)
-    }
-    throw new Error(replan)
+    throw new ReviewUnavailableError(replan)
   }
 }
