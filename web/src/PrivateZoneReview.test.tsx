@@ -116,6 +116,27 @@ test('focused actions and one persistent announcement follow Keep across visits'
   }
 })
 
+test('rotation keeps private review and confirmation keyboard focus in view', () => {
+  render(<RecommendedRoute report={report([1])} onEdit={vi.fn()} />)
+  const route = screen.getByRole('region', { name: 'Route with zones' })
+  route.getBoundingClientRect = () => new DOMRect(0, 0, 568, 320)
+  fireEvent.click(button(/^Review zones$/))
+  const keep = /^Keep zone$/
+  for (const name of [keep, useRoute, /^Back to review$/, confirm]) {
+    const action = button(name)
+    action.focus()
+    const matches = vi.spyOn(action, 'matches').mockReturnValue(true)
+    route.scrollTop = 0
+    action.getBoundingClientRect = () => new DOMRect(290, 302 - route.scrollTop, 120, 68)
+    fireEvent.resize(window)
+    expect(document.activeElement).toBe(action)
+    expect(action.getBoundingClientRect().bottom).toBeLessThanOrEqual(316)
+    matches.mockRestore()
+    if (name === keep || name === useRoute) fireEvent.click(action)
+  }
+  expect(verifyPrivateReview).not.toHaveBeenCalled()
+})
+
 test('pointer focus leaves private actions in place until the click lands', () => {
   render(<RecommendedRoute report={report([1])} onEdit={vi.fn()} />)
   fireEvent.click(button(/^Review zones$/))

@@ -62,7 +62,7 @@ button:not(:disabled), select {
 @media (max-height: 40rem) and (min-width: 34rem) and (orientation: landscape) {
   .route-review {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(17rem, 50%, 24rem);
+    grid-template-columns: minmax(0, 1fr) min(50%, 24rem);
     grid-template-rows: auto minmax(0, 1fr);
   }
 
@@ -70,8 +70,105 @@ button:not(:disabled), select {
     grid-area: 1 / 1 / 3 / 2;
   }
 
+  /* The map must fit the controls and any wrapped tile attribution. */
+  .route-review:not(.private-route) {
+    grid-template-rows: auto minmax(6rem, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .review-panel:not(.private-review) {
+    --spacing: 4px;
+    container-type: inline-size;
+  }
+
+  .route-review:not(.private-route) > header {
+    flex-wrap: wrap;
+  }
+
+  /* When the key wraps, reserve the height for its second line. */
+  @container (width <= 32rem) {
+    .route-review:not(.private-route) > header {
+      padding-block: env(safe-area-inset-top) 0;
+    }
+  }
+
+  .route-review:not(.private-route) .review-map {
+    min-height: max-content;
+  }
+
+  .route-review:not(.private-route) .review-map > :first-child {
+    min-height: 160px;
+  }
+
   .review-panel {
     max-height: none;
+  }
+}
+
+/* The public panel uses display: contents on tall screens. Measure the
+   whole route there, and the actual panel and header in split view. */
+.route-review:not(.private-route),
+.route-review:not(.private-route) > header {
+  container-type: inline-size;
+}
+
+.route-review:not(.private-route) > header {
+  --spacing: 4px;
+}
+
+@container (width <= 16rem) {
+  /* Do not let a rem-based map minimum squeeze the stacked panel below
+     its action row. The three map controls already use 44px targets. */
+  .route-review:not(.private-route) .review-map {
+    min-height: max-content;
+  }
+
+  .route-review:not(.private-route) .review-map > :first-child {
+    min-height: 160px;
+  }
+
+  .route-review:not(.private-route) > header > [role=group] {
+    order: 1;
+    flex: 0 0 100%;
+    overflow-wrap: normal;
+    row-gap: 0;
+  }
+
+  .zone-details > section {
+    --spacing: 4px;
+    padding-inline: 8px;
+    overflow-wrap: anywhere;
+  }
+
+  .zone-summary {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  /* A pinned action row can cover the entire stopping notice. Keep the
+     zone label with the controls and let each word size its own button. */
+  .zone-details > section:has(.zone-actions) {
+    scroll-padding-bottom: 0;
+  }
+
+  .zone-actions {
+    position: static;
+    flex-wrap: wrap;
+    gap: 4px;
+    scroll-margin-block: 4px;
+  }
+
+  .zone-actions > span {
+    display: block;
+    width: 100%;
+  }
+
+  .zone-actions > button {
+    flex-basis: min-content;
+    min-height: 44px;
+    padding-inline: 6px;
+    border-radius: 20px;
+    overflow-wrap: break-word;
   }
 }
 
