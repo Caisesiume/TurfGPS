@@ -212,6 +212,17 @@ button:not(:disabled), select {
     padding-inline: 6px;
   }
 
+  /* Share space by label width so the longer review action can stay on
+     one line. Let wrapped text grow beyond the minimum touch target. */
+  .private-review .private-zone-actions {
+    grid-template-columns: auto auto;
+    gap: 8px;
+  }
+
+  .private-review .private-zone-actions > button {
+    min-height: 44px;
+  }
+
   .private-review > div > section:has(~ [role=group]) {
     min-height: 2.5rem;
   }

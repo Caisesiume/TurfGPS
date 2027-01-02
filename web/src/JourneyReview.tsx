@@ -180,7 +180,7 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
       {unavailable ? (
         <p className="py-2 text-center font-semibold">This route can no longer be confirmed. Plan again.</p>
       ) : editing ? null : zoneReview ? (
-        <div className={focused && onReject ? 'grid grid-cols-2 gap-2 [&>button]:px-1' : undefined}>
+        <div className={focused && onReject ? 'private-zone-actions grid grid-cols-2 gap-2 [&>button]:px-1' : undefined}>
           <button type="button" disabled={pending} aria-describedby={focused ? zoneReview.zoneId + ' ' + warningId : warningId}
             className={primary + ' disabled:opacity-50'} onFocus={zoneReview.reveal}
             onKeyDown={event => {

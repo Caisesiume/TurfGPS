@@ -702,7 +702,7 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
       </div>
       {import.meta.env.VITE_LOCAL_MAP_TILES === 'true' && (
         // Reserve two lines even when healthy so coverage never resizes the observed map.
-        <div className="grid min-h-9 shrink-0 grid-cols-[45%_55%] items-center bg-white px-2 text-slate-800">
+        <div className="grid min-h-9 shrink-0 grid-cols-[45%_55%] items-center bg-white px-2 wrap-anywhere text-slate-800">
           <span role="status" className="text-sm leading-4 font-semibold">{tiled ? tileNotice : 'Map unavailable'}</span>
           <a className="text-right text-xs leading-4 underline" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>
         </div>
