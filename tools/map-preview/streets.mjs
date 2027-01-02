@@ -78,6 +78,8 @@ function labelStreets(names, width, height) {
 }
 
 export function streets(elements, project, width, height, z) {
+  // Include the widest stroke and its casing even when the centreline is outside.
+  const margin = Math.max(8, Math.ceil((widths.at(-1) * 0.65 ** (16-z) + 1.55) / 2))
   const ground = widths.map(() => []), bridges = widths.map(() => [])
   const names = new Map()
   let green = '', buildings = '', plazas = ''
@@ -91,7 +93,7 @@ export function streets(elements, project, width, height, z) {
     if (!geometry.every(p => Number.isFinite(p?.lon) && Number.isFinite(p?.lat))) continue
     const p = geometry.map(({ lon, lat }) => project([lon, lat]))
     if (!p.every(([x,y]) => Number.isFinite(x) && Number.isFinite(y))) continue
-    if ([0,1].some(i => p.every(a => a[i] < -8) || p.every(a => a[i] > [width,height][i]+8))) continue
+    if ([0,1].some(i => p.every(a => a[i] < -margin) || p.every(a => a[i] > [width,height][i]+margin))) continue
     const d = 'M' + p.map(([x,y]) => round(x) + ',' + round(y)).join('L')
     if (p.length >= 4 && String(p[0]) === String(p.at(-1))) {
       if (building) buildings += d + 'Z'

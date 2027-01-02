@@ -30,7 +30,7 @@ test('one upright escaped label on reversed short ways, suppress overlaps and of
     way(tags, [[130,80],[90,80]]), way(tags, [[130,80],[170,80]]),
     way(street, [[30,81],[230,81]]), way(street, [[0,300],[256,300]])
   ]
-  for (const z of [13,14,15,16]) {
+  for (const z of [13,14,15,16,17,18]) {
     const { labels } = draw(elements, z)
     assert.equal(labels.match(/<text /g)?.length, 1)
     assert.match(labels, /rotate\(0\).*Å&lt;&amp;&gt;&quot;&apos;/)
@@ -49,4 +49,10 @@ test('skip broken geometry without joining gaps or mistaking closed roads for la
   const square = draw([way({ ...street, area: 'yes' }, ring)])
   assert.match(square.land, /#faf9f5/)
   assert.equal(square.roads + square.labels, '')
+})
+
+test('a wide street just beyond the frame still paints its visible edge at z18', () => {
+  const edge = way({highway:'primary'}, [[-12,0],[-12,256]])
+  assert.match(draw([edge],18).roads, /M-12,0/)
+  assert.equal(draw([edge],16).roads, '')
 })
