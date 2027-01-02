@@ -23,7 +23,8 @@ func pin(s string) (p [32]byte, ok bool) {
 
 func Run(args []string) error {
 	worksheet := len(args) > 0 && args[0] == "worksheet"
-	if worksheet {
+	inventory := len(args) > 0 && args[0] == "inventory"
+	if worksheet || inventory {
 		args = args[1:]
 	}
 	var v parkingexport.Version
@@ -35,6 +36,10 @@ func Run(args []string) error {
 	f.StringVar(&v.Profile, "profile", "", "car profile")
 	f.StringVar(&v.Tiles, "tiles", "", "tile version")
 	f.StringVar(&v.Partition, "partition", "", "partition ID")
+	out := f.String("out", "", "new publication directory, worksheet or engine file")
+	if inventory {
+		return runInventory(f, args, &v, out)
+	}
 	enginePath := f.String("engine", "", "engine inventory file")
 	engineHash := f.String("engine-sha256", "", "independent engine SHA-256")
 	var reviewPath, reviewHash string
@@ -42,7 +47,6 @@ func Run(args []string) error {
 		f.StringVar(&reviewPath, "review", "", "private review input file")
 		f.StringVar(&reviewHash, "review-sha256", "", "independent review input SHA-256")
 	}
-	out := f.String("out", "", "new publication directory or worksheet file")
 	if err := f.Parse(args); err != nil || f.NArg() != 0 || *out == "" || *enginePath == "" {
 		return errors.New("invalid arguments: supply build identity, pinned engine, output and (for publication) pinned review")
 	}
@@ -63,7 +67,7 @@ func Run(args []string) error {
 		if errors.Join(err, engine.Close()) != nil {
 			return errors.New("worksheet preparation failed, check version, inventory and pin")
 		}
-		return writeWorksheet(*out, data)
+		return writePrivate(*out, data, "worksheet")
 	}
 	review, err := os.Open(reviewPath)
 	if err != nil {
@@ -82,6 +86,27 @@ func Run(args []string) error {
 		return errors.New("cannot encode publication")
 	}
 	return publish(*out, bundle, manifest)
+}
+
+func runInventory(f *flag.FlagSet, args []string, v *parkingexport.Version, out *string) error {
+	path := f.String("expansions", "", "engine expansions file")
+	hash := f.String("expansions-sha256", "", "independent expansions SHA-256")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 || *path == "" || *out == "" {
+		return errors.New("expected build identity, pinned expansions and new engine path")
+	}
+	expected, ok := pin(*hash)
+	if !ok {
+		return errors.New("expected independent expansions SHA-256 in lowercase hex")
+	}
+	file, err := os.Open(*path)
+	if err != nil {
+		return errors.New("cannot open expansions file")
+	}
+	data, err := parkingexport.Inventory(*v, file, expected)
+	if errors.Join(err, file.Close()) != nil {
+		return errors.New("inventory preparation failed, check version, expansions and pin")
+	}
+	return writePrivate(*out, data, "engine")
 }
 
 func publish(out string, b parkingexport.Bundle, manifest []byte) (err error) {
@@ -109,17 +134,17 @@ func publish(out string, b parkingexport.Bundle, manifest []byte) (err error) {
 	return nil
 }
 
-func writeWorksheet(path string, data []byte) error {
+func writePrivate(path string, data []byte, kind string) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return errors.New("cannot create new worksheet file")
+		return errors.New("cannot create new " + kind + " file")
 	}
 	_, err = file.Write(data)
 	if errors.Join(err, file.Close()) != nil {
 		if os.Remove(path) != nil {
-			return errors.New("write failed, incomplete worksheet may remain")
+			return errors.New("write failed, incomplete " + kind + " may remain")
 		}
-		return errors.New("cannot write worksheet")
+		return errors.New("cannot write " + kind)
 	}
 	return nil
 }
