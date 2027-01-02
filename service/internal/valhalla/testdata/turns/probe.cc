@@ -5,7 +5,6 @@
 #include <boost/property_tree/json_parser.hpp>
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <iostream>
@@ -51,20 +50,40 @@ void require_arm(bool ok, const Arm& arm, const char* message) {
                              std::to_string(arm.end));
 }
 
-using Arms = std::array<Arm, 11>;
+using Arms = std::vector<Arm>;
 
 constexpr uint64_t base_id = 9000000000000300000ULL;
 Arm synthetic(uint64_t way, uint64_t start, uint64_t end) {
   return {base_id + way, base_id + start, base_id + end};
 }
 
-Arms find_arms(GraphReader& reader, uint64_t stamp) {
+struct HistoryCase {
+  uint64_t offset, from, alternate, via_way, to;
+  unsigned rows;
+};
+
+constexpr HistoryCase synthetic_case{base_id, base_id + 11, base_id + 12, base_id + 13,
+                                     base_id + 14, 16};
+constexpr HistoryCase vortgatan_case{0, 343291186, 343291189, 1142125065, 1142125064, 7};
+
+Arms fixture_arms(bool vortgatan) {
+  if (vortgatan) {
+    // Independent six-way extract, relation 15458403. The final incoming
+    // arm bounds the other side of the junction but is not a test origin.
+    return {{343291186, 3501601661, 302399565}, {343291189, 11035793955, 302399565},
+            {1142125065, 302399565, 3501601671}, {1142125064, 3501601671, 71612237},
+            {328402924, 302399565, 3352221201}, {145067950, 1304766596, 3501601671}};
+  }
   // 1773701550 is a footway crossing on the second approach.
-  Arms arms{{{1298044815, 11268027481, via}, {1157945285, 1773701550, via},
-             {220168920, via, 25599379}, {28638795, via, 1759742085},
-             synthetic(11, 1, 3), synthetic(12, 2, 3), synthetic(13, 3, 5),
-             synthetic(14, 5, 6), synthetic(15, 5, 7), synthetic(16, 7, 6),
-             synthetic(17, 6, 9)}};
+  return {{1298044815, 11268027481, via}, {1157945285, 1773701550, via},
+          {220168920, via, 25599379}, {28638795, via, 1759742085},
+          synthetic(11, 1, 3), synthetic(12, 2, 3), synthetic(13, 3, 5),
+          synthetic(14, 5, 6), synthetic(15, 5, 7), synthetic(16, 7, 6),
+          synthetic(17, 6, 9)};
+}
+
+Arms find_arms(GraphReader& reader, uint64_t stamp, bool vortgatan) {
+  auto arms = fixture_arms(vortgatan);
   const auto tiles = reader.GetTileSet();
   require(!tiles.empty() && tiles.size() <= 64, "unexpected fixture tile count");
   size_t remaining = 500000;
@@ -80,6 +99,10 @@ Arms find_arms(GraphReader& reader, uint64_t stamp) {
       if (edge->is_shortcut())
         continue;
       const auto info = tile->edgeinfo(edge);
+      if (vortgatan)
+        require(std::any_of(arms.begin(), arms.end(), [&](const Arm& arm) {
+          return arm.way == info.wayid();
+        }), "unexpected way in independent Vortgatan tiles");
       for (auto& arm : arms) {
         if (info.wayid() != arm.way)
           continue;
@@ -122,14 +145,14 @@ cost_ptr_t default_auto() {
   return CreateAutoCost(options);
 }
 
-void check_arm(const Arm& arm, const cost_ptr_t& car) {
+void check_arm(const Arm& arm, const cost_ptr_t& car, bool direct) {
   const auto* edge = arm.edge;
   require(edge->use() == Use::kRoad && car->Allowed(edge, arm.tile) && car->IsAccessible(edge) &&
               !(edge->reverseaccess() & kAutoAccess) && !car->IsClosed(edge, arm.tile) &&
               edge->surface() != Surface::kImpassable && !edge->destonly(),
           "expected open one-way auto arm");
   require(!(edge->access_restriction() & kAutoAccess) &&
-              (arm.way >= base_id || (!edge->part_of_complex_restriction() &&
+              (!direct || (!edge->part_of_complex_restriction() &&
                !edge->start_restriction() && !edge->end_restriction())),
           "unsupported history or access restriction");
 }
@@ -196,6 +219,34 @@ void observe(const Arm& in, const Arm& out, const NodeInfo* junction, const cost
        << allowed << '\t' << restricted << '\t' << simple << '\n';
 }
 
+GraphId checked_start(GraphReader& reader, const Arm& arm) {
+  const auto start = reader.GetDirectedEdgeNodes(arm.tile, arm.edge).first;
+  require_arm(start.is_valid() && start.tile_base() == arm.id.tile_base(), arm, "bad start for");
+  const auto* node = arm.tile->node(start);
+  require_arm(arm.id.id() >= node->edge_index() &&
+                  arm.id.id() - node->edge_index() < node->edge_count(), arm, "disconnected");
+  return start;
+}
+
+// A shared OSM endpoint alone does not establish a directed connection.
+// Use the candidate's actual start node for costing after a level change.
+const NodeInfo* junction(GraphReader& reader, const Arm& in, const Arm& out, const cost_ptr_t& car) {
+  const auto end = in.edge->endnode();
+  const auto start = checked_start(reader, out);
+  auto tile = reader.GetGraphTile(end);
+  require(tile && car->Allowed(tile->node(end)), "inaccessible incoming junction");
+  if (end != start) {
+    const auto transitions = tile->GetNodeTransitions(end);
+    require_arm(end.level() != start.level() &&
+                    std::any_of(transitions.begin(), transitions.end(), [&](const auto& t) {
+                      return t.endnode() == start;
+                    }), out, "missing direct hierarchy transition to");
+  }
+  const auto* node = out.tile->node(start);
+  require(car->Allowed(node), "inaccessible outgoing junction");
+  return node;
+}
+
 // Count both orientations at each endpoint, including non-drivable opposing
 // edges. No other incident edge or hierarchy transition belongs to this DAG.
 void check_component(GraphReader& reader, const Arms& arms, const cost_ptr_t& car) {
@@ -209,13 +260,8 @@ void check_component(GraphReader& reader, const Arms& arms, const cost_ptr_t& ca
   for (const auto& arm : arms) {
     if (arm.way < base_id)
       continue;
-    auto [start, end] = reader.GetDirectedEdgeNodes(arm.tile, arm.edge);
-    require_arm(start.is_valid() && start.tile_base() == arm.id.tile_base(), arm, "bad start for");
-    const auto* node = arm.tile->node(start);
-    require_arm(arm.id.id() >= node->edge_index() &&
-                    arm.id.id() - node->edge_index() < node->edge_count(), arm, "disconnected");
-    bind_node(arm.start, start);
-    bind_node(arm.end, end);
+    bind_node(arm.start, checked_start(reader, arm));
+    bind_node(arm.end, arm.edge->endnode());
   }
   for (const auto& [osm, id] : nodes) {
     for (const auto& [other, graph] : nodes)
@@ -230,15 +276,17 @@ void check_component(GraphReader& reader, const Arms& arms, const cost_ptr_t& ca
 
 // Explore every reachable prefix, including any erroneously permitted exit.
 // The relation only grades observations. Never append a rejected candidate.
-bool expand(GraphReader& reader, const Arms& arms, const cost_ptr_t& car, const Arm& last,
+bool expand(GraphReader& reader, const Arms& arms, const cost_ptr_t& car,
+            const HistoryCase& test, const Arm& entry, const Arm& last,
             const std::string& path, std::vector<EdgeLabel>& history, unsigned& count) {
   bool matches = true;
   for (const auto& out : arms) {
     if (last.end != out.start)
       continue;
-    const auto* node = out.tile->node(last.edge->endnode());
+    const auto* node = junction(reader, last, out, car);
     const auto d = evaluate(history, out, node, car);
-    const bool expected = path == "11,13" && out.way == base_id + 14;
+    const bool expected = history.size() == 2 && entry.way == test.from &&
+                          last.way == test.via_way && out.way == test.to;
     const bool ok = history_agrees(expected, d);
     const bool stored = !out.tile->GetComplexRestrictions(true, out.id, kAutoAccess).empty();
     std::cout << path << '\t';
@@ -263,24 +311,14 @@ bool expand(GraphReader& reader, const Arms& arms, const cost_ptr_t& car, const 
                          sif::TravelMode::kDrive, distance, d.idx, true,
                          (flow & kDefaultFlowMask) != 0, turn, 0, d.destonly,
                          (out.edge->forwardaccess() & kTruckAccess) != 0, d.mask);
-    matches &= expand(reader, arms, car, out, path + "," + std::to_string(out.way - base_id),
-                      history, count);
+    matches &= expand(reader, arms, car, test, entry, out,
+                      path + "," + std::to_string(out.way - test.offset), history, count);
     history.pop_back();
   }
   return matches;
 }
 
-void probe(const char* config, uint64_t stamp) {
-  boost::property_tree::ptree json, local;
-  boost::property_tree::read_json(config, json);
-  local.put("tile_dir", json.get<std::string>("mjolnir.tile_dir"));
-  require(!local.get<std::string>("tile_dir").empty(), "missing tile directory");
-  GraphReader reader(local);
-  const auto arms = find_arms(reader, stamp);
-  auto car = default_auto();
-  for (const auto& arm : arms)
-    check_arm(arm, car);
-
+void direct_controls(const Arms& arms, const cost_ptr_t& car) {
   const auto node_id = arms[0].edge->endnode();
   require(arms[1].edge->endnode() == node_id && arms[2].id.tile_base() == node_id.tile_base() &&
               arms[3].id.tile_base() == node_id.tile_base(), "different junctions or levels");
@@ -296,25 +334,45 @@ void probe(const char* config, uint64_t stamp) {
       observe(arms[i], out, node, car, rows);
   }
   std::cout << rows.str() << std::flush;
-  check_component(reader, arms, car);
-  std::cout << "history_offsets\tgraph_ids_including_candidate\tcandidate_way\tallowed\t"
+}
+
+void probe(const char* config, uint64_t stamp, bool vortgatan) {
+  boost::property_tree::ptree json, local;
+  boost::property_tree::read_json(config, json);
+  local.put("tile_dir", json.get<std::string>("mjolnir.tile_dir"));
+  require(!local.get<std::string>("tile_dir").empty(), "missing tile directory");
+  GraphReader reader(local);
+  const auto arms = find_arms(reader, stamp, vortgatan);
+  auto car = default_auto();
+  for (const auto& arm : arms)
+    check_arm(arm, car, !vortgatan && arm.way < base_id);
+
+  if (!vortgatan) {
+    direct_controls(arms, car);
+    check_component(reader, arms, car);
+  }
+  const auto& test = vortgatan ? vortgatan_case : synthetic_case;
+  std::cout << (vortgatan ? "history_ways" : "history_offsets")
+            << "\tgraph_ids_including_candidate\tcandidate_way\tallowed\t"
                "restricted\tsimple_bit\tstored_auto_complex\texpected_restricted\tmatch\n";
   bool matches = true;
   unsigned count = 0;
   for (const auto& entry : arms) {
-    if (entry.way != base_id + 11 && entry.way != base_id + 12 && entry.way != base_id + 13)
+    if (entry.way != test.from && entry.way != test.alternate && entry.way != test.via_way)
       continue;
     std::vector<EdgeLabel> history{origin(entry, car)};
-    matches &= expand(reader, arms, car, entry, std::to_string(entry.way - base_id), history, count);
+    matches &= expand(reader, arms, car, test, entry, entry,
+                      std::to_string(entry.way - test.offset), history, count);
   }
   require(std::cout.good(), "output failed");
-  require(matches && count == 16, "synthetic history decisions diverged from the source relation");
+  require(matches && count == test.rows, "history decisions diverged from the source relation");
 }
 } // namespace
 
 int main(int argc, char** argv) try {
-  require(argc == 3, "usage: probe valhalla.json decimal_tile_stamp");
-  probe(argv[1], stamp_from(argv[2]));
+  const bool vortgatan = argc == 4 && std::string_view(argv[3]) == "vortgatan";
+  require(argc == 3 || vortgatan, "usage: probe valhalla.json decimal_tile_stamp [vortgatan]");
+  probe(argv[1], stamp_from(argv[2]), vortgatan);
   return 0;
 } catch (const std::exception& e) {
   std::cerr << "turn probe: " << e.what() << '\n';
