@@ -99,6 +99,8 @@ test('initial keyboard review reveals cropped actions without scrolling the zone
   route.getBoundingClientRect = () => new DOMRect(0, 0, 360, 740)
   click('Review zones')
   const suggest = screen.getByRole('button', { name: 'Suggest another' })
+  // jsdom does not apply the responsive sticky rule.
+  suggest.parentElement!.style.position = 'sticky'
   suggest.getBoundingClientRect = () => new DOMRect(136, 736 - route.scrollTop, 88, 96)
   panel.scrollTop = 90
   keyboardFocus(suggest)
@@ -116,6 +118,37 @@ test('initial keyboard review reveals cropped actions without scrolling the zone
   expect(suggest.getBoundingClientRect().bottom).toBeLessThanOrEqual(260)
   expect(route.scrollTop).toBe(offset)
   expectPinnedNavigation(suggest, 'Pier')
+})
+
+test('enlarged in-flow actions bring the active zone along on focus, rotation and Previous', () => {
+  network()
+  render(view(report([pier, oak, hill, lake])))
+  click('Zone 3, Hill')
+  const panel = screen.getByRole('region', { name: 'Route details' })
+  const suggest = screen.getByRole('button', { name: 'Suggest another' })
+  const row = suggest.parentElement!
+  // Model the narrow layout. A sticky row used to obscure the stopping
+  // notice and resetting scrollTop on focus would hide an in-flow row.
+  row.style.position = 'static'
+  Object.defineProperty(row, 'offsetHeight', { value: 132 })
+  Object.defineProperty(panel, 'clientHeight', { value: 192 })
+  row.scrollIntoView = vi.fn()
+  panel.scrollTop = 205
+  keyboardFocus(suggest)
+  expect(panel.scrollTop).toBe(205)
+  expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+  expect(screen.getByRole('group', { name: 'Zone 3 · Hill' })).toBe(row)
+  expect(row.contains(screen.getByRole('button', { name: 'Keep zone' }))).toBe(true)
+  fireEvent.resize(window)
+  expect(row.scrollIntoView).toHaveBeenCalledTimes(2)
+  const previous = screen.getByRole('button', { name: 'Previous' })
+  keyboardFocus(previous)
+  const matches = vi.spyOn(previous, 'matches').mockReturnValue(true)
+  fireEvent.click(previous)
+  matches.mockRestore()
+  expect(document.activeElement).toBe(previous)
+  expect(screen.getByRole('group', { name: 'Zone 2 · Oak' })).toBe(row)
+  expect(row.scrollIntoView).toHaveBeenCalledTimes(4)
 })
 
 test('Keep moves focus to each new zone so repeated Enter cannot keep it too', () => {
@@ -139,6 +172,7 @@ test('Keep moves focus to each new zone so repeated Enter cannot keep it too', (
   click('Zone 2, Oak')
   keepTo('Hill')
   const panel = screen.getByRole('region', { name: 'Route details' })
+  button('Keep zone').parentElement!.style.position = 'sticky'
   for (const name of ['Previous', 'Suggest another', 'Keep zone']) {
     panel.scrollTop = 106
     keyboardFocus(button(name))
@@ -177,6 +211,7 @@ test('read-only review retains Next and Previous between endpoints and returns f
   const panel = screen.getByRole('region', { name: 'Route details' })
   function traverse(direction: string, middle: string[], end: string) {
     const button = screen.getByRole('button', { name: direction })
+    button.parentElement!.style.position = 'sticky'
     panel.scrollTop = 70
     keyboardFocus(button)
     expect(panel.scrollTop).toBe(0)
