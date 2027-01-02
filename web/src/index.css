@@ -62,12 +62,56 @@ button:not(:disabled), select {
 @media (max-height: 40rem) and (min-width: 34rem) and (orientation: landscape) {
   .route-review {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(17rem, 50%, 24rem);
+    grid-template-columns: minmax(0, 1fr) min(50%, 24rem);
     grid-template-rows: auto minmax(0, 1fr);
   }
 
   .review-map {
     grid-area: 1 / 1 / 3 / 2;
+  }
+
+  /* Keep touch targets at 44px without scaling their padding with text.
+     The map must fit the controls and any wrapped tile attribution. */
+  .route-review:not(.private-route) {
+    grid-template-rows: auto minmax(6rem, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .route-review:not(.private-route) > header,
+  .review-panel:not(.private-review) {
+    --spacing: 4px;
+  }
+
+  .route-review:not(.private-route) > header {
+    flex-wrap: wrap;
+  }
+
+  .route-review:not(.private-route) .review-map {
+    min-height: max-content;
+  }
+
+  .route-review:not(.private-route) .review-map > :first-child {
+    min-height: 160px;
+  }
+
+  .review-panel:not(.private-review) {
+    container-type: inline-size;
+  }
+
+  /* At double text size a zone heading and Overview no longer fit
+     side by side. Let navigation grow onto another line as well. */
+  @container (width <= 16rem) {
+    .zone-details > section {
+      padding-inline: 8px;
+    }
+
+    .zone-details > section > .flex {
+      flex-wrap: wrap;
+    }
+
+    .zone-details > section > .flex > button {
+      flex-basis: auto;
+    }
   }
 
   .review-panel {
