@@ -456,6 +456,9 @@ func (c *Client) traceShape(ctx context.Context, shape string, points []planner.
 		}
 	}
 	if err != nil {
+		if mismatch != nil {
+			err = mismatch.describe(points, err)
+		}
 		return nil, fmt.Errorf("%w: %w", ErrWaysUnnamed, err)
 	}
 	if err := ctx.Err(); err != nil {

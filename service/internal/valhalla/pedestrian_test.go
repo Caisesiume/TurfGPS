@@ -383,8 +383,79 @@ func TestCarDoesNotRecoverPrefix(t *testing.T) {
 			return http.StatusOK, traceAnswer(encodeShape(shape), traceEdge{WayID: 91, EndShapeIndex: len(shape) - 1})
 		}})
 		edges, err := c.traceShape(t.Context(), encodeShape(points), points, costingCar)
-		if calls.Load() != 1 || !errors.Is(err, ErrWaysUnnamed) || len(edges) != 0 {
+		if calls.Load() != 1 || !errors.Is(err, ErrWaysUnnamed) || len(edges) != 0 ||
+			err.Error() != ErrWaysUnnamed.Error()+": the trace shape differs from the route" {
 			t.Fatalf("shape %v: %d calls, edges %v, err %v", shape, calls.Load(), edges, err)
 		}
+	}
+}
+
+// CI job 164815462139, lines 192 and 195. The second refusal occurs
+// during the exact prefix probe after a displaced return endpoint.
+func TestPedestrianTraceDiagnostics(t *testing.T) {
+	out := []planner.Point{
+		{Latitude: 57.698277, Longitude: 11.950520},
+		{Latitude: 57.698293, Longitude: 11.950627},
+		{Latitude: 57.698473, Longitude: 11.950558},
+		{Latitude: 57.698467, Longitude: 11.950498},
+		{Latitude: 57.698588, Longitude: 11.950449},
+		{Latitude: 57.698576, Longitude: 11.950332},
+	}
+	shift := planner.Point{Latitude: 57.698276, Longitude: 11.950521}
+	moved := slices.Clone(out)
+	moved[0] = shift
+	back := slices.Clone(out)
+	slices.Reverse(back)
+	displaced := slices.Clone(moved)
+	slices.Reverse(displaced)
+	duplicate := append(slices.Clone(back[:4]), back[3])
+	both := slices.Clone(moved)
+	both[5] = out[4]
+	reply := func(p []planner.Point) string {
+		return traceAnswer(encodeShape(p), traceEdge{WayID: 987654321, EndShapeIndex: len(p) - 1})
+	}
+	const mismatch = "the trace shape differs from the route"
+	for _, tc := range []struct {
+		name    string
+		route   []planner.Point
+		replies []string
+		want    string
+		failed  []planner.Point
+	}{
+		{"outbound", out, []string{reply(moved)},
+			"first endpoint displaced (first difference 0, requested 6, returned 6): " + mismatch, moved},
+		{"return", back, []string{reply(displaced), reply(duplicate)},
+			"last endpoint displaced (first difference 5, requested 6, returned 6): walking prefix: " +
+				"extra terminal duplicate (first difference 4, requested 4, returned 5): " + mismatch, duplicate},
+		{"both endpoints", out, []string{reply(both)},
+			"other shape change (first difference 0, requested 6, returned 6): " + mismatch, both},
+		{"missing terminal", out, []string{reply(out[:5]), reply(out[:2])},
+			"missing terminal (first difference 5, requested 6, returned 5): checking final walking segment: " +
+				"other shape change (first difference 0, requested 2, returned 2): " + mismatch, out[:2]},
+		{"incomplete", out, []string{traceAnswer(encodeShape(moved), traceEdge{WayID: 1, EndShapeIndex: 4})},
+			"the edges end at point 4 of 6, want the shape covered to its last", nil},
+		{"malformed prefix", back, []string{reply(displaced), "{}"},
+			"last endpoint displaced (first difference 5, requested 6, returned 6): walking prefix: the trace answer carries no shape", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			c := startFake(t, &fakeEngine{trace: func(req map[string]any) (int, string) {
+				i := int(calls.Add(1)) - 1
+				if i >= len(tc.replies) {
+					return 500, ""
+				}
+				if i == 1 && tc.route[0] == back[0] && req["encoded_polyline"] != encodeShape(back[:4]) {
+					t.Error("wrong return prefix")
+				}
+				return 200, tc.replies[i]
+			}})
+			edges, err := c.traceShape(t.Context(), encodeShape(tc.route), tc.route, costingPedestrian)
+			var m *traceMismatch
+			if edges != nil || int(calls.Load()) != len(tc.replies) || !errors.Is(err, ErrWaysUnnamed) ||
+				errors.As(err, &m) != (tc.failed != nil) || m != nil && !slices.Equal(m.shape, tc.failed) ||
+				err.Error() != ErrWaysUnnamed.Error()+": "+tc.want {
+				t.Fatalf("%d traces, %d edges, error %v", calls.Load(), len(edges), err)
+			}
+		})
 	}
 }

@@ -34,26 +34,29 @@ func TraceWalk(ctx context.Context, router PedestrianRouter, source PedestrianWa
 		return WalkTrace{}, fmt.Errorf("%w: incomplete walking request", ErrAccessUnchecked)
 	}
 	var trace WalkTrace
-	for _, path := range []*PedestrianPath{&trace.Outbound, &trace.Return} {
+	for _, leg := range []struct {
+		direction string
+		path      *PedestrianPath
+	}{{"outbound", &trace.Outbound}, {"return", &trace.Return}} {
 		if err := ctx.Err(); err != nil {
 			return WalkTrace{}, err
 		}
 		p, err := router.PedestrianPath(ctx, from, to)
 		if err != nil {
-			return WalkTrace{}, fmt.Errorf("%w: walking route: %w", ErrAccessUnchecked, err)
+			return WalkTrace{}, fmt.Errorf("%w: %s walking route: %w", ErrAccessUnchecked, leg.direction, err)
 		}
 		if err := ctx.Err(); err != nil {
 			return WalkTrace{}, err
 		}
 		if p.RequestedFrom != from || p.RequestedTo != to {
-			return WalkTrace{}, fmt.Errorf("%w: wrong pedestrian request", ErrAccessUnchecked)
+			return WalkTrace{}, fmt.Errorf("%w: %s wrong pedestrian request", ErrAccessUnchecked, leg.direction)
 		}
 		shape, err := joinEdges(p.Edges)
 		if err != nil {
-			return WalkTrace{}, fmt.Errorf("%w: walking geometry: %w", ErrAccessUnchecked, err)
+			return WalkTrace{}, fmt.Errorf("%w: %s walking geometry: %w", ErrAccessUnchecked, leg.direction, err)
 		}
 		if shape[0] == shape[len(shape)-1] {
-			return WalkTrace{}, fmt.Errorf("%w: collapsed walking leg", ErrAccessUnchecked)
+			return WalkTrace{}, fmt.Errorf("%w: %s collapsed walking leg", ErrAccessUnchecked, leg.direction)
 		}
 		p.Edges = slices.Clone(p.Edges)
 		for i, e := range p.Edges {
@@ -61,9 +64,12 @@ func TraceWalk(ctx context.Context, router PedestrianRouter, source PedestrianWa
 		}
 		ways, err := p.CheckWays(ctx, load, source)
 		if err != nil {
-			return WalkTrace{}, err
+			if err == context.Canceled || err == context.DeadlineExceeded {
+				return WalkTrace{}, err
+			}
+			return WalkTrace{}, fmt.Errorf("%s walking ways: %w", leg.direction, err)
 		}
-		*path = p
+		*leg.path = p
 		trace.Ways = append(trace.Ways, ways...)
 		from, to = to, from
 	}

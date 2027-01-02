@@ -127,3 +127,30 @@ func TestRoutedWalkAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestTraceWalkDirection(t *testing.T) {
+	for i, direction := range []string{"outbound", "return"} {
+		t.Run(direction, func(t *testing.T) {
+			failure := errors.New("trace refused")
+			calls, reads := 0, 0
+			router := walkEngine{path: func(a, b Point) (PedestrianPath, error) {
+				calls++
+				p := PedestrianPath{a, b, []Edge{{WayID: 1, Shape: []Point{a, b}}}}
+				if calls == i+1 {
+					return p, failure
+				}
+				return p, nil
+			}}
+			source := footSource(func(_ context.Context, l AccessLoad, _ []int64) (PedestrianWayBatch, error) {
+				reads++
+				return PedestrianWayBatch{Load: l}, nil
+			})
+			got, err := TraceWalk(t.Context(), router, source, AccessLoad{ID: 1, SHA256: "test"}, shops, northBy(1)(shops))
+			if calls != i+1 || reads != i || got.Outbound.Edges != nil || got.Return.Edges != nil || got.Ways != nil ||
+				!errors.Is(err, ErrAccessUnchecked) || !errors.Is(err, failure) ||
+				err.Error() != ErrAccessUnchecked.Error()+": "+direction+" walking route: trace refused" {
+				t.Fatalf("%d routes, %d reads, error %v", calls, reads, err)
+			}
+		})
+	}
+}
