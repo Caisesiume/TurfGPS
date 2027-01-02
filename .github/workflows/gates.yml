@@ -654,6 +654,19 @@ jobs:
           docker run --rm --network none --read-only -v "$RUNNER_TEMP/valhalla:/data:ro" \
             turn-probe /data/valhalla.json "$TURFGPS_TEST_TILE_STAMP"
 
+      - name: Valhalla — inspect native pedestrian edges and endpoint gaps
+        if: steps.scope.outputs.routing == 'true'
+        run: |
+          test "$TURFGPS_TEST_ACT_SHA256" = 5de875e4739bde9a90528e7fb2f68a019a083a143e876358e7800fdd86c3fb97
+          docker run --rm --network none --read-only --tmpfs /tmp:exec --entrypoint sh \
+            -v "$RUNNER_TEMP/valhalla:/data:ro" \
+            -v "$PWD/service/internal/valhalla/testdata/pedestrian:/src:ro" \
+            turn-probe -ec '
+              flags="$(pkg-config --cflags --libs libvalhalla libczmq libcurl spatialite sqlite3 luajit geos openssl libtiff-4 liblz4)"
+              g++ -std=c++20 -O1 -DNDEBUG -pthread /src/probe.cc -o /tmp/pedestrian $flags -lgeotiff
+              exec /tmp/pedestrian /data/valhalla.json "$1"
+            ' sh "$TURFGPS_TEST_TILE_STAMP"
+
       # Bound to the runner's loopback only, and ready when /status answers.
       - name: Valhalla — serve
         if: steps.scope.outputs.routing == 'true'
