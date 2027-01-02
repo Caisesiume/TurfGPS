@@ -105,6 +105,28 @@ func (m *traceMismatch) missingLast(route []planner.Point) bool {
 
 func (*traceMismatch) Error() string { return "the trace shape differs from the route" }
 
+// Describe only validated walking mismatches. When recovery fails, wrap
+// its error alone so errors.As still finds the final failed trace.
+func (m *traceMismatch) describe(route []planner.Point, err error) error {
+	n, k := len(route), len(m.shape)
+	first := 0
+	for first < min(n, k) && route[first] == m.shape[first] {
+		first++
+	}
+	kind := "other shape change"
+	switch {
+	case n == k && first == 0 && n > 1 && slices.Equal(route[1:], m.shape[1:]):
+		kind = "first endpoint displaced"
+	case n == k && first == n-1:
+		kind = "last endpoint displaced"
+	case first == k && k == n-1:
+		kind = "missing terminal"
+	case first == n && k == n+1 && n > 0 && m.shape[n] == route[n-1]:
+		kind = "extra terminal duplicate"
+	}
+	return fmt.Errorf("%s (first difference %d, requested %d, returned %d): %w", kind, first, n, k, err)
+}
+
 type walkVertex struct {
 	Lat          float64 `json:"lat"`
 	Lon          float64 `json:"lon"`
@@ -152,7 +174,7 @@ func (c *Client) retraceWalk(ctx context.Context, shape string, points []planner
 		}
 		edges, err = c.matchWalkEndpoints(ctx, prefix, mismatch.edges)
 		if err != nil {
-			return nil, fmt.Errorf("walking prefix final segment: %w", err)
+			return nil, fmt.Errorf("walking prefix final segment: %w", mismatch.describe(prefix, err))
 		}
 	} else if err != nil {
 		return nil, fmt.Errorf("walking prefix: %w", err)
@@ -201,6 +223,10 @@ func (c *Client) exactWalkPart(ctx context.Context, req traceRequest, points []p
 	}
 	edges, err := indexedEdges(raw, points, slices.Equal[[]planner.Point])
 	if err != nil {
+		var mismatch *traceMismatch
+		if errors.As(err, &mismatch) {
+			return nil, mismatch.describe(points, err)
+		}
 		return nil, err
 	}
 	// Includes zero-index spans expanded to two copies of a vertex.
@@ -221,6 +247,10 @@ func (c *Client) matchWalkEndpoints(ctx context.Context, points []planner.Point,
 	}
 	terminal, err := tracedEdges(raw, pair)
 	if err != nil {
+		var mismatch *traceMismatch
+		if errors.As(err, &mismatch) {
+			err = mismatch.describe(pair, err)
+		}
 		return nil, fmt.Errorf("checking final walking segment: %w", err)
 	}
 	// tracedEdges verified full indexed coverage and sameWalk with two
