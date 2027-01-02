@@ -636,12 +636,23 @@ jobs:
             -e ACT_FILE="$TURFGPS_TEST_ACT_FILE" -e TILE_STAMP="$TURFGPS_TEST_TILE_STAMP" "$VALHALLA_IMAGE" sh -c '
             valhalla_build_config --mjolnir-tile-dir /data/tiles --mjolnir-tile-extract /data/tiles.tar \
               --mjolnir-traffic-extract "" --mjolnir-admin /data/admins.sqlite --mjolnir-timezone /data/tz.sqlite \
-              --mjolnir-dataset-id "$TILE_STAMP" --service-limits-status-allow-verbose true \
+              --mjolnir-dataset-id "$TILE_STAMP" --mjolnir-keep-osm-node-ids true \
+              --service-limits-status-allow-verbose true \
               > /data/valhalla.json &&
             valhalla_build_tiles -c /data/valhalla.json "$ACT_FILE"'
           built=$((SECONDS - start))
           echo "image pulled in ${pulled}s, tiles built in ${built}s"
           echo "Valhalla: image pulled in ${pulled}s, tiles built in ${built}s" >> "$GITHUB_STEP_SUMMARY"
+
+      # Read the same tiles through the pinned engine's own car costing.
+      # This independent fixture probe cannot publish a parking inventory.
+      - name: Valhalla — check direct car turn decisions
+        if: steps.scope.outputs.routing == 'true'
+        run: |
+          docker build --build-arg "VALHALLA_IMAGE=$VALHALLA_IMAGE" -t turn-probe \
+            service/internal/valhalla/testdata/turns
+          docker run --rm --network none --read-only -v "$RUNNER_TEMP/valhalla:/data:ro" \
+            turn-probe /data/valhalla.json "$TURFGPS_TEST_TILE_STAMP"
 
       # Bound to the runner's loopback only, and ready when /status answers.
       - name: Valhalla — serve
