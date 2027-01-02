@@ -177,7 +177,10 @@ function gateStroke(shape: XY[], segment: number, at: XY, scale: number) {
   return [...before.reverse(), '0,0', ...after].join(' ')
 }
 
-const controls = 'grid min-h-11 min-w-11 place-items-center rounded-full bg-white text-[#112337] shadow-[0_2px_10px_#16304720] active:bg-slate-100'
+// Round the artwork only. Keep the whole button tappable and enlarged
+// symbols out of the neighbouring button's hit area.
+const control = 'grid size-11 place-items-center'
+const zoomIcon = 'pointer-events-none size-[min(1em,32px)]'
 const empty: MapZone[] = []
 type Props = {
   journey: Journey
@@ -269,6 +272,8 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
     }
   }
   const onScreen = (p: XY) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height
+  // Pin Tailwind spacing to 4 CSS px on controls, zones and stop callouts
+  // so their hit areas match these bounds independently of the root font.
   const controlsLeft = width - 52
   const clearOfControls = (p: XY, halfWidth: number, halfHeight: number) =>
     p.x + halfWidth <= controlsLeft || p.y - halfHeight >= 153
@@ -541,7 +546,7 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
           (walks.length ? ' Dashed lines show walks to zones and back.' : '') +
           (selectedWalk ? ' Walk to ' + selectedWalk.label + ' and back.' : '') +
           (onPick ? ' Tap to preview a stop or press Enter to pick the centre.' : '')} tabIndex={0}
-          className="group absolute inset-0 block h-full w-full touch-none cursor-grab select-none focus-visible:outline-offset-[-3px] active:cursor-grabbing"
+          className="group absolute inset-0 block h-full w-full touch-none cursor-grab select-none *:pointer-events-none focus-visible:outline-offset-[-3px] active:cursor-grabbing"
           viewBox={'0 0 ' + width + ' ' + height}
           {...touch}
           onKeyDown={event => {
@@ -644,7 +649,7 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
         {callouts.map(({ pos, label, ordinal }) => {
           const style = { left: pos.x, top: pos.y }
           const badge = <span className="max-w-24 truncate rounded-lg bg-orange-900 px-2 py-1 text-[13px] font-semibold leading-5 text-white shadow-sm">{label}</span>
-          const classes = 'absolute grid h-11 w-24 -translate-1/2 place-items-center'
+          const classes = 'absolute grid h-11 w-24 -translate-1/2 place-items-center [--spacing:4px]'
           return ordinal !== undefined && onPlaced && !onPick
             ? <button type="button" key={label} aria-label={label} style={style} className={classes + ' touch-none'} {...touch}
                 onClick={() => onPlaced(ordinal)}>{badge}</button>
@@ -659,8 +664,8 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
               if (!onScreen(anchor)) move({ ...pins[i]!.point, scale: view.scale })
             }}
             style={{ left: onScreen(anchor) ? pos.x : -44, top: onScreen(anchor) ? pos.y : -44 }}
-            className="group absolute grid size-11 touch-none -translate-1/2 place-items-center rounded-full aria-pressed:z-10">
-            <span className={'grid place-items-center rounded-full bg-[#007664] font-bold text-white shadow-[0_2px_7px_#092b3c70] ring-white group-aria-pressed:size-10 group-aria-pressed:bg-[#112337] ' +
+            className="group absolute grid size-11 touch-none -translate-1/2 place-items-center rounded-full [--spacing:4px] aria-pressed:z-10">
+            <span className={'pointer-events-none grid place-items-center rounded-full bg-[#007664] font-bold leading-none text-white shadow-[0_2px_7px_#092b3c70] ring-white group-aria-pressed:size-10 group-aria-pressed:bg-[#112337] ' +
               (crowded ? 'size-7 text-sm ring-2' : 'size-9 text-[17px] ring-[3px]')}>
               {i + 1}
             </span>
@@ -673,16 +678,25 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
             {zones[index]!.name}
           </span>
         ))}
-        <div className="absolute right-2 top-3 flex flex-col gap-2 text-xl font-medium">
-          <button type="button" className={controls} aria-label="Fit route" onClick={() => move('overview')}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <div className="absolute right-2 top-3 flex flex-col gap-2 text-xl font-medium leading-none [--spacing:4px]">
+          <button type="button" className={control + ' group'} aria-label="Fit route" onClick={() => move('overview')}>
+            <svg className="pointer-events-none size-11 rounded-full bg-white p-3 shadow-[0_2px_10px_#16304720] group-active:bg-slate-100"
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M8 13l3-4 3 6 2-3" />
             </svg>
           </button>
-          <div className="overflow-hidden rounded-full bg-white shadow-sm">
-            <button type="button" className="block size-11" aria-label="Zoom in" onClick={() => zoom(2)}>+</button>
+          <div className="rounded-full bg-white shadow-sm">
+            <button type="button" className={control} aria-label="Zoom in" onClick={() => zoom(2)}>
+              <svg className={zoomIcon} viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M5 12h14M12 5v14" />
+              </svg>
+            </button>
             <div className="mx-3 h-px bg-slate-100" />
-            <button type="button" className="block size-11" aria-label="Zoom out" onClick={() => zoom(0.5)}>−</button>
+            <button type="button" className={control} aria-label="Zoom out" onClick={() => zoom(0.5)}>
+              <svg className={zoomIcon} viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M5 12h14" />
+              </svg>
+            </button>
           </div>
         </div>
       </div>
