@@ -80,13 +80,21 @@ test.each([[370, 324], [332, 306], [196, 352]] as const)('a selected 30 m walk c
   render(<RouteMap journey={journey} zones={[{ ...zone, ...end, walk }]} active={0} />)
   resize(w, h)
   const pin = screen.getByLabelText('Zone 1, East')
-  const fit = screen.getByLabelText('Fit route')
-  const out = screen.getByLabelText('Zoom out')
+  const fit = screen.getByRole('button', { name: 'Fit route' })
+  const zoomIn = screen.getByRole('button', { name: 'Zoom in' })
+  const out = screen.getByRole('button', { name: 'Zoom out' })
   const controls = fit.parentElement!
   expect([...controls.classList]).toEqual(expect.arrayContaining(['[--spacing:4px]', 'right-2', 'top-3', 'gap-2', 'text-xl']))
-  for (const button of [fit, screen.getByLabelText('Zoom in'), out]) {
+  for (const button of [fit, zoomIn, out]) {
     expect(controls.contains(button)).toBe(true)
     expect(button.classList.contains('size-11')).toBe(true)
+    // At 200% a minus text node used to intercept the bottom of Zoom in.
+    // Only the rectangular button should participate in hit testing.
+    expect(button.textContent).toBe('')
+    const icon = button.querySelector('svg[aria-hidden="true"]')
+    expect(icon?.classList.contains('pointer-events-none')).toBe(true)
+    expect(button.classList.contains('rounded-full')).toBe(false)
+    expect(button.parentElement!.classList.contains('overflow-hidden')).toBe(false)
   }
   expect(out.previousElementSibling!.classList.contains('h-px')).toBe(true)
   expect([...pin.classList]).toEqual(expect.arrayContaining(['[--spacing:4px]', 'size-11', '-translate-1/2']))
@@ -94,6 +102,13 @@ test.each([[370, 324], [332, 306], [196, 352]] as const)('a selected 30 m walk c
   const width = () => path()[1]![0] - path()[0]![0]
   const before = width()
   expect(before).toBeCloseTo(w - 124)
+  fireEvent.click(zoomIn)
+  expect(width()).toBeCloseTo(before * 2)
+  // Chrome can redirect touches near Zoom out to the enlarged route line.
+  const map = screen.getByRole('img', { name: /^Driving route/ })
+  expect(map.classList.contains('*:pointer-events-none')).toBe(true)
+  fireEvent.click(out)
+  expect(width()).toBeCloseTo(before)
   fireEvent.click(out)
   expect(width()).toBeCloseTo(before / 2)
 })

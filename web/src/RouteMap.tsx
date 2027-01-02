@@ -177,7 +177,10 @@ function gateStroke(shape: XY[], segment: number, at: XY, scale: number) {
   return [...before.reverse(), '0,0', ...after].join(' ')
 }
 
-const controls = 'grid size-11 place-items-center rounded-full bg-white text-[#112337] shadow-[0_2px_10px_#16304720] active:bg-slate-100'
+// Round the artwork only. Keep the whole button tappable and enlarged
+// symbols out of the neighbouring button's hit area.
+const control = 'grid size-11 place-items-center'
+const zoomIcon = 'pointer-events-none size-[min(1em,32px)]'
 const empty: MapZone[] = []
 type Props = {
   journey: Journey
@@ -543,7 +546,7 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
           (walks.length ? ' Dashed lines show walks to zones and back.' : '') +
           (selectedWalk ? ' Walk to ' + selectedWalk.label + ' and back.' : '') +
           (onPick ? ' Tap to preview a stop or press Enter to pick the centre.' : '')} tabIndex={0}
-          className="group absolute inset-0 block h-full w-full touch-none cursor-grab select-none focus-visible:outline-offset-[-3px] active:cursor-grabbing"
+          className="group absolute inset-0 block h-full w-full touch-none cursor-grab select-none *:pointer-events-none focus-visible:outline-offset-[-3px] active:cursor-grabbing"
           viewBox={'0 0 ' + width + ' ' + height}
           {...touch}
           onKeyDown={event => {
@@ -676,15 +679,24 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
           </span>
         ))}
         <div className="absolute right-2 top-3 flex flex-col gap-2 text-xl font-medium leading-none [--spacing:4px]">
-          <button type="button" className={controls} aria-label="Fit route" onClick={() => move('overview')}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <button type="button" className={control + ' group'} aria-label="Fit route" onClick={() => move('overview')}>
+            <svg className="pointer-events-none size-11 rounded-full bg-white p-3 shadow-[0_2px_10px_#16304720] group-active:bg-slate-100"
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M8 13l3-4 3 6 2-3" />
             </svg>
           </button>
-          <div className="overflow-hidden rounded-full bg-white shadow-sm">
-            <button type="button" className="block size-11" aria-label="Zoom in" onClick={() => zoom(2)}>+</button>
+          <div className="rounded-full bg-white shadow-sm">
+            <button type="button" className={control} aria-label="Zoom in" onClick={() => zoom(2)}>
+              <svg className={zoomIcon} viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M5 12h14M12 5v14" />
+              </svg>
+            </button>
             <div className="mx-3 h-px bg-slate-100" />
-            <button type="button" className="block size-11" aria-label="Zoom out" onClick={() => zoom(0.5)}>−</button>
+            <button type="button" className={control} aria-label="Zoom out" onClick={() => zoom(0.5)}>
+              <svg className={zoomIcon} viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M5 12h14" />
+              </svg>
+            </button>
           </div>
         </div>
       </div>
