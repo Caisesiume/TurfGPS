@@ -1310,6 +1310,33 @@ followed by its legal successor. Include histories outside the paths
 chosen for this journey. Reject either file on a failed read, missing
 or extra rows, ambiguity or disagreement with the checked graph.
 
+**Preparing the offline engine inventory (#300).** From `service/`, use
+the exact build identity and an independently obtained SHA-256 pin for
+the engine expansions (64 lowercase hex digits).
+
+```sh
+go run ./cmd/turfgps parking-export inventory -load "$LOAD_ID" -extract "$EXTRACT_SHA256" \
+  -profile "$PROFILE" -tiles "$TILE_VERSION" -partition "$PARTITION" \
+  -expansions expansions.tsv -expansions-sha256 "$EXPANSIONS_PIN" -out engine.tsv
+```
+
+Use the TSV header above with `expansions-v1`, the five build fields and
+the row count. Each row gives the consecutive ID starting at 1, the seven
+state fields, allowed successor IDs, denied successor IDs and a dead-end
+flag. Write each list in strictly increasing order, comma-separated, or
+`-` if empty. Set the flag to `1` exactly when no successor is allowed,
+otherwise `0`.
+
+The offline command accepts at most 64 MiB of expansions input in total.
+Each line, including its line ending, must fit in the scanner's 64 KiB
+buffer. Do not assume these limits support country-scale builds. Stop if
+either limit is exceeded. Never truncate the input to fit.
+
+The command creates a new private `engine-v1` file and refuses existing
+paths. It cannot detect states omitted by the engine or false denials.
+Never infer access from missing evidence. Obtain an independent pin for
+`engine.tsv` before using it below.
+
 **Preparing a private direction worksheet (#300 AC18 D3).** From
 `service/`, supply the exact load, extract, car profile, tile version and
 partition from the build record. Obtain the engine SHA-256 separately
