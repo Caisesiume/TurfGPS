@@ -3,8 +3,11 @@
 package valhalla
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -16,6 +19,9 @@ import (
 )
 
 const (
+	turnSecondFrom   = 1157945285
+	turnSecondOrigin = 10768878050
+	turnSecondMid    = 1773701550
 	turnFrom         = 1298044815
 	turnLeft         = 220168920
 	turnStraight     = 28638795
@@ -39,15 +45,14 @@ func (*turnFixture) Header(osmpbf.Header) error { return nil }
 
 func (f *turnFixture) Node(n osmpbf.Node) error {
 	switch n.ID {
-	case turnOrigin, turnMid, turnVia, turnLeftEnd, turnStraightEnd, turnExitMid, turnExitEnd:
+	case turnSecondOrigin, turnSecondMid, turnOrigin, turnMid, turnVia, turnLeftEnd, turnStraightEnd, turnExitMid, turnExitEnd:
 		f.points[n.ID] = planner.Point{Latitude: n.Latitude, Longitude: n.Longitude}
 	}
 	return nil
 }
 
 func (f *turnFixture) Way(w osmpbf.Way) error {
-	switch w.ID {
-	case turnFrom, turnLeft, turnStraight, turnContinuation:
+	if slices.Contains(w.Nodes, turnVia) || w.ID == turnContinuation {
 		f.ways[w.ID] = w
 	}
 	return nil
@@ -62,13 +67,15 @@ func (f *turnFixture) Relation(r osmpbf.Relation) error {
 
 func readParkingTurn(t *testing.T) map[int64]planner.Point {
 	t.Helper()
-	file, err := os.Open("testdata/goteborg-inom-vallgraven.osm.pbf")
+	data, err := os.ReadFile(historyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	if digest := fmt.Sprintf("%x", sha256.Sum256(data)); digest != historySHA256 {
+		t.Fatalf("unexpected Göteborg extract SHA-256: %s", digest)
+	}
 	f := turnFixture{points: make(map[int64]planner.Point), ways: make(map[int64]osmpbf.Way)}
-	if err := osmpbf.Read(file, &f); err != nil {
+	if err := osmpbf.Read(bytes.NewReader(data), &f); err != nil {
 		t.Fatal(err)
 	}
 	r := f.restriction
@@ -80,18 +87,23 @@ func readParkingTurn(t *testing.T) map[int64]planner.Point {
 	if r.ConflictingTags || !maps.Equal(r.Tags, map[string]string{"type": "restriction", "restriction": "no_left_turn"}) || !slices.Equal(r.Members, members) {
 		t.Fatalf("expected unconditional no_left_turn in relation 2911511, got %+v", r)
 	}
-	for id, nodes := range map[int64][]int64{
+	want := map[int64][]int64{
+		turnSecondFrom:   {turnSecondOrigin, turnSecondMid, turnVia},
 		turnFrom:         {turnOrigin, turnMid, turnVia},
 		turnLeft:         {turnVia, turnLeftEnd},
 		turnContinuation: {turnLeftEnd, turnExitMid, turnExitEnd},
 		turnStraight:     {turnVia, turnStraightEnd},
-	} {
+	}
+	if len(f.ways) != len(want) {
+		t.Fatalf("expected four junction ways and one continuation, got %+v", f.ways)
+	}
+	for id, nodes := range want {
 		w := f.ways[id]
 		if w.Tags["oneway"] != "yes" || !slices.Equal(w.Nodes, nodes) {
 			t.Fatalf("expected one-way %d along %v, got %+v", id, nodes, w)
 		}
 	}
-	if len(f.points) != 7 {
+	if len(f.points) != 9 {
 		t.Fatalf("missing turn endpoints: %v", f.points)
 	}
 	return f.points
@@ -104,7 +116,7 @@ func TestParkingTurnFixture(t *testing.T) {
 // #300: inspect the pinned engine's original car routes. A trace of
 // the short approach differs from the route in 3.9.1, so it cannot
 // certify way IDs. Keep the production refusal as a separate assertion.
-// The PBF defines the three arms. No parking access is inferred here.
+// The PBF defines both approaches and both exits. No parking access is inferred here.
 func TestParkingTurnAcrossIndependentLegs(t *testing.T) {
 	points := readParkingTurn(t)
 	client, err := New(engineUnderTest(t), 30*time.Second)
@@ -116,47 +128,59 @@ func TestParkingTurnAcrossIndependentLegs(t *testing.T) {
 		t.Fatalf("expected refusal of unverified approach trace, got %v", err)
 	}
 
-	in := turnRouteShape(t, client, points, turnOrigin, turnVia)
-	if !matchesTurnShape(points, in, turnOrigin, turnMid, turnVia) {
-		t.Fatalf("unexpected approach: %v", in)
+	// Drive beyond the 4.9 m left arm to avoid a stationary snap at
+	// the junction. Still require the short arm in the ordered shape.
+	for from, approach := range map[int64][]int64{
+		turnFrom:       {turnOrigin, turnMid, turnVia},
+		turnSecondFrom: {turnSecondOrigin, turnSecondMid, turnVia},
+	} {
+		for to, departure := range map[int64][]int64{
+			turnStraight: {turnVia, turnStraightEnd},
+			turnLeft:     {turnVia, turnLeftEnd, turnExitMid, turnExitEnd},
+		} {
+			t.Run(fmt.Sprintf("%d_to_%d", from, to), func(t *testing.T) {
+				start, end := approach[0], departure[len(departure)-1]
+				want := slices.Concat(approach, departure[1:])
+				t.Logf("split node order %v", want)
+				whole := turnRouteShape(t, client, points, start, end)
+				t.Logf("uninterrupted %v", whole)
+				in := turnRouteShape(t, client, points, start, turnVia)
+				out := turnRouteShape(t, client, points, turnVia, end)
+				t.Logf("split %v + %v", in, out)
+				if !matchesTurnShape(points, in, approach...) || !matchesTurnShape(points, out, departure...) {
+					t.Fatal("independent legs differ from the ordered source arms")
+				}
+				detour := slices.ContainsFunc(whole, func(p planner.Point) bool {
+					return metresFrom(p, in) > .25 && metresFrom(p, out) > .25
+				})
+				t.Logf("uninterrupted drive leaves split path by >0.25 m: %t", detour)
+				if from == turnFrom && to == turnLeft {
+					checkRestrictedTurn(t, points, whole, detour)
+				} else if !matchesTurnShape(points, whole, want...) {
+					t.Fatalf("expected uninterrupted geometry along %v", want)
+				}
+			})
+		}
 	}
-	// The first left arm is just 4.9 m long. Valhalla can snap its
-	// endpoint back onto the junction and return a stationary leg.
-	// Drive the full one-way continuation and require the short arm too.
-	for _, end := range []int64{turnStraightEnd, turnExitEnd} {
-		out := turnRouteShape(t, client, points, turnVia, end)
-		arm := []int64{turnVia, end}
-		if end == turnExitEnd {
-			arm = []int64{turnVia, turnLeftEnd, turnExitMid, end}
+}
+
+func checkRestrictedTurn(t *testing.T, points map[int64]planner.Point, whole []planner.Point, detour bool) {
+	t.Helper()
+	// The no-left-turn must displace the drive from the split path.
+	// Check every visit in case the uninterrupted drive loops back.
+	for i := 3; i < len(whole); i++ {
+		if matchesTurnShape(points, whole[i-3:i+1], turnOrigin, turnMid, turnVia, turnLeftEnd) {
+			t.Fatal("uninterrupted drive took the prohibited turn")
 		}
-		if !matchesTurnShape(points, out, arm...) {
-			t.Fatalf("unexpected independent departure: %v", out)
-		}
-		whole := turnRouteShape(t, client, points, turnOrigin, end)
-		t.Logf("exit %d, split %v + %v, uninterrupted %v", end, in, out, whole)
-		if end == turnStraightEnd {
-			if !matchesTurnShape(points, whole, turnOrigin, turnMid, turnVia, end) {
-				t.Fatalf("straight control differs from split: %v", whole)
-			}
-			continue
-		}
-		// The no-left-turn must displace the drive from the split path.
-		// Check every visit in case the uninterrupted drive loops back.
-		for i := 3; i < len(whole); i++ {
-			if matchesTurnShape(points, whole[i-3:i+1], turnOrigin, turnMid, turnVia, turnLeftEnd) {
-				t.Fatal("uninterrupted drive took the prohibited turn")
-			}
-		}
-		if !slices.ContainsFunc(whole, func(p planner.Point) bool {
-			return metresFrom(p, in) > .25 && metresFrom(p, out) > .25
-		}) {
-			t.Fatal("no detour away from the prohibited split path")
-		}
+	}
+	if !detour {
+		t.Fatal("no detour away from the prohibited split path")
 	}
 }
 
 func turnRouteShape(t *testing.T, client *Client, points map[int64]planner.Point, a, b int64) []planner.Point {
 	t.Helper()
+	t.Logf("requesting car route %d to %d", a, b)
 	from, to := points[a], points[b]
 	raw, err := client.post(t.Context(), client.routeURL, routeRequest{
 		Locations: []location{{Lat: from.Latitude, Lon: from.Longitude}, {Lat: to.Latitude, Lon: to.Longitude}},
