@@ -339,12 +339,16 @@ test('exhaustion leaves the drive and placed stop intact and allows one undo fro
   checkRequest(post, 1, { revision: 1, route: 0, action: 'undo' })
 })
 
-test.each([409, 410, 'stale revision', 'moved zone'])('%s keeps the proposal browsable but requires replanning for edits', async failure => {
+test.each([201, 204, 409, 410, 'stale revision', 'moved zone'])('%s keeps the proposal browsable but requires replanning for edits', async failure => {
   const undo = report([pier, lake], failure === 'stale revision' ? 1 : 2)
   if (failure === 'moved zone') undo.routeInfo[0]!.map.zones[0]!.longitude += 0.001
+  const status = typeof failure === 'number' ? failure : 200
+  const response = status === 200 || status === 201
+    ? Response.json(undo, { status })
+    : new Response(status === 204 ? null : token, { status })
   const post = network()
     .mockResolvedValueOnce(Response.json(report([oak, lake], 1, pier.id, oak.id)))
-    .mockResolvedValueOnce(typeof failure === 'number' ? new Response(token, { status: failure }) : Response.json(undo))
+    .mockResolvedValueOnce(response)
   render(view(report([pier, lake])))
   click('Review zones')
   click(/Suggest another/)
@@ -353,6 +357,9 @@ test.each([409, 410, 'stale revision', 'moved zone'])('%s keeps the proposal bro
   click('Previous')
   click(failure === 410 ? /Suggest another/ : /Undo/)
   expect((await screen.findByRole('alert')).textContent).toMatch(/Replan your journey/)
+  const retry = screen.queryByRole('button', { name: 'Undo' })
+  if (retry) fireEvent.click(retry)
+  expect(post).toHaveBeenCalledTimes(2)
   expect(screen.queryAllByRole('button', { name: /Suggest another|Undo|Keep zone/ })).toHaveLength(0)
   expect(screen.queryByText(/kept ·/)).toBeNull()
   pins('Oak', 'Lake')
@@ -391,11 +398,19 @@ test('switching routes preserves a conflict until a fresh solve', async () => {
   expect(screen.getByRole('button', { name: /Suggest another/ })).toBeTruthy()
 })
 
-test('422 hides the previous undo success and allows another attempt', async () => {
+test.each([
+  { failure: 422, message: /safe/i },
+  { failure: 504, message: /timed out/i },
+  { failure: 500, message: /Replan your journey/ },
+  { failure: 'network', message: /Replan your journey/ },
+])('$failure hides the previous undo success and allows another attempt', async ({ failure, message }) => {
   network()
     .mockResolvedValueOnce(Response.json(report([oak], 1, pier.id, oak.id)))
     .mockResolvedValueOnce(Response.json(report([pier], 2)))
-    .mockResolvedValueOnce(new Response(null, { status: 422 }))
+    .mockImplementationOnce(async () => {
+      if (typeof failure === 'string') throw new TypeError('Failed to fetch')
+      return new Response(null, { status: failure })
+    })
     .mockResolvedValueOnce(Response.json(report([hill], 3, pier.id, hill.id)))
   render(view(report([pier])))
   click('Review zones')
@@ -404,7 +419,7 @@ test('422 hides the previous undo success and allows another attempt', async () 
   click(/Undo/)
   await screen.findByText('Zone restored.')
   click(/Suggest another/)
-  expect((await screen.findByRole('alert')).textContent).toMatch(/safe/i)
+  expect((await screen.findByRole('alert')).textContent).toMatch(message)
   expect(screen.queryByText('Zone restored.')).toBeNull()
   click(/Suggest another/)
   await screen.findByRole('heading', { name: 'Hill' })
