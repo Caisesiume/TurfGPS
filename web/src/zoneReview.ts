@@ -188,7 +188,7 @@ export async function editReview(report: Report, route: number, action: ReviewAc
     case 422: throw new Error('The service could not verify a safe change. Your route is unchanged.')
     case 200: break
     default:
-      if (isPrivate) throw new ReviewUnavailableError(replan)
+      if (isPrivate || response.ok) throw new ReviewUnavailableError(replan)
       if (response.status === 504) throw new Error('The change timed out. Replan your journey to review zones again.')
       throw new Error(replan)
   }
@@ -222,9 +222,6 @@ export async function editReview(report: Report, route: number, action: ReviewAc
     return next
   } catch {
     // A successful HTTP response may have advanced the review on the service.
-    if (isPrivate || report.review?.reserve || report.routeInfo?.[route]?.additionalTimeRangeSeconds) {
-      throw new ReviewUnavailableError(replan)
-    }
-    throw new Error(replan)
+    throw new ReviewUnavailableError(replan)
   }
 }
