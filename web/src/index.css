@@ -87,6 +87,44 @@ button:not(:disabled), select {
   .private-route .review-map {
     grid-area: 1 / 1 / 3 / 2;
   }
+
+  /* Let the map, including its key and attribution, set the minimum
+     height above a full-width confirmation. */
+  .private-route:has(.private-confirmation) {
+    grid-template-rows: auto auto;
+  }
+
+  /* When the warning and both choices outgrow the narrow column, use
+     the full width below the map and details, in the same scroll area. */
+  @container (height <= 10rem) and (width <= 18rem) {
+    .private-route:has(.private-confirmation) .review-map {
+      height: 100cqh;
+      min-height: max-content;
+    }
+
+    .private-review:has(.private-confirmation),
+    .private-review > div:has(.private-confirmation) {
+      display: contents;
+    }
+
+    .private-review > div:has(.private-confirmation) > section {
+      grid-area: 2 / 2;
+      margin-inline: 6px;
+      overscroll-behavior-y: auto;
+    }
+
+    .private-review > div:has(.private-confirmation) > [role=alert],
+    .private-confirmation {
+      grid-column: 1 / -1;
+      margin-inline: 6px;
+      padding-block: 4px;
+    }
+
+    .private-confirmation {
+      --spacing: 4px;
+      padding-bottom: max(6px, env(safe-area-inset-bottom));
+    }
+  }
 }
 
 .private-route {
