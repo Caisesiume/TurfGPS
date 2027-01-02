@@ -701,10 +701,15 @@ export default function RouteMap({ journey, zones = empty, visits, active, onZon
         </div>
       </div>
       {import.meta.env.VITE_LOCAL_MAP_TILES === 'true' && (
-        // Reserve two lines even when healthy so coverage never resizes the observed map.
-        <div className="grid min-h-9 shrink-0 grid-cols-[45%_55%] items-center bg-white px-2 text-slate-800">
-          <span role="status" className="text-sm leading-4 font-semibold">{tiled ? tileNotice : 'Map unavailable'}</span>
-          <a className="text-right text-xs leading-4 underline" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>
+        // Stack before splitting either label's longest word. Size the status cell
+        // for both notices even when healthy so coverage never resizes the map.
+        <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1 bg-white px-[8px] wrap-break-word text-slate-800">
+          <span role="status" className="grid min-w-0 flex-[1_1_min-content] text-sm leading-4 font-semibold
+            before:invisible before:[grid-area:1/1] before:content-['Map_unavailable']
+            after:invisible after:[grid-area:1/1] after:content-['Map_incomplete']">
+            <span className="[grid-area:1/1]">{tiled ? tileNotice : 'Map unavailable'}</span>
+          </span>
+          <a className="min-w-0 flex-[1_1_min-content] text-right text-xs leading-4 underline" href="https://www.openstreetmap.org/copyright" referrerPolicy="no-referrer" rel="noreferrer" target="_blank">© OpenStreetMap contributors</a>
         </div>
       )}
       {markers.some(m => m.overflow) && (

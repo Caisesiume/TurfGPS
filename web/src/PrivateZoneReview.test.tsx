@@ -116,6 +116,38 @@ test('focused actions and one persistent announcement follow Keep across visits'
   }
 })
 
+test('pointer focus leaves private actions in place until the click lands', () => {
+  render(<RecommendedRoute report={report([1])} onEdit={vi.fn()} />)
+  fireEvent.click(button(/^Review zones$/))
+  const row = screen.getByRole('listitem')
+  const details = screen.getByRole('region', { name: 'Stops and route details' })
+  const warning = screen.getByRole('alert')
+  const revealWarning = vi.fn()
+  warning.scrollIntoView = revealWarning
+  const scroll = vi.fn()
+  row.scrollIntoView = details.scrollIntoView = scroll
+  function pointerFocus(target: HTMLButtonElement) {
+    const matches = vi.spyOn(target, 'matches').mockReturnValue(false)
+    target.focus()
+    matches.mockRestore()
+    expect(scroll).not.toHaveBeenCalled()
+  }
+  pointerFocus(button(reject))
+  pointerFocus(button(/^Keep zone$/))
+  fireEvent.click(button(/^Keep zone$/))
+  pointerFocus(button(useRoute))
+  expect(revealWarning).not.toHaveBeenCalled()
+  fireEvent.click(button(useRoute))
+  expect(document.activeElement).toBe(button(/^Back to review$/))
+  expect(screen.getByRole('group', { name: 'Confirm route' }).getAttribute('aria-describedby')).toBe(warning.id)
+  pointerFocus(button(confirm))
+  expect(revealWarning).toHaveBeenCalledOnce()
+  expect(verifyPrivateReview).not.toHaveBeenCalled()
+  fireEvent.click(button(/^Back to review$/))
+  expect(document.activeElement).toBe(button(useRoute))
+  expect(verifyPrivateReview).not.toHaveBeenCalled()
+})
+
 test('focused rejection targets the second member and preserves it on retry', async () => {
   const initial = groupedReport()
   vi.mocked(editReview).mockRejectedValueOnce(new Error('Try again.'))

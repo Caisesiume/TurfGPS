@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { Journey, Point } from './journey'
 import type { StopEditor } from './useStopEditor'
 import RouteMap from './RouteMap'
@@ -103,6 +103,7 @@ export function RouteConfirmation(props: ConfirmationProps) {
 
 function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitList, details, pending, unavailable, verify, onConfirmed, update, readyTime, keptHeading, zoneReview, onReject, children }: ConfirmationProps) {
   const warningId = useId()
+  const warning = useRef<HTMLParagraphElement>(null)
   const visit = activeVisit === undefined ? undefined : verifiedVisits?.[activeVisit]
   const member = zoneReview?.member
   const focused = !unavailable && member !== undefined && visit?.zones[member]
@@ -110,6 +111,12 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
   const current = crossings(journey)
   const [previous, setPrevious] = useState(current)
   const [step, setStep] = useState<Step>('review')
+
+  useLayoutEffect(() => {
+    // At extreme text sizes autofocus on Back may scroll past the warning.
+    // Reveal it once when opening the prompt, never during a tap on a choice.
+    if (step === 'warning') warning.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [step])
 
   async function confirm() {
     if (!pending && (!verify || await verify())) {
@@ -174,15 +181,21 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
           {children}
         </section>
       )}
-      <p role="alert" id={warningId} className="bg-white text-sm font-medium leading-snug text-slate-800">
+      <p ref={verifiedVisits ? warning : undefined} role="alert" id={warningId} className="bg-white text-sm font-medium leading-snug text-slate-800">
         {caution}
       </p>
       {unavailable ? (
         <p className="py-2 text-center font-semibold">This route can no longer be confirmed. Plan again.</p>
       ) : editing ? null : zoneReview ? (
-        <div className={focused && onReject ? 'grid grid-cols-2 gap-2 [&>button]:px-1' : undefined}>
+        <div className={focused && onReject ? 'private-zone-actions grid grid-cols-2 gap-2 [&>button]:px-1' : undefined}
+          onFocus={event => {
+            // Moving the row between pointer down and up can cancel the tap.
+            if (!event.target.matches(':focus-visible')) return
+            zoneReview.reveal()
+            event.target.scrollIntoView?.({ block: 'nearest' })
+          }}>
           <button type="button" disabled={pending} aria-describedby={focused ? zoneReview.zoneId + ' ' + warningId : warningId}
-            className={primary + ' disabled:opacity-50'} onFocus={zoneReview.reveal}
+            className={primary + ' disabled:opacity-50'}
             onKeyDown={event => {
               // Holding Enter must not keep the next zone automatically.
               if (event.key === 'Enter' && event.repeat) event.preventDefault()
@@ -194,7 +207,7 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
             <button type="button" disabled={pending} onClick={() => onReject(focused.id)}
               aria-label={`Suggest another instead of ${focused.name} at stop ${activeVisit + 1}` +
                 (visit.zones.length > 1 ? ` (${member + 1} of ${visit.zones.length})` : '')}
-              aria-describedby={warningId} onFocus={zoneReview.reveal}
+              aria-describedby={warningId}
               className={action + ' bg-[#f1f4f8] text-[#2256dd] active:bg-blue-100 disabled:opacity-50'}>
               Suggest another
             </button>
@@ -203,7 +216,7 @@ function PrivateReview({ journey, editing, verifiedVisits, activeVisit, visitLis
       ) : step === 'confirmed' ? (
         <p role="status" className="py-2 text-center font-semibold">Route confirmed</p>
       ) : step === 'warning' ? (
-        <div className={verifiedVisits ? 'grid grid-cols-[1fr_2fr] gap-2 [&>button]:px-2' : 'grid gap-2 sm:grid-cols-[1fr_2fr]'} role="group" aria-label="Confirm route" aria-describedby={warningId}>
+        <div className={verifiedVisits ? 'private-confirmation grid grid-cols-[1fr_2fr] gap-2 [&>button]:px-2' : 'grid gap-2 sm:grid-cols-[1fr_2fr]'} role="group" aria-label="Confirm route" aria-describedby={warningId}>
           <button type="button" autoFocus disabled={pending} className={primary} onClick={() => setStep('returned')}>
             Back to review
           </button>

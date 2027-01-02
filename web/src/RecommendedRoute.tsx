@@ -406,8 +406,8 @@ function SelectedRoute({ session, geometry, info, editor }: {
         }} />
         <div ref={privatePanel} className="review-panel private-review mx-auto min-h-0 w-full max-w-xl basis-[50dvh] flex-col"
           onFocusCapture={event => {
-            // The confirmation prompt receives focus even after scrolling to the last stop.
-            if (event.target.closest('[role=group][aria-describedby], [data-use-route]')) revealPrivatePanel(details.current ?? event.currentTarget)
+            // Restore the estimate without scrolling the focused action out of reach.
+            if (details.current && event.target.closest('[role=group][aria-describedby], [data-use-route]')) details.current.scrollTop = 0
           }}>
           <RouteConfirmation key={revision} journey={journey} verifiedVisits={visits} activeVisit={at} visitList={visitList}
             details={details} pending={!!pending || !!session.proposal} unavailable={session.unavailable}
